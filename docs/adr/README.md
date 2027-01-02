@@ -226,6 +226,31 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | --- | --- | --- | --- |
 | 0108 | [YouTube downloads drive yt-dlp with one process per track](0108-youtube-download-per-track-yt-dlp.md) | Accepted | 2026-12-07 |
 
+## Clips
+
+| Number | Decision | Status | Date | Source |
+| --- | --- | --- | --- | --- |
+| 0140 | [A clip effect is a class with a condition, controls and limits](0140-clips-effects-as-classes-with-conditions.md) | Accepted | 2026-12-28 | The owner wanted to change every effect after he saw it, and an effect only when a good editor would use it |
+| 0142 | [The look of a text is data in the edit, and the place it follows is another choice](0142-recording-editor-looks-as-data.md) | Accepted | 2026-12-28 | The owner wanted many caption styles that a person can change, in the clips and in the recording editor |
+| 0150 | [An editor is a rail of tools, and a part of the app adds tools through a table](0150-an-editor-is-a-rail-of-tools.md) | Accepted | 2026-12-28 | The owner called the page of a clip chaotic and asked for tools that he can swap, as in the recording editor |
+
+## AI: parts made to order
+
+| Number | Decision | Status | Date | Source |
+| --- | --- | --- | --- | --- |
+| 0143 | [A paid part is one order behind one door](0143-media-orders-one-door-to-money.md) | Accepted | 2026-12-28 | The owner allowed no money until he raises the limit himself, and a crash must never pay twice |
+| 0144 | [What goes out is known by its content](0144-what-goes-out-is-known-by-its-content.md) | Accepted | 2026-12-28 | An older export with a voice that may not be published was posted, because the last build was asked and not the file |
+| 0146 | [A shot of the Studio is a scene as data](0146-studio-scenes-as-data.md) | Accepted | 2026-12-28 | Two whole scripts looked like icon slides, and a writer can only choose what is there |
+| 0145 | [A reader chooses the moments of a stream, and code checks each of them](0145-a-reader-chooses-and-code-checks.md) | Accepted | 2026-12-28 | Most good clips live from what is said, and the owner lets a model read only through his subscription |
+| 0147 | [A yes belongs to what is heard and to every file](0147-a-yes-belongs-to-what-is-heard-and-to-every-file.md) | Accepted | 2026-12-28 | A second judge brought a forbidden voice and false sentences through as music, in a copy, in the voice and in small words |
+| 0148 | [A compilation is a plan, rendered parts and a joined movie under a normal edit](0148-a-compilation-is-a-plan-parts-and-a-joined-movie.md) | Accepted | 2026-12-28 | A full video from many clips, whose clips and whose whole a person changes by hand afterwards |
+| 0149 | [The frame format is an axis of a clip's edit](0149-the-frame-format-is-an-axis-of-a-clips-edit.md) | Accepted | 2026-12-28 | The same clip stands in an upright and in a wide video with the same words and cuts |
+| 0153 | [The director works out each shape of a clip anew](0153-the-director-works-out-each-shape-anew.md) | Accepted | 2026-12-28 | In the first wide video the clips stood as the raw picture of the stream, with a small face and the names of donors |
+| 0156 | [A level for the viewers is worked out from single words, and a hand is saved](0156-a-level-is-worked-out-and-a-hand-is-saved.md) | Accepted | 2026-12-28 | The owner saw words that were hidden by themselves and wanted each of them on the timeline, and one setting for who may watch |
+| 0155 | [One Undo over a clip and its shapes](0155-one-undo-over-a-clip-and-its-shapes.md) | Accepted | 2026-12-28 | A clip opened from a wide video was edited upright, and a cut there had no step in the wide editor |
+| 0151 | [Notes and transitions are data in the edit](0151-notes-and-transitions-are-data-in-the-edit.md) | Accepted | 2026-12-28 | The owner showed the note he likes, and the editor could draw neither its bar nor its two sizes of letters |
+| 0164 | [A tool asks before it uses an AI account, and the yes holds for one kind of work](0164-a-tool-asks-before-it-uses-an-ai-account.md) | Accepted | 2026-12-30 | The owner wants to choose the account and how long his yes holds, and one yes for all work would cover five hours of reading |
+
 ## Agent hooks
 
 | Number | Decision | Status | Date |

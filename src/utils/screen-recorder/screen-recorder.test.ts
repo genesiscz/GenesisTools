@@ -2507,13 +2507,14 @@ describe("characterization: what a library recording asks its recorder for", () 
         const recording = await start(recorder, {
             displays: "all",
             audio: { mic: true },
-            maxDurationSec: 0.5,
+            maxDurationSec: 30,
             pieceSec: 0.4,
         });
-        expect(await waitForPath(join(recording.folder, "recording.json"), { timeoutMs: 5_000 })).toBe(true);
-        // The second piece's first capture, before the stop: a slow runner (CI) stopped after only the first piece.
+        // The second piece's first capture ends the test, not the longest time: at 0.5 s a slow runner (CI) reached
+        // that time during the first piece, and no second one came.
         await recorder.waitFor(3);
         await recording.stop();
+        expect(await waitForPath(join(recording.folder, "recording.json"), { timeoutMs: 5_000 })).toBe(true);
         const shape = recorder.requests.map((request) => ({
             target: request.target,
             outDir: request.outDir.split("/").slice(-2).join("/"),

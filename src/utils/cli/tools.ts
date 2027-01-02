@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { logger } from "@genesiscz/utils/logger";
+import { loadSignal, mayStartChild, noteChild } from "@genesiscz/utils/process/child-scope";
 import { namedBunExecPath } from "./bun-link";
 import { DETACHED_ENV } from "./detached";
 import type { ExecResult } from "./executor";
@@ -295,11 +296,12 @@ function spawnInFolder<T>(cwd: string, spawn: (cwd: string) => T): T {
  * Usage: `execTool(["claude", "usage"])` runs `tools claude usage`
  */
 export async function execTool(args: string[], options?: RunToolOptions): Promise<ExecResult> {
+    mayStartChild();
+    const signal = loadSignal(options?.signal);
     // Only a bounded run gets its own process group, so its deadline (or abort) can end everything
     // it started. An unbounded run stays in the caller's group and still gets the caller's Ctrl-C.
     // An output cap counts: past it the child is stopped, and so must everything it started.
-    const bounded =
-        options?.timeout !== undefined || options?.signal !== undefined || options?.maxOutputBytes !== undefined;
+    const bounded = options?.timeout !== undefined || signal !== undefined || options?.maxOutputBytes !== undefined;
     const proc = spawnInFolder(options?.cwd ?? process.cwd(), (cwd) =>
         Bun.spawn([namedBunExecPath("tools"), "run", getToolsPath(), ...args], {
             cwd,
@@ -310,9 +312,10 @@ export async function execTool(args: string[], options?: RunToolOptions): Promis
             detached: bounded,
         })
     );
+    noteChild(proc.pid);
     const { stdout, stderr, exitCode, timedOut, truncated } = await collectOutput(proc, options?.timeout, {
         group: bounded,
-        signal: options?.signal,
+        signal,
         maxBytes: options?.maxOutputBytes,
     });
 
@@ -365,6 +368,7 @@ export async function execToolInteractive(
     args: string[],
     options?: Omit<RunToolOptions, "timeout">
 ): Promise<ExecResult> {
+    mayStartChild();
     const proc = spawnInFolder(options?.cwd ?? process.cwd(), (cwd) =>
         Bun.spawn([namedBunExecPath("tools"), "run", getToolsPath(), ...args], {
             cwd,
@@ -372,6 +376,7 @@ export async function execToolInteractive(
             env: { ...env.getProcessEnv(), ...options?.env },
         })
     );
+    noteChild(proc.pid);
 
     const exitCode = await proc.exited;
 

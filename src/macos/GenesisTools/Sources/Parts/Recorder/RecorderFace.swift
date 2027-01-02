@@ -6,9 +6,11 @@ import SwiftUI
 //   The recorder part: a menu bar item (record, recent recordings, open an edit), the live recordings' item and
 //   floating controls, and the editor windows. One per login session: a later launch hands its request to the
 //   running one and exits.
-// GenesisTools --recorder --export <edit.json | movie> [--out <file>] [--json]
+// GenesisTools --recorder --edit <movie> --bench <out.json> [--only tools,scrub,drag,slider,zoom,play,idle]
+//   Measures what each act costs in the editor, off screen, on a copy of the movie, and exits.
+// GenesisTools --recorder --export <edit.json | movie> [--out <file>] [--json] [--size <w>x<h>] [--fps <most>]
 //   Renders an edit headlessly with the editor's own renderer, prints the result, exits.
-// GenesisTools --recorder --edit <path> --snapshot <png> [--width <pt>] [--height <pt>] [--at <seconds>] [--tab zoom|clip|hide|style|audio|export] [--select-zoom <n>|--select-clip <n>] [--part <from>-<to>] [--range <from>-<to>] [--comment <n>]
+// GenesisTools --recorder --edit <path> --snapshot <png> [--width <pt>] [--height <pt>] [--at <seconds>] [--light | --dark] [--tab zoom|clip|hide|style|audio|export] [--select-zoom <n>|--select-clip <n>] [--part <from>-<to>] [--range <from>-<to>] [--comment <n>]
 //   Draws the editor off screen into a PNG and exits (verification without a screen).
 
 private let recorderLockFile = NativePreview.hubFile("recorder.lock")
@@ -30,11 +32,16 @@ struct RecorderRequest {
     /// library goes behind too, and the picker comes to the front without the keyboard.
     var focus = true
     var snapshot: String?
+    /// `--bench <out.json>` with `--edit`: a scripted run that measures the editor (RecorderBench.swift), `--only` its scenarios.
+    var bench: String?
+    var only: String?
     var width: CGFloat = 1440 { didSet { hasSnapshotDimensions = true } }
     var height: CGFloat = 920 { didSet { hasSnapshotDimensions = true } }
     var atSeconds: Double?
     var atSourceUs: Int64?
-    var tab: InspectorTab?
+    var tool: EditorToolID?
+    /// `--light` or `--dark` with `--snapshot`: the face of the Mac in the picture. The classic look is always dark.
+    var isLight: Bool?
     var selectZoom: Int?
     var selectClip: Int?
     /// `--select-marker 0`: the edit's first marker set while editing, selected (as a click on its flag does).
@@ -51,6 +58,10 @@ struct RecorderRequest {
     var filter: String?
     /// `--still <edit> --at <s> --out <png>`: one frame of the edit, printed as JSON.
     var still: String?
+    /// `--looks <file>`: a picture of each look that the file names (TextLookPictures).
+    var looks: String?
+    /// `--stills`: one picture after the other, asked on stdin (StillServer.swift).
+    var stills = false
     /// `--sheet <edit> --times <s,s,…> --out <png>`: those frames of the edit on one picture, each with its time.
     var sheet: String?
     var times: [Double] = []
@@ -68,12 +79,16 @@ struct RecorderRequest {
     var barHost: String?
     var hasSnapshotDimensions = false
     var selectLayer: String?
+    /// `--choose text:<id>` with `--snapshot`: that element is chosen, as a click on it does.
+    var choose: EditorSelection?
     var layerMenu: String?
     /// `--shortcuts` with `--picker --snapshot`: the Shortcuts section open.
     var shortcuts = false
     // R5 3 export size
     /// `--size 1280x720` (or `1280x`, `x720`) with `--export`: the picture's exact pixels.
     var exportSize: EditProject.OutputSize?
+    /// `--fps 30` with `--export`: at most this many frames a second, for a quick look at an edit.
+    var exportFps: Double?
 
     static func parse(_ args: [String]) -> RecorderRequest {
         var request = RecorderRequest()
@@ -91,11 +106,15 @@ struct RecorderRequest {
             case "--json": request.json = true
             case "--no-focus", "--no-activate": request.focus = false
             case "--snapshot": request.snapshot = value().map(absolute)
+            case "--bench": request.bench = value().map(absolute)
+            case "--only": request.only = value()
             case "--width": request.width = value().flatMap(Double.init).map { CGFloat($0) } ?? request.width
             case "--height": request.height = value().flatMap(Double.init).map { CGFloat($0) } ?? request.height
             case "--at": request.atSeconds = value().flatMap(Double.init)
             case "--at-source-seconds": request.atSourceUs = value().flatMap(Double.init).flatMap(microseconds)
-            case "--tab": request.tab = value().flatMap(InspectorTab.init(rawValue:))
+            case "--light": request.isLight = true
+            case "--dark": request.isLight = false
+            case "--tab": request.tool = value().flatMap(RecorderTools.named)
             case "--select-zoom": request.selectZoom = value().flatMap(Int.init)
             case "--select-clip": request.selectClip = value().flatMap(Int.init)
             case "--select-marker": request.selectMarker = value().flatMap(Int.init)
@@ -109,12 +128,17 @@ struct RecorderRequest {
             case "--library": request.library = true
             case "--filter": request.filter = value()
             case "--still": request.still = value().map(absolute)
+            case "--looks": request.looks = value().map(absolute)
+            case "--stills": request.stills = true
             case "--sheet": request.sheet = value().map(absolute)
             case "--full": request.full = true
             case "--picker": request.picker = true
             case "--bar-state": request.barState = value() ?? ""
             case "--bar-host": request.barHost = value() ?? ""
             case "--select-layer": request.selectLayer = value() ?? ""
+            case "--choose":
+                let parts = (value() ?? "").split(separator: ":", maxSplits: 1).map(String.init)
+                if parts.count == 2 { request.choose = EditorSelection(ItemRef(kind: parts[0], id: parts[1])) }
             case "--layer-menu": request.layerMenu = value() ?? ""
             case "--shortcuts": request.shortcuts = true
             case "--times": request.times = (value() ?? "").split(separator: ",").compactMap { Double($0) }
@@ -122,6 +146,7 @@ struct RecorderRequest {
             case "--size":
                 let sides = (value() ?? "").split(separator: "x", omittingEmptySubsequences: false).map { Int($0) }
                 if sides.count == 2 { request.exportSize = EditProject.OutputSize(width: sides[0], height: sides[1]) }
+            case "--fps": request.exportFps = value().flatMap(Double.init).flatMap { $0 >= 1 ? $0 : nil }
             case "--columns": request.columns = value().flatMap { Int($0) }
             case "--cut-cells": request.cutCells = Set((value() ?? "").split(separator: ",").compactMap { Int($0) })
             default: break
@@ -143,8 +168,13 @@ struct RecorderRequest {
 package func runRecorder(_ args: [String]) -> Never {
     let request = RecorderRequest.parse(args)
     if let export = request.export {
-        runHeadlessExport(source: export, out: request.out, size: request.exportSize, json: request.json)
+        runHeadlessExport(source: export, out: request.out, size: request.exportSize, fps: request.exportFps, json: request.json)
     }
+    if let looks = request.looks {
+        runHeadlessJSON { try TextLookPictures.draw(order: looks) }
+    }
+    // Before the single still, because the first question comes with its arguments too, for an app that has no server.
+    if request.stills { runStills() }
     if let still = request.still {
         runHeadlessStill(source: still, atSeconds: request.atSeconds ?? 0, out: request.out, full: request.full)
     }
@@ -153,6 +183,9 @@ package func runRecorder(_ args: [String]) -> Never {
     }
     if let snapshot = request.snapshot {
         runSnapshot(request, to: snapshot)
+    }
+    if let bench = request.bench {
+        runRecorderBench(request, to: bench)
     }
     HubPerf.log("recorder: launch edit=\(request.edit ?? "-")")
     if !recorderInstance.claim() {
@@ -195,7 +228,7 @@ package func runRecorder(_ args: [String]) -> Never {
 extension RecorderRequest {
     @MainActor fileprivate func openWindows() {
         if let edit {
-            EditorWindows.shared.open(path: edit, focus: focus, atSeconds: atSeconds, atSourceUs: atSourceUs, tab: tab)
+            EditorWindows.shared.open(path: edit, focus: focus, atSeconds: atSeconds, atSourceUs: atSourceUs, tool: tool)
         }
         if library { LibraryWindow.shared.show(focus: focus) }
         if picker { CapturePicker.shared.show(focus: focus, previewCamera: false) }
@@ -210,14 +243,14 @@ final class EditorWindows: NSObject, NSWindowDelegate {
     /// Where a window that is still opening goes once its model exists.
     private var pendingPlacement: [String: (EditorModel) -> Void] = [:]
 
-    /// Opens (or brings back) the editor of `path`; `atSeconds` (output time) and `tab` place it, so an agent can show
+    /// Opens (or brings back) the editor of `path`; `atSeconds` (output time) and `tool` place it, so an agent can show
     /// a moment (`movie.show({ at, tab })`, `tools recorder edit --at --tab`).
     /// `atSourceUs` is a moment of the recording itself (a search hit), placed where it plays in the edit.
     /// `opened` gets the window once it exists (or the reason it did not open), before any placement or alert.
-    func open(path: String, focus wanted: Bool = true, atSeconds: Double? = nil, atSourceUs: Int64? = nil, tab: InspectorTab? = nil,
+    func open(path: String, focus wanted: Bool = true, atSeconds: Double? = nil, atSourceUs: Int64? = nil, tool: EditorToolID? = nil,
               opened: ((Result<NSWindow, Error>) -> Void)? = nil) {
         let place = { (model: EditorModel) in
-            if let tab { model.tab = tab }
+            if let tool { model.tool = tool }
             if let outputUs = atSeconds.flatMap(RecorderRequest.microseconds) { model.seek(outputUs) }
             if let atSourceUs {
                 model.seek(TimelineMap.outputTime(ofSource: atSourceUs, in: model.project) ?? 0)
@@ -408,9 +441,24 @@ final class EditorWindows: NSObject, NSWindowDelegate {
         window.title = model.title
         window.representedURL = URL(fileURLWithPath: model.project.source.video)
         window.minSize = NSSize(width: 980, height: 640)
+        window.isReleasedWhenClosed = false
+        if RecorderSkin.isCutout {
+            // The editor draws its own head, dark or light like the Mac.
+            window.styleMask.insert(.fullSizeContentView)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.toolbar = NSToolbar()
+            window.toolbarStyle = .unified
+            let content = NSHostingView(rootView: EditorView(model: model))
+            // Its layout knows the title bar. With the safe area a list that starts near the strip reached up into it and took
+            // the clicks that move and zoom the window.
+            content.safeAreaRegions = []
+            window.contentView = content
+            window.center()
+            return window
+        }
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(white: 0.105, alpha: 1)
-        window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: EditorView(model: model))
         let accessory = NSTitlebarAccessoryViewController()
         accessory.layoutAttribute = .trailing
@@ -475,7 +523,7 @@ private struct TitlebarExport: View {
     }
 }
 
-private struct ExportSummary: View {
+struct ExportSummary: View {
     @Bindable var model: EditorModel
     let close: () -> Void
 
@@ -494,12 +542,12 @@ private struct ExportSummary: View {
                 ?? "Everything (\(formatClock(model.durationUs, tenths: true))\(CardSpans.cardsNote(model.project) == nil ? "" : " + cards"))")
             row("File", EditExporter.outputURL(for: model.project, format: format).lastPathComponent)
             HStack {
-                Button("Settings…") { model.tab = .export; close() }
+                Button("Settings…") { model.tool = .export; close() }
                     .buttonStyle(.genHoverPlain())
                 Spacer()
                 Button("Export") {
                     close()
-                    model.tab = .export
+                    model.tool = .export
                     model.export()
                 }
                 .buttonStyle(.genPrimary())
@@ -523,7 +571,7 @@ private struct ExportSummary: View {
 }
 
 /// Marks the window as edited while a change is unsaved: the close button gets its dot, as in every Mac document.
-private struct DocumentEditedMark: NSViewRepresentable {
+struct DocumentEditedMark: NSViewRepresentable {
     let edited: Bool
 
     func makeNSView(context: Context) -> NSView { NSView() }
@@ -580,7 +628,7 @@ func explained(_ error: Error) -> String {
 // MARK: - Headless export and snapshot
 
 /// One JSON object and a newline; a path or a message with quotes in it stays valid JSON.
-private func jsonLine(_ object: [String: Any]) -> String {
+func jsonLine(_ object: [String: Any]) -> String {
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]),
           let text = String(data: data, encoding: .utf8) else { return "{\"ok\":false,\"error\":\"unencodable answer\"}\n" }
     return text + "\n"
@@ -605,10 +653,10 @@ private func runHeadlessJSON(_ render: @escaping () async throws -> [String: Any
         NSApp.setActivationPolicy(.prohibited)
         Task {
             do {
-                FileHandle.standardOutput.write(Data(jsonLine(try await render()).utf8))
+                AnswerPipe.write(Data(jsonLine(try await render()).utf8))
                 exit(0)
             } catch {
-                FileHandle.standardOutput.write(Data(jsonLine(["ok": false, "error": explained(error)]).utf8))
+                AnswerPipe.write(Data(jsonLine(["ok": false, "error": explained(error)]).utf8))
                 exit(1)
             }
         }
@@ -686,14 +734,14 @@ enum ContactSheet {
     }
 }
 
-private func runHeadlessExport(source: String, out: String?, size: EditProject.OutputSize?, json: Bool) -> Never {
+private func runHeadlessExport(source: String, out: String?, size: EditProject.OutputSize?, fps: Double?, json: Bool) -> Never {
     MainActor.assumeIsolated {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         Task {
             do {
                 var lastTenth = -1
-                let result = try await RecorderRenders.export(source: source, out: out, size: size) { progress in
+                let result = try await RecorderRenders.export(source: source, out: out, size: size, fps: fps) { progress in
                     let tenth = Int(progress * 10)
                     if tenth != lastTenth, !json {
                         lastTenth = tenth
@@ -703,12 +751,12 @@ private func runHeadlessExport(source: String, out: String?, size: EditProject.O
                 let line = json
                     ? jsonLine(RecorderRenders.exportAnswer(result))
                     : "\(result.url.path) (\(ByteFormat.file(result.bytes)), \(String(format: "%.1f", result.seconds)) s)\n"
-                FileHandle.standardOutput.write(Data(line.utf8))
+                AnswerPipe.write(Data(line.utf8))
                 exit(0)
             } catch {
                 let message = explained(error)
                 HubPerf.log("recorder.export failed: \(message)")
-                FileHandle.standardOutput.write(Data((json ? jsonLine(["ok": false, "error": message]) : "error: \(message)\n").utf8))
+                AnswerPipe.write(Data((json ? jsonLine(["ok": false, "error": message]) : "error: \(message)\n").utf8))
                 exit(1)
             }
         }
@@ -739,9 +787,9 @@ private func runSnapshot(_ request: RecorderRequest, to path: String) -> Never {
 
 /// Several frames of the edit as the export draws them, from one build of the movie. Nonisolated: the build and the
 /// decode run off the main actor (`RecorderRenders`).
-func stillFrames(project: EditProject, atOutput times: [Int64], zoom: ZoomState) async throws -> [CGImage] {
+func stillFrames(project: EditProject, atOutput times: [Int64], zoom: ZoomState, maxHeight: Int = 1080) async throws -> [CGImage] {
     let asset = AVURLAsset(url: URL(fileURLWithPath: project.source.video))
-    let rendered = try await EditRenderer.render(project: project, asset: asset, zoom: zoom, maxHeight: 1080)
+    let rendered = try await EditRenderer.render(project: project, asset: asset, zoom: zoom, maxHeight: maxHeight)
     await EditRenderer.drawSDRIfHDR(rendered.videoComposition, source: asset)
     let generator = AVAssetImageGenerator(asset: rendered.composition)
     generator.videoComposition = rendered.videoComposition
@@ -756,9 +804,10 @@ func stillFrames(project: EditProject, atOutput times: [Int64], zoom: ZoomState)
 
 /// One frame of the edit as the export draws it, for the snapshot's preview. Nonisolated, as `stillFrames`. A poster
 /// passes the export's `maxHeight` and `size`, so it has the export's size; a size the export refuses fails it too.
+/// `asset`: the movie when the caller has it open already.
 func stillFrame(project: EditProject, atOutput outUs: Int64, zoom: ZoomState, maxHeight: Int = 1080,
-                size: EditProject.OutputSize? = nil) async throws -> CGImage {
-    let asset = AVURLAsset(url: URL(fileURLWithPath: project.source.video))
+                size: EditProject.OutputSize? = nil, asset opened: AVURLAsset? = nil) async throws -> CGImage {
+    let asset = opened ?? AVURLAsset(url: URL(fileURLWithPath: project.source.video))
     let rendered = try await EditRenderer.render(project: project, asset: asset, zoom: zoom, maxHeight: maxHeight, size: size)
     await EditRenderer.drawSDRIfHDR(rendered.videoComposition, source: asset)
     let generator = AVAssetImageGenerator(asset: rendered.composition)

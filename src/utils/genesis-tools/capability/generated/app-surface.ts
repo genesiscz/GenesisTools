@@ -18,7 +18,16 @@ export const APP_RPC_METHODS = [
 export type AppRpcMethod = (typeof APP_RPC_METHODS)[number];
 
 /** The optional parts of the app (src/macos/lib/permissions/parts.ts). */
-export const APP_PART_IDS = ["features", "hub", "widget", "clicky", "markdown", "recorder", "meetings"] as const;
+export const APP_PART_IDS = [
+    "features",
+    "hub",
+    "widget",
+    "clicky",
+    "markdown",
+    "recorder",
+    "meetings",
+    "clips",
+] as const;
 export type AppPartId = (typeof APP_PART_IDS)[number];
 
 /** Each face flag or alias `open -n GenesisTools.app --args <flag>` takes, with the part that ships it (null: host). */
@@ -31,6 +40,8 @@ export const APP_FACES = {
     "--markdown": { part: "markdown", window: true },
     "--recorder": { part: "recorder", window: false },
     "--meetings": { part: "meetings", window: true },
+    "--clips": { part: "clips", window: true },
+    "--clips-scan": { part: "clips", window: false },
     "--window": { part: null, window: true },
     "--requests": { part: null, window: true },
 } as const satisfies Record<string, { part: AppPartId | null; window: boolean }>;

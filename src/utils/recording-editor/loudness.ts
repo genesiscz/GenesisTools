@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { CONTAINER_CLOCK_FILTER } from "@genesiscz/utils/audio/converter";
 import { logger } from "@genesiscz/utils/logger";
 import { audioTrackCount } from "@genesiscz/utils/recording-editor/denoise";
 import { atempoChain } from "@genesiscz/utils/recording-editor/ffmpeg";
@@ -45,12 +46,17 @@ export async function audibleTracksOf(video: string, audio?: PlayedAudio): Promi
 }
 
 /**
- * The start of a filter graph that hears `tracks` the way the export mixes them: one track as it is, several summed by
- * amix with no level change. The next filter follows it directly.
+ * The start of a filter graph that hears `tracks` the way the export mixes them: each one at the times of the movie, with
+ * silence where a part of it is missing, and several summed by amix with no level change. The next filter follows it
+ * directly.
  */
 export function mixedTracksFilter(tracks: readonly number[]): string {
-    const inputs = tracks.map((index) => `[0:a:${index}]`).join("");
-    return tracks.length > 1 ? `${inputs}amix=inputs=${tracks.length}:normalize=0,` : inputs;
+    if (tracks.length <= 1) {
+        return tracks.map((index) => `[0:a:${index}]${CONTAINER_CLOCK_FILTER},`).join("");
+    }
+
+    const timed = tracks.map((index) => `[0:a:${index}]${CONTAINER_CLOCK_FILTER}[t${index}];`).join("");
+    return `${timed}${tracks.map((index) => `[t${index}]`).join("")}amix=inputs=${tracks.length}:normalize=0,`;
 }
 
 /** A played stretch of the source (an edit clip): its source range and its speed. */

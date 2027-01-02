@@ -1,4 +1,5 @@
 import { logger } from "@genesiscz/utils/logger";
+import { mayStartChild, noteChild } from "@genesiscz/utils/process/child-scope";
 import { WAIT_SAMPLE_WIDTH } from "./waits";
 
 const { log } = logger.scoped("recording-editor-scenes");
@@ -133,7 +134,9 @@ async function readFrames(options: {
         "-",
     ];
     log.debug({ command }, "reading the scenes' frames");
+    mayStartChild();
     const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+    noteChild(child.pid);
     // A whole decode up to the last scene: about 6 s for 90 s of a 1206 x 2622 recording on this Mac.
     const timer = setTimeout(() => child.kill(), options.timeoutMs ?? 600_000);
 

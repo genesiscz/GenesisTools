@@ -1,0 +1,7381 @@
+{
+    "about": "Written by scripts/recorder/write-text-layout-cases.ts.",
+    "looks": {
+        "plate": {
+            "title": "Dark plate",
+            "type": {
+                "font": "system",
+                "weight": 600,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "text",
+                "shape": "round",
+                "color": "#000000",
+                "angle": 90,
+                "opacity": 0.72,
+                "padX": 0.7,
+                "padY": 0.38,
+                "radius": 0.45
+            },
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 200,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "fade",
+                "ms": 200
+            }
+        },
+        "plain": {
+            "title": "Soft shadow",
+            "type": {
+                "font": "system",
+                "weight": 600,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.85,
+                "x": 0,
+                "y": 0.04,
+                "blur": 0.25,
+                "solid": false
+            },
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 200,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "fade",
+                "ms": 200
+            }
+        },
+        "karaoke": {
+            "title": "Karaoke",
+            "type": {
+                "font": "system",
+                "weight": 600,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "text",
+                "shape": "round",
+                "color": "#000000",
+                "angle": 90,
+                "opacity": 0.72,
+                "padX": 0.7,
+                "padY": 0.38,
+                "radius": 0.45
+            },
+            "card": {
+                "words": 0,
+                "letters": 0,
+                "lines": 0,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "none",
+                "by": "text",
+                "ms": 140,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "said": {
+                "fill": {
+                    "color": "#FFD60A",
+                    "angle": 90
+                },
+                "along": false,
+                "keep": true,
+                "size": 1,
+                "lift": 0,
+                "glide": false,
+                "before": 1
+            },
+            "speakers": [],
+            "leave": {
+                "how": "none",
+                "ms": 120
+            }
+        },
+        "outline": {
+            "title": "Dark outline",
+            "type": {
+                "font": "inter",
+                "weight": 800,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#101010",
+                    "width": 0.1
+                }
+            ],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.5,
+                "x": 0,
+                "y": 0.05,
+                "blur": 0.12,
+                "solid": false
+            },
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 140,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFD60A",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "quiet": {
+            "title": "Quiet",
+            "type": {
+                "font": "poppins",
+                "weight": 600,
+                "italic": false,
+                "size": 0.86,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.75,
+                "x": 0,
+                "y": 0.04,
+                "blur": 0.28,
+                "solid": false
+            },
+            "card": {
+                "words": 6,
+                "letters": 34,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 180,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "said": {
+                "along": false,
+                "keep": true,
+                "size": 1,
+                "lift": 0,
+                "glide": false,
+                "before": 0.45
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFE08A",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#9BE7FF",
+                "#FFD9A0"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "clear": {
+            "title": "Clear",
+            "type": {
+                "font": "rubik",
+                "weight": 800,
+                "italic": false,
+                "size": 0.95,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#111318",
+                    "width": 0.1
+                }
+            ],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.45,
+                "x": 0,
+                "y": 0.05,
+                "blur": 0.14,
+                "solid": false
+            },
+            "card": {
+                "words": 5,
+                "letters": 28,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "rise",
+                "by": "text",
+                "ms": 160,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFD60A",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#7CE0FF",
+                "#FFC46B"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "yellow-punch": {
+            "title": "Yellow punch",
+            "type": {
+                "font": "kanit",
+                "weight": 900,
+                "italic": true,
+                "size": 1,
+                "case": "upper",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFE81A",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#0B0B0F",
+                    "width": 0.12
+                }
+            ],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 1,
+                "x": 0.04,
+                "y": 0.09,
+                "blur": 0,
+                "solid": true
+            },
+            "card": {
+                "words": 4,
+                "letters": 20,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "pop",
+                "by": "text",
+                "ms": 170,
+                "gapMs": 40,
+                "spring": 0.5
+            },
+            "said": {
+                "fill": {
+                    "color": "#FFFFFF",
+                    "angle": 90
+                },
+                "along": false,
+                "keep": false,
+                "size": 1.16,
+                "lift": 0,
+                "glide": false,
+                "before": 1
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFE81A",
+                    "angle": 90
+                },
+                "size": 1.15,
+                "turn": 0
+            },
+            "shout": {
+                "fill": {
+                    "color": "#FF4B33",
+                    "angle": 90
+                },
+                "size": 1.25,
+                "shake": 0.06
+            },
+            "speakers": [
+                "#FFE81A",
+                "#5CE1FF",
+                "#FF8AD8"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "green-light": {
+            "title": "Green light",
+            "type": {
+                "font": "montserrat",
+                "weight": 900,
+                "italic": false,
+                "size": 0.94,
+                "case": "upper",
+                "spacing": -0.01,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#000000",
+                    "width": 0.1
+                }
+            ],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.6,
+                "x": 0,
+                "y": 0.07,
+                "blur": 0.18,
+                "solid": false
+            },
+            "card": {
+                "words": 3,
+                "letters": 18,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "pop",
+                "by": "text",
+                "ms": 150,
+                "gapMs": 40,
+                "spring": 0.35
+            },
+            "said": {
+                "fill": {
+                    "color": "#38F56B",
+                    "angle": 90
+                },
+                "along": false,
+                "keep": false,
+                "size": 1.08,
+                "lift": 0,
+                "glide": false,
+                "before": 1
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFE81A",
+                    "angle": 90
+                },
+                "size": 1.12,
+                "turn": 0
+            },
+            "shout": {
+                "size": 1.25,
+                "shake": 0.05
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#8AD8FF",
+                "#FFD166"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "one-word": {
+            "title": "One word",
+            "type": {
+                "font": "anton",
+                "weight": 400,
+                "italic": false,
+                "size": 1.65,
+                "case": "upper",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#0B0B0F",
+                    "width": 0.07
+                }
+            ],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.9,
+                "x": 0.035,
+                "y": 0.06,
+                "blur": 0,
+                "solid": true
+            },
+            "card": {
+                "words": 1,
+                "letters": 0,
+                "lines": 1,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "pop",
+                "by": "text",
+                "ms": 150,
+                "gapMs": 40,
+                "spring": 0.7
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FF3B30",
+                    "angle": 90
+                },
+                "size": 1.2,
+                "turn": 0
+            },
+            "shout": {
+                "fill": {
+                    "color": "#FF3B30",
+                    "angle": 90
+                },
+                "size": 1.2,
+                "shake": 0.05
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#FFE81A",
+                "#5CE1FF"
+            ],
+            "leave": {
+                "how": "none",
+                "ms": 120
+            }
+        },
+        "jumping-box": {
+            "title": "Jumping box",
+            "type": {
+                "font": "rubik",
+                "weight": 800,
+                "italic": false,
+                "size": 0.98,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.85,
+                "x": 0,
+                "y": 0.05,
+                "blur": 0.2,
+                "solid": false
+            },
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "rise",
+                "by": "text",
+                "ms": 160,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "said": {
+                "along": false,
+                "keep": false,
+                "size": 1,
+                "lift": 0,
+                "box": {
+                    "shape": "round",
+                    "color": "#7C3AED",
+                    "angle": 90,
+                    "opacity": 1,
+                    "padX": 0.17,
+                    "padY": 0.13,
+                    "radius": 0.24
+                },
+                "glide": true,
+                "before": 1
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFE81A",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "shout": {
+                "size": 1.2,
+                "shake": 0.05
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#A7F3D0",
+                "#FFD9A0"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "tower": {
+            "title": "Tower",
+            "type": {
+                "font": "anton",
+                "weight": 400,
+                "italic": false,
+                "size": 1.05,
+                "case": "upper",
+                "spacing": 0,
+                "line": 1,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#101014",
+                    "width": 0.05
+                }
+            ],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.85,
+                "x": 0,
+                "y": 0.05,
+                "blur": 0.16,
+                "solid": false
+            },
+            "card": {
+                "words": 3,
+                "letters": 22,
+                "lines": 3,
+                "stack": true,
+                "turn": -3
+            },
+            "show": "said",
+            "come": {
+                "how": "drop",
+                "by": "word",
+                "ms": 190,
+                "gapMs": 40,
+                "spring": 0.6
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFB020",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "shout": {
+                "size": 1.1,
+                "shake": 0.05
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#FFE81A",
+                "#7CE0FF"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "red-block": {
+            "title": "Red block",
+            "type": {
+                "font": "barlow-condensed",
+                "weight": 800,
+                "italic": true,
+                "size": 1.15,
+                "case": "upper",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "word",
+                "shape": "square",
+                "color": "#E5202B",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.16,
+                "padY": 0.12,
+                "radius": 0.2
+            },
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "said",
+            "come": {
+                "how": "zoom",
+                "by": "word",
+                "ms": 120,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#111111",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0,
+                "box": {
+                    "shape": "square",
+                    "color": "#FFE81A",
+                    "angle": 90,
+                    "opacity": 1,
+                    "padX": 0.16,
+                    "padY": 0.12,
+                    "radius": 0.2
+                }
+            },
+            "shout": {
+                "size": 1.25,
+                "shake": 0.06
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#FFE81A",
+                "#BDF4FF"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "candy": {
+            "title": "Candy",
+            "type": {
+                "font": "paytone-one",
+                "weight": 400,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FF5FA8",
+                "to": "#FF9A3D",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#FFFFFF",
+                    "width": 0.08
+                },
+                {
+                    "color": "#5B1E8C",
+                    "width": 0.07
+                }
+            ],
+            "shadow": {
+                "color": "#2B0B45",
+                "opacity": 0.55,
+                "x": 0,
+                "y": 0.09,
+                "blur": 0.12,
+                "solid": false
+            },
+            "card": {
+                "words": 4,
+                "letters": 20,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "said",
+            "come": {
+                "how": "pop",
+                "by": "word",
+                "ms": 260,
+                "gapMs": 40,
+                "spring": 1
+            },
+            "accent": {
+                "fill": {
+                    "color": "#7A3CFF",
+                    "to": "#2FB6FF",
+                    "angle": 90
+                },
+                "size": 1.18,
+                "turn": -4
+            },
+            "speakers": [
+                "#FF5FA8",
+                "#1FA2FF",
+                "#10B981"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "highlighter": {
+            "title": "Highlighter",
+            "type": {
+                "font": "nunito",
+                "weight": 900,
+                "italic": false,
+                "size": 0.92,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.35,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#16161A",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "line",
+                "shape": "marker",
+                "color": "#FFE45C",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.26,
+                "padY": 0.14,
+                "radius": 0.2
+            },
+            "card": {
+                "words": 5,
+                "letters": 24,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "slide",
+                "by": "line",
+                "ms": 200,
+                "gapMs": 90,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#D81E5B",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#16161A",
+                "#0B57D0",
+                "#0F7B46"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "torn-paper": {
+            "title": "Torn paper",
+            "type": {
+                "font": "courier-prime",
+                "weight": 700,
+                "italic": false,
+                "size": 0.9,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.5,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#1D1A16",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "line",
+                "shape": "paper",
+                "color": "#F6F0E2",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.38,
+                "padY": 0.24,
+                "radius": 0.2
+            },
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": -2.5
+            },
+            "show": "all",
+            "come": {
+                "how": "drop",
+                "by": "line",
+                "ms": 200,
+                "gapMs": 110,
+                "spring": 0.4
+            },
+            "accent": {
+                "fill": {
+                    "color": "#B3261E",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0,
+                "box": {
+                    "shape": "underline",
+                    "color": "#B3261E",
+                    "angle": 90,
+                    "opacity": 1,
+                    "padX": 0.04,
+                    "padY": 0.02,
+                    "radius": 0.2
+                }
+            },
+            "speakers": [
+                "#1D1A16",
+                "#1B4FA8",
+                "#8A2D0C"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "wave": {
+            "title": "Wave",
+            "type": {
+                "font": "paytone-one",
+                "weight": 400,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#E9FBFF",
+                "to": "#5CC8FF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#0B2B66",
+                    "width": 0.11
+                }
+            ],
+            "shadow": {
+                "color": "#04133A",
+                "opacity": 0.6,
+                "x": 0,
+                "y": 0.08,
+                "blur": 0.1,
+                "solid": false
+            },
+            "card": {
+                "words": 3,
+                "letters": 18,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "rise",
+                "by": "letter",
+                "ms": 180,
+                "gapMs": 18,
+                "spring": 0.3
+            },
+            "stay": {
+                "how": "wave",
+                "size": 0.1,
+                "ms": 1500
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFF27A",
+                    "to": "#FFB800",
+                    "angle": 90
+                },
+                "size": 1.12,
+                "turn": 0
+            },
+            "speakers": [
+                "#E9FBFF",
+                "#FFE27A",
+                "#FFB3D1"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "comic": {
+            "title": "Comic",
+            "type": {
+                "font": "bangers",
+                "weight": 400,
+                "italic": false,
+                "size": 1.2,
+                "case": "upper",
+                "spacing": 0.02,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFF04A",
+                "to": "#FF9D1E",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#111111",
+                    "width": 0.09
+                }
+            ],
+            "shadow": {
+                "color": "#111111",
+                "opacity": 1,
+                "x": 0.07,
+                "y": 0.08,
+                "blur": 0,
+                "solid": true
+            },
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": -2
+            },
+            "show": "said",
+            "come": {
+                "how": "pop",
+                "by": "word",
+                "ms": 180,
+                "gapMs": 40,
+                "spring": 0.8
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FF4D4D",
+                    "to": "#D3123A",
+                    "angle": 90
+                },
+                "size": 1.28,
+                "turn": -5
+            },
+            "shout": {
+                "size": 1.25,
+                "shake": 0.07
+            },
+            "speakers": [
+                "#FFF04A",
+                "#7DF9FF",
+                "#FF9CEB"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "bubble": {
+            "title": "Speech bubble",
+            "type": {
+                "font": "nunito",
+                "weight": 900,
+                "italic": false,
+                "size": 0.84,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#17171C",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "text",
+                "shape": "bubble",
+                "color": "#FFFFFF",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.5,
+                "padY": 0.36,
+                "radius": 0.6,
+                "edge": {
+                    "color": "#17171C",
+                    "width": 0.07
+                }
+            },
+            "card": {
+                "words": 6,
+                "letters": 30,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "pop",
+                "by": "text",
+                "ms": 240,
+                "gapMs": 40,
+                "spring": 0.8
+            },
+            "accent": {
+                "fill": {
+                    "color": "#E11D74",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#17171C",
+                "#0B57D0",
+                "#0F7B46"
+            ],
+            "leave": {
+                "how": "zoom",
+                "ms": 110
+            }
+        },
+        "felt-pen": {
+            "title": "Felt pen",
+            "type": {
+                "font": "caveat-brush",
+                "weight": 400,
+                "italic": false,
+                "size": 1.18,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.05,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#15151A",
+                    "width": 0.09
+                }
+            ],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.5,
+                "x": 0,
+                "y": 0.05,
+                "blur": 0.12,
+                "solid": false
+            },
+            "card": {
+                "words": 5,
+                "letters": 24,
+                "lines": 2,
+                "stack": false,
+                "turn": -1.5
+            },
+            "show": "said",
+            "come": {
+                "how": "type",
+                "by": "letter",
+                "ms": 0,
+                "gapMs": 28,
+                "spring": 0.3
+            },
+            "said": {
+                "along": false,
+                "keep": false,
+                "size": 1,
+                "lift": 0,
+                "box": {
+                    "shape": "underline",
+                    "color": "#FF5C8A",
+                    "angle": 90,
+                    "opacity": 1,
+                    "padX": 0.02,
+                    "padY": 0.02,
+                    "radius": 0.2
+                },
+                "glide": false,
+                "before": 1
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFE45C",
+                    "angle": 90
+                },
+                "size": 1.12,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#8AF0C6",
+                "#FFC46B"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "seventies": {
+            "title": "Seventies",
+            "type": {
+                "font": "shrikhand",
+                "weight": 400,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFF3D6",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#F2622E",
+                    "width": 0.07
+                },
+                {
+                    "color": "#5A1F12",
+                    "width": 0.07
+                }
+            ],
+            "shadow": {
+                "color": "#5A1F12",
+                "opacity": 1,
+                "x": 0,
+                "y": 0.09,
+                "blur": 0,
+                "solid": true
+            },
+            "card": {
+                "words": 4,
+                "letters": 20,
+                "lines": 2,
+                "stack": false,
+                "turn": -3
+            },
+            "show": "all",
+            "come": {
+                "how": "slide",
+                "by": "word",
+                "ms": 200,
+                "gapMs": 55,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFC93C",
+                    "angle": 90
+                },
+                "size": 1.12,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFF3D6",
+                "#BFF0E2",
+                "#FFC93C"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "arcade": {
+            "title": "Arcade",
+            "type": {
+                "font": "press-start-2p",
+                "weight": 400,
+                "italic": false,
+                "size": 0.62,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.7,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#8CFF6B",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#06210A",
+                    "width": 0.12
+                }
+            ],
+            "shadow": {
+                "color": "#06210A",
+                "opacity": 1,
+                "x": 0.12,
+                "y": 0.12,
+                "blur": 0,
+                "solid": true
+            },
+            "card": {
+                "words": 3,
+                "letters": 18,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "said",
+            "come": {
+                "how": "type",
+                "by": "letter",
+                "ms": 0,
+                "gapMs": 26,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFE93B",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#8CFF6B",
+                "#6BE4FF",
+                "#FF8AF0"
+            ],
+            "leave": {
+                "how": "none",
+                "ms": 120
+            }
+        },
+        "scoreboard": {
+            "title": "Scoreboard",
+            "type": {
+                "font": "russo-one",
+                "weight": 400,
+                "italic": false,
+                "size": 0.86,
+                "case": "upper",
+                "spacing": 0.03,
+                "line": 1.55,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#D9FBFF",
+                "angle": 90
+            },
+            "outline": [],
+            "glow": {
+                "color": "#19C8FF",
+                "size": 0.22,
+                "strength": 0.7
+            },
+            "box": {
+                "around": "line",
+                "shape": "square",
+                "color": "#07131C",
+                "angle": 90,
+                "opacity": 0.82,
+                "padX": 0.38,
+                "padY": 0.24,
+                "radius": 0.2,
+                "edge": {
+                    "color": "#19C8FF",
+                    "width": 0.035
+                }
+            },
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "slide",
+                "by": "line",
+                "ms": 160,
+                "gapMs": 80,
+                "spring": 0.3
+            },
+            "said": {
+                "fill": {
+                    "color": "#FFB020",
+                    "angle": 90
+                },
+                "along": false,
+                "keep": false,
+                "size": 1,
+                "lift": 0,
+                "glide": false,
+                "before": 1
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FF5A3C",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#D9FBFF",
+                "#FFD98A",
+                "#FFA8C5"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "race": {
+            "title": "Race",
+            "type": {
+                "font": "exo-2",
+                "weight": 900,
+                "italic": true,
+                "size": 1.04,
+                "case": "upper",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "to": "#B9CCFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#0A0F2C",
+                    "width": 0.045
+                }
+            ],
+            "shadow": {
+                "color": "#0A0F2C",
+                "opacity": 0.9,
+                "x": 0.07,
+                "y": 0.05,
+                "blur": 0,
+                "solid": true
+            },
+            "card": {
+                "words": 4,
+                "letters": 20,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "slide",
+                "by": "word",
+                "ms": 150,
+                "gapMs": 35,
+                "spring": 0.3
+            },
+            "said": {
+                "along": false,
+                "keep": false,
+                "size": 1,
+                "lift": 0,
+                "box": {
+                    "shape": "square",
+                    "color": "#FF1F3D",
+                    "angle": 90,
+                    "opacity": 1,
+                    "padX": 0.2,
+                    "padY": 0.17,
+                    "radius": 0.2
+                },
+                "glide": true,
+                "before": 1
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFE81A",
+                    "angle": 90
+                },
+                "size": 1.12,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#FFE81A",
+                "#8CFFD2"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "neon": {
+            "title": "Neon sign",
+            "type": {
+                "font": "nunito",
+                "weight": 900,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFF1FA",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#FF2FA0",
+                    "width": 0.035
+                }
+            ],
+            "glow": {
+                "color": "#FF2FA0",
+                "size": 0.42,
+                "strength": 1
+            },
+            "card": {
+                "words": 4,
+                "letters": 20,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "word",
+                "ms": 120,
+                "gapMs": 60,
+                "spring": 0.3
+            },
+            "stay": {
+                "how": "flicker",
+                "size": 0.35,
+                "ms": 1700
+            },
+            "accent": {
+                "fill": {
+                    "color": "#9DF7FF",
+                    "angle": 90
+                },
+                "size": 1.1,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFF1FA",
+                "#CFF9FF",
+                "#FFF6B8"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "console": {
+            "title": "Console",
+            "type": {
+                "font": "vt323",
+                "weight": 400,
+                "italic": false,
+                "size": 1.3,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.25,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#5BFF8F",
+                "angle": 90
+            },
+            "outline": [],
+            "glow": {
+                "color": "#1FFF6A",
+                "size": 0.12,
+                "strength": 0.6
+            },
+            "box": {
+                "around": "line",
+                "shape": "square",
+                "color": "#020A05",
+                "angle": 90,
+                "opacity": 0.88,
+                "padX": 0.24,
+                "padY": 0.16,
+                "radius": 0.2
+            },
+            "card": {
+                "words": 5,
+                "letters": 24,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "said",
+            "come": {
+                "how": "type",
+                "by": "letter",
+                "ms": 0,
+                "gapMs": 22,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFF26B",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#5BFF8F",
+                "#7FD8FF",
+                "#FFC46B"
+            ],
+            "leave": {
+                "how": "none",
+                "ms": 120
+            }
+        },
+        "boss-fight": {
+            "title": "Boss fight",
+            "type": {
+                "font": "bungee",
+                "weight": 400,
+                "italic": false,
+                "size": 0.96,
+                "case": "upper",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFF6B0",
+                "to": "#F29A00",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#3A0710",
+                    "width": 0.1
+                }
+            ],
+            "shadow": {
+                "color": "#3A0710",
+                "opacity": 1,
+                "x": 0,
+                "y": 0.13,
+                "blur": 0,
+                "solid": true
+            },
+            "card": {
+                "words": 3,
+                "letters": 18,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "zoom",
+                "by": "text",
+                "ms": 170,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FF6A5C",
+                    "to": "#C4001D",
+                    "angle": 90
+                },
+                "size": 1.15,
+                "turn": 0
+            },
+            "shout": {
+                "size": 1.2,
+                "shake": 0.09
+            },
+            "speakers": [
+                "#FFF6B0",
+                "#B8F2FF",
+                "#FFB3C7"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "breaking": {
+            "title": "Breaking news",
+            "type": {
+                "font": "barlow-condensed",
+                "weight": 700,
+                "italic": false,
+                "size": 1.02,
+                "case": "upper",
+                "spacing": 0,
+                "line": 1.36,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "line",
+                "shape": "square",
+                "color": "#C8102E",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.34,
+                "padY": 0.2,
+                "radius": 0.2
+            },
+            "card": {
+                "words": 6,
+                "letters": 30,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "slide",
+                "by": "line",
+                "ms": 190,
+                "gapMs": 90,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFE14A",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#FFE14A",
+                "#BFE6FF"
+            ],
+            "leave": {
+                "how": "slide",
+                "ms": 130
+            }
+        },
+        "white-strip": {
+            "title": "White strip",
+            "type": {
+                "font": "oswald",
+                "weight": 600,
+                "italic": false,
+                "size": 0.9,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.5,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#14161C",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "line",
+                "shape": "round",
+                "color": "#FFFFFF",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.36,
+                "padY": 0.2,
+                "radius": 0.12
+            },
+            "card": {
+                "words": 5,
+                "letters": 26,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "rise",
+                "by": "line",
+                "ms": 180,
+                "gapMs": 80,
+                "spring": 0.3
+            },
+            "said": {
+                "fill": {
+                    "color": "#D5122B",
+                    "angle": 90
+                },
+                "along": false,
+                "keep": false,
+                "size": 1,
+                "lift": 0,
+                "glide": false,
+                "before": 1
+            },
+            "accent": {
+                "fill": {
+                    "color": "#D5122B",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#14161C",
+                "#0B57D0",
+                "#0F7B46"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "television": {
+            "title": "Television",
+            "type": {
+                "font": "poppins",
+                "weight": 600,
+                "italic": false,
+                "size": 0.7,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.5,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "line",
+                "shape": "square",
+                "color": "#000000",
+                "angle": 90,
+                "opacity": 0.72,
+                "padX": 0.32,
+                "padY": 0.2,
+                "radius": 0.2
+            },
+            "card": {
+                "words": 9,
+                "letters": 42,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 100,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFE27A",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#FFF27A",
+                "#8CF5FF"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 100
+            }
+        },
+        "film": {
+            "title": "Film",
+            "type": {
+                "font": "dm-serif-display",
+                "weight": 400,
+                "italic": false,
+                "size": 0.94,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFF4D8",
+                "angle": 90
+            },
+            "outline": [],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.9,
+                "x": 0,
+                "y": 0.04,
+                "blur": 0.24,
+                "solid": false
+            },
+            "card": {
+                "words": 7,
+                "letters": 36,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 260,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FFC857",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFF4D8",
+                "#CFE8FF",
+                "#FFC857"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 220
+            }
+        },
+        "poster": {
+            "title": "Poster",
+            "type": {
+                "font": "bebas-neue",
+                "weight": 400,
+                "italic": false,
+                "size": 1.45,
+                "case": "upper",
+                "spacing": 0.05,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.8,
+                "x": 0,
+                "y": 0.03,
+                "blur": 0.22,
+                "solid": false
+            },
+            "card": {
+                "words": 3,
+                "letters": 18,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "blur",
+                "by": "text",
+                "ms": 320,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FF4438",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#FFD38A",
+                "#A9D8FF"
+            ],
+            "leave": {
+                "how": "blur",
+                "ms": 220
+            }
+        },
+        "quote": {
+            "title": "Quote",
+            "type": {
+                "font": "playfair-display",
+                "weight": 700,
+                "italic": true,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.85,
+                "x": 0,
+                "y": 0.04,
+                "blur": 0.24,
+                "solid": false
+            },
+            "card": {
+                "words": 5,
+                "letters": 28,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "said",
+            "come": {
+                "how": "blur",
+                "by": "word",
+                "ms": 260,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#F5C969",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#F5C969",
+                "#BFD9FF"
+            ],
+            "leave": {
+                "how": "fade",
+                "ms": 200
+            }
+        },
+        "typewriter": {
+            "title": "Typewriter",
+            "type": {
+                "font": "courier-prime",
+                "weight": 700,
+                "italic": false,
+                "size": 0.96,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.95,
+                "x": 0,
+                "y": 0.03,
+                "blur": 0.16,
+                "solid": false
+            },
+            "card": {
+                "words": 5,
+                "letters": 26,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "said",
+            "come": {
+                "how": "type",
+                "by": "letter",
+                "ms": 0,
+                "gapMs": 30,
+                "spring": 0.3
+            },
+            "accent": {
+                "fill": {
+                    "color": "#FF6B5E",
+                    "angle": 90
+                },
+                "size": 1,
+                "turn": 0
+            },
+            "speakers": [
+                "#FFFFFF",
+                "#FFE08A",
+                "#A7E3FF"
+            ],
+            "leave": {
+                "how": "none",
+                "ms": 120
+            }
+        },
+        "bar-plate": {
+            "title": "Bar and plate",
+            "type": {
+                "font": "montserrat",
+                "weight": 900,
+                "italic": false,
+                "size": 1,
+                "case": "upper",
+                "spacing": 0,
+                "line": 1.36,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "text",
+                "shape": "round",
+                "color": "#0B0C10",
+                "angle": 90,
+                "opacity": 0.94,
+                "padX": 0.44,
+                "padY": 0.36,
+                "radius": 0.18,
+                "bar": {
+                    "side": "left",
+                    "color": "#F7C531",
+                    "width": 0.15,
+                    "inset": 0
+                },
+                "come": {
+                    "how": "wipe",
+                    "ms": 460,
+                    "barMs": 100,
+                    "leadMs": 150
+                },
+                "leave": {
+                    "how": "wipe",
+                    "ms": 340
+                }
+            },
+            "rows": [
+                {},
+                {
+                    "size": 0.6,
+                    "font": "poppins",
+                    "weight": 600,
+                    "case": "typed",
+                    "fill": {
+                        "color": "#E9EAEE",
+                        "angle": 90
+                    }
+                }
+            ],
+            "card": {
+                "words": 0,
+                "letters": 0,
+                "lines": 0,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "rise",
+                "by": "line",
+                "ms": 380,
+                "gapMs": 90,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "rise",
+                "ms": 220
+            }
+        },
+        "strip": {
+            "title": "Name strip",
+            "type": {
+                "font": "montserrat",
+                "weight": 900,
+                "italic": false,
+                "size": 1,
+                "case": "upper",
+                "spacing": 0,
+                "line": 0.7,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#14161C",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "line",
+                "shape": "square",
+                "color": "#FFFFFF",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.36,
+                "padY": 0.24,
+                "radius": 0.2,
+                "come": {
+                    "how": "wipe",
+                    "ms": 380,
+                    "barMs": 100,
+                    "leadMs": 140
+                },
+                "leave": {
+                    "how": "wipe",
+                    "ms": 300
+                }
+            },
+            "rows": [
+                {
+                    "box": {
+                        "color": "#FFC928",
+                        "angle": 90,
+                        "opacity": 1
+                    }
+                },
+                {
+                    "size": 0.58,
+                    "font": "poppins",
+                    "weight": 600,
+                    "case": "typed",
+                    "box": {
+                        "color": "#FFFFFF",
+                        "angle": 90,
+                        "opacity": 1
+                    }
+                }
+            ],
+            "card": {
+                "words": 0,
+                "letters": 0,
+                "lines": 0,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "slide",
+                "by": "line",
+                "ms": 340,
+                "gapMs": 110,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "slide",
+                "ms": 200
+            }
+        },
+        "plain-line": {
+            "title": "Name and line",
+            "type": {
+                "font": "montserrat",
+                "weight": 900,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.36,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#15171D",
+                    "width": 0.03
+                }
+            ],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.9,
+                "x": 0,
+                "y": 0.04,
+                "blur": 0.28,
+                "solid": false
+            },
+            "glow": {
+                "color": "#000000",
+                "size": 0.5,
+                "strength": 0.75
+            },
+            "box": {
+                "around": "text",
+                "shape": "square",
+                "color": "#000000",
+                "angle": 90,
+                "opacity": 0,
+                "padX": 0,
+                "padY": 0.24,
+                "radius": 0.2,
+                "bar": {
+                    "side": "bottom",
+                    "color": "#FFFFFF",
+                    "width": 0.08,
+                    "inset": 0
+                },
+                "come": {
+                    "how": "wipe",
+                    "ms": 460,
+                    "barMs": 100,
+                    "leadMs": 160
+                },
+                "leave": {
+                    "how": "wipe",
+                    "ms": 340
+                }
+            },
+            "rows": [
+                {},
+                {
+                    "size": 0.58,
+                    "font": "poppins",
+                    "weight": 600
+                }
+            ],
+            "card": {
+                "words": 0,
+                "letters": 0,
+                "lines": 0,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "rise",
+                "by": "line",
+                "ms": 380,
+                "gapMs": 90,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "rise",
+                "ms": 220
+            }
+        },
+        "pill-tag": {
+            "title": "Pill tags",
+            "type": {
+                "font": "poppins",
+                "weight": 600,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 0.98,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.35,
+                "x": 0,
+                "y": 0.06,
+                "blur": 0.18,
+                "solid": false
+            },
+            "box": {
+                "around": "line",
+                "shape": "pill",
+                "color": "#12131A",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.55,
+                "padY": 0.2,
+                "radius": 0.2,
+                "come": {
+                    "how": "grow",
+                    "ms": 360,
+                    "barMs": 100,
+                    "leadMs": 120
+                },
+                "leave": {
+                    "how": "grow",
+                    "ms": 280
+                }
+            },
+            "rows": [
+                {
+                    "font": "montserrat",
+                    "weight": 900,
+                    "box": {
+                        "color": "#12131A",
+                        "angle": 90,
+                        "opacity": 1
+                    }
+                },
+                {
+                    "size": 0.56,
+                    "fill": {
+                        "color": "#15161C",
+                        "angle": 90
+                    },
+                    "box": {
+                        "color": "#B8F25B",
+                        "angle": 90,
+                        "opacity": 1
+                    }
+                }
+            ],
+            "card": {
+                "words": 0,
+                "letters": 0,
+                "lines": 0,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "pop",
+                "by": "line",
+                "ms": 320,
+                "gapMs": 100,
+                "spring": 0.35
+            },
+            "speakers": [],
+            "leave": {
+                "how": "pop",
+                "ms": 200
+            }
+        },
+        "duo-plates": {
+            "title": "Two plates",
+            "type": {
+                "font": "anton",
+                "weight": 400,
+                "italic": false,
+                "size": 1,
+                "case": "upper",
+                "spacing": 0.015,
+                "line": 1.1,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "line",
+                "shape": "round",
+                "color": "#2A2C7C",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.4,
+                "padY": 0.14,
+                "radius": 0.1,
+                "come": {
+                    "how": "wipe",
+                    "ms": 360,
+                    "barMs": 100,
+                    "leadMs": 150
+                },
+                "leave": {
+                    "how": "wipe",
+                    "ms": 300
+                }
+            },
+            "rows": [
+                {
+                    "box": {
+                        "color": "#D61F47",
+                        "to": "#B30F3C",
+                        "angle": 90,
+                        "opacity": 1
+                    }
+                },
+                {
+                    "size": 0.56,
+                    "font": "barlow-condensed",
+                    "weight": 700,
+                    "box": {
+                        "color": "#2A2C7C",
+                        "angle": 90,
+                        "opacity": 1
+                    }
+                }
+            ],
+            "card": {
+                "words": 0,
+                "letters": 0,
+                "lines": 0,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "rise",
+                "by": "line",
+                "ms": 340,
+                "gapMs": 120,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "fade",
+                "ms": 180
+            }
+        },
+        "frame-box": {
+            "title": "Framed card",
+            "type": {
+                "font": "dm-serif-display",
+                "weight": 400,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.34,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#F8F4EA",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "text",
+                "shape": "square",
+                "color": "#0D0F14",
+                "angle": 90,
+                "opacity": 0.93,
+                "padX": 0.55,
+                "padY": 0.34,
+                "radius": 0.2,
+                "edge": {
+                    "color": "#E7C77A",
+                    "width": 0.035
+                },
+                "bar": {
+                    "side": "top",
+                    "color": "#E7C77A",
+                    "width": 0.09,
+                    "inset": 0.3
+                },
+                "come": {
+                    "how": "grow",
+                    "ms": 560,
+                    "barMs": 220,
+                    "leadMs": 260
+                },
+                "leave": {
+                    "how": "fade",
+                    "ms": 300
+                }
+            },
+            "rows": [
+                {},
+                {
+                    "size": 0.42,
+                    "font": "montserrat",
+                    "weight": 900,
+                    "case": "upper",
+                    "fill": {
+                        "color": "#E7C77A",
+                        "angle": 90
+                    },
+                    "opacity": 0.95
+                }
+            ],
+            "card": {
+                "words": 0,
+                "letters": 0,
+                "lines": 0,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "line",
+                "ms": 420,
+                "gapMs": 140,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "fade",
+                "ms": 260
+            }
+        },
+        "ticket": {
+            "title": "Ticket",
+            "type": {
+                "font": "courier-prime",
+                "weight": 700,
+                "italic": false,
+                "size": 1,
+                "case": "upper",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#241B12",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "text",
+                "shape": "paper",
+                "color": "#F4E9CF",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.6,
+                "padY": 0.34,
+                "radius": 0.2,
+                "bar": {
+                    "side": "left",
+                    "color": "#D9432F",
+                    "width": 0.5,
+                    "inset": 0
+                },
+                "come": {
+                    "how": "wipe",
+                    "ms": 420,
+                    "barMs": 100,
+                    "leadMs": 160
+                },
+                "leave": {
+                    "how": "fade",
+                    "ms": 240
+                }
+            },
+            "rows": [
+                {},
+                {
+                    "size": 0.6,
+                    "fill": {
+                        "color": "#7A3F2A",
+                        "angle": 90
+                    }
+                }
+            ],
+            "card": {
+                "words": 0,
+                "letters": 0,
+                "lines": 0,
+                "stack": false,
+                "turn": -3.5
+            },
+            "show": "all",
+            "come": {
+                "how": "drop",
+                "by": "line",
+                "ms": 340,
+                "gapMs": 90,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "slide",
+                "ms": 220
+            }
+        },
+        "handwritten": {
+            "title": "Handwritten",
+            "type": {
+                "font": "caveat-brush",
+                "weight": 400,
+                "italic": false,
+                "size": 1.45,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.16,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#14161C",
+                    "width": 0.06
+                }
+            ],
+            "shadow": {
+                "color": "#000000",
+                "opacity": 0.75,
+                "x": 0,
+                "y": 0.05,
+                "blur": 0.2,
+                "solid": false
+            },
+            "glow": {
+                "color": "#000000",
+                "size": 0.45,
+                "strength": 0.55
+            },
+            "box": {
+                "around": "line",
+                "shape": "underline",
+                "color": "#FFD23F",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.1,
+                "padY": 0.02,
+                "radius": 0.2,
+                "come": {
+                    "how": "wipe",
+                    "ms": 520,
+                    "barMs": 100,
+                    "leadMs": 0
+                },
+                "leave": {
+                    "how": "wipe",
+                    "ms": 320
+                }
+            },
+            "rows": [
+                {},
+                {
+                    "size": 0.66,
+                    "box": {
+                        "color": "#000000",
+                        "angle": 90,
+                        "opacity": 0
+                    }
+                }
+            ],
+            "card": {
+                "words": 0,
+                "letters": 0,
+                "lines": 0,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "type",
+                "by": "letter",
+                "ms": 90,
+                "gapMs": 38,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "fade",
+                "ms": 240
+            }
+        },
+        "case-bar-right": {
+            "type": {
+                "font": "inter",
+                "weight": 800,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "text",
+                "shape": "round",
+                "color": "#101010",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.4,
+                "padY": 0.3,
+                "radius": 0.2,
+                "bar": {
+                    "side": "right",
+                    "color": "#FFFFFF",
+                    "width": 0.6,
+                    "inset": 0
+                }
+            },
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 140,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "case-bar-top": {
+            "type": {
+                "font": "inter",
+                "weight": 800,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [],
+            "box": {
+                "around": "line",
+                "shape": "round",
+                "color": "#101010",
+                "angle": 90,
+                "opacity": 1,
+                "padX": 0.4,
+                "padY": 0.3,
+                "radius": 0.2,
+                "bar": {
+                    "side": "top",
+                    "color": "#FFFFFF",
+                    "width": 0.2,
+                    "inset": 0
+                }
+            },
+            "rows": [
+                {
+                    "size": 1.5
+                },
+                {
+                    "size": 0.3
+                }
+            ],
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 140,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "speakers": [],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        },
+        "case-rows": {
+            "type": {
+                "font": "inter",
+                "weight": 800,
+                "italic": false,
+                "size": 0.8,
+                "case": "typed",
+                "spacing": 0.04,
+                "line": 0.9,
+                "slant": 0
+            },
+            "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+            },
+            "outline": [
+                {
+                    "color": "#000000",
+                    "width": 0.1
+                }
+            ],
+            "rows": [
+                {
+                    "font": "anton",
+                    "weight": 400,
+                    "case": "upper"
+                },
+                {
+                    "size": 1.2,
+                    "font": "vt323",
+                    "opacity": 0.5
+                },
+                {
+                    "font": "playfair-display",
+                    "case": "lower"
+                }
+            ],
+            "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+            },
+            "show": "all",
+            "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 140,
+                "gapMs": 40,
+                "spring": 0.3
+            },
+            "accent": {
+                "size": 1.3,
+                "turn": 0
+            },
+            "speakers": [],
+            "leave": {
+                "how": "fade",
+                "ms": 120
+            }
+        }
+    },
+    "cases": [
+        {
+            "look": "plate",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -344.889,
+                -137.43,
+                344.889,
+                135.72
+            ]
+        },
+        {
+            "look": "plate",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 33.809,
+            "box": [
+                -340.666,
+                -32.693,
+                340.666,
+                25.492
+            ]
+        },
+        {
+            "look": "plate",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -312.619,
+                -171.54,
+                312.619,
+                185.76
+            ]
+        },
+        {
+            "look": "plain",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -281.889,
+                -103.23,
+                281.889,
+                101.52
+            ]
+        },
+        {
+            "look": "plain",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 40.528,
+            "box": [
+                -380,
+                -23.79,
+                380,
+                15.158
+            ]
+        },
+        {
+            "look": "plain",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš",
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -339.88,
+                -86.94,
+                339.881,
+                101.16
+            ]
+        },
+        {
+            "look": "karaoke",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -344.889,
+                -137.43,
+                344.889,
+                135.72
+            ]
+        },
+        {
+            "look": "karaoke",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 33.809,
+            "box": [
+                -340.666,
+                -32.693,
+                340.666,
+                25.492
+            ]
+        },
+        {
+            "look": "karaoke",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -312.619,
+                -171.54,
+                312.619,
+                185.76
+            ]
+        },
+        {
+            "look": "outline",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -336.915,
+                -112.23,
+                336.915,
+                110.52
+            ]
+        },
+        {
+            "look": "outline",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 36.394,
+            "box": [
+                -374.639,
+                -25.003,
+                374.639,
+                17.251
+            ]
+        },
+        {
+            "look": "outline",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -300.6,
+                -146.34,
+                300.6,
+                160.56
+            ]
+        },
+        {
+            "look": "quiet",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 77.4,
+            "box": [
+                -276.318,
+                -88.159,
+                276.318,
+                91.332
+            ]
+        },
+        {
+            "look": "quiet",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 39.546,
+            "box": [
+                -380,
+                -24.044,
+                380,
+                14.078
+            ]
+        },
+        {
+            "look": "quiet",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš",
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 77.4,
+            "box": [
+                -344.894,
+                -79.18,
+                344.894,
+                80.728
+            ]
+        },
+        {
+            "look": "clear",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 85.5,
+            "box": [
+                -327.593,
+                -104.566,
+                327.593,
+                102.6
+            ]
+        },
+        {
+            "look": "clear",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 36.296,
+            "box": [
+                -375.08,
+                -24.064,
+                375.08,
+                16.696
+            ]
+        },
+        {
+            "look": "clear",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 85.5,
+            "box": [
+                -291.085,
+                -139.194,
+                291.085,
+                140.648
+            ]
+        },
+        {
+            "look": "yellow-punch",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ",
+                    "PŘIJDE"
+                ],
+                [
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -317.84,
+                -172.164,
+                317.84,
+                147.864
+            ]
+        },
+        {
+            "look": "yellow-punch",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 33.466,
+            "box": [
+                -373.216,
+                -23.828,
+                373.216,
+                15.127
+            ]
+        },
+        {
+            "look": "yellow-punch",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -373.158,
+                -164.88,
+                373.158,
+                151.38
+            ]
+        },
+        {
+            "look": "green-light",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ",
+                    "PŘIJDE"
+                ],
+                [
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 84.6,
+            "box": [
+                -311.025,
+                -156.468,
+                311.025,
+                138.11
+            ]
+        },
+        {
+            "look": "green-light",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 32.04,
+            "box": [
+                -374.744,
+                -21.371,
+                374.744,
+                14.931
+            ]
+        },
+        {
+            "look": "green-light",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 84.6,
+            "box": [
+                -378.732,
+                -151.18,
+                378.732,
+                146.358
+            ]
+        },
+        {
+            "look": "one-word",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ",
+                    "PŘIJDE"
+                ],
+                [
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 148.5,
+            "box": [
+                -349.703,
+                -311.583,
+                349.703,
+                275.646
+            ]
+        },
+        {
+            "look": "one-word",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 53.776,
+            "box": [
+                -373.369,
+                -39.875,
+                373.369,
+                27.292
+            ]
+        },
+        {
+            "look": "one-word",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,"
+                ],
+                [
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 148.5,
+            "box": [
+                -266.557,
+                -363.231,
+                266.558,
+                328.482
+            ]
+        },
+        {
+            "look": "jumping-box",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 88.2,
+            "box": [
+                -343.671,
+                -110.515,
+                343.671,
+                108.486
+            ]
+        },
+        {
+            "look": "jumping-box",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 35.666,
+            "box": [
+                -371.069,
+                -24.717,
+                371.069,
+                17.476
+            ]
+        },
+        {
+            "look": "jumping-box",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 88.2,
+            "box": [
+                -306.01,
+                -146.236,
+                306.01,
+                147.735
+            ]
+        },
+        {
+            "look": "tower",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ",
+                    "PŘIJDE"
+                ],
+                [
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 94.5,
+            "box": [
+                -216.649,
+                -221.666,
+                216.649,
+                197.457
+            ]
+        },
+        {
+            "look": "tower",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 54.601,
+            "box": [
+                -379.732,
+                -59.178,
+                379.732,
+                46.401
+            ]
+        },
+        {
+            "look": "tower",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ",
+                    "NA"
+                ],
+                [
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,"
+                ],
+                [
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 94.5,
+            "box": [
+                -238.672,
+                -327.825,
+                238.672,
+                306.242
+            ]
+        },
+        {
+            "look": "red-block",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ",
+                    "KŮŇ"
+                ],
+                [
+                    "PŘIJDE",
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 103.5,
+            "box": [
+                -333.529,
+                -141.226,
+                333.529,
+                111.107
+            ]
+        },
+        {
+            "look": "red-block",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 53.7,
+            "box": [
+                -372.032,
+                -35.066,
+                372.032,
+                25.668
+            ]
+        },
+        {
+            "look": "red-block",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 103.5,
+            "box": [
+                -304.859,
+                -187.18,
+                304.859,
+                179.107
+            ]
+        },
+        {
+            "look": "candy",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -352.605,
+                -122.976,
+                352.605,
+                118.118
+            ]
+        },
+        {
+            "look": "candy",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 37.813,
+            "box": [
+                -372.172,
+                -32.179,
+                372.172,
+                19.284
+            ]
+        },
+        {
+            "look": "candy",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -306.81,
+                -161.46,
+                306.81,
+                160.47
+            ]
+        },
+        {
+            "look": "highlighter",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 82.8,
+            "box": [
+                -306.401,
+                -116.665,
+                306.401,
+                112.691
+            ]
+        },
+        {
+            "look": "highlighter",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 35.482,
+            "box": [
+                -367.697,
+                -26.327,
+                367.697,
+                18.025
+            ]
+        },
+        {
+            "look": "highlighter",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš",
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 82.8,
+            "box": [
+                -366.473,
+                -103.169,
+                366.473,
+                109.213
+            ]
+        },
+        {
+            "look": "torn-paper",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 81,
+            "box": [
+                -376.289,
+                -139.707,
+                376.289,
+                136.062
+            ]
+        },
+        {
+            "look": "torn-paper",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 38.802,
+            "box": [
+                -365.089,
+                -46.413,
+                365.089,
+                36.868
+            ]
+        },
+        {
+            "look": "torn-paper",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 81,
+            "box": [
+                -354.328,
+                -189.677,
+                354.328,
+                191.216
+            ]
+        },
+        {
+            "look": "wave",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -342.335,
+                -116.379,
+                342.335,
+                112.66
+            ]
+        },
+        {
+            "look": "wave",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 38.184,
+            "box": [
+                -374.3,
+                -30.967,
+                374.3,
+                17.947
+            ]
+        },
+        {
+            "look": "wave",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -301.77,
+                -157.86,
+                301.77,
+                156.87
+            ]
+        },
+        {
+            "look": "comic",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ",
+                    "KŮŇ"
+                ],
+                [
+                    "PŘIJDE",
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 108,
+            "box": [
+                -332.918,
+                -175.415,
+                332.918,
+                136.574
+            ]
+        },
+        {
+            "look": "comic",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 58.929,
+            "box": [
+                -376.898,
+                -60.781,
+                376.898,
+                40.745
+            ]
+        },
+        {
+            "look": "comic",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ",
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 108,
+            "box": [
+                -378.445,
+                -160.895,
+                378.445,
+                135.191
+            ]
+        },
+        {
+            "look": "bubble",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 75.6,
+            "box": [
+                -303.194,
+                -119.75,
+                303.194,
+                116.122
+            ]
+        },
+        {
+            "look": "bubble",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 33.347,
+            "box": [
+                -355.916,
+                -34.414,
+                355.916,
+                26.611
+            ]
+        },
+        {
+            "look": "bubble",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš",
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 75.6,
+            "box": [
+                -358.042,
+                -107.428,
+                358.042,
+                112.946
+            ]
+        },
+        {
+            "look": "felt-pen",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 106.2,
+            "box": [
+                -295.447,
+                -123.284,
+                295.447,
+                139.885
+            ]
+        },
+        {
+            "look": "felt-pen",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 52.909,
+            "box": [
+                -375.963,
+                -42.652,
+                375.963,
+                34.98
+            ]
+        },
+        {
+            "look": "felt-pen",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš",
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 106.2,
+            "box": [
+                -337.107,
+                -110.33,
+                337.107,
+                124.349
+            ]
+        },
+        {
+            "look": "seventies",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký"
+                ],
+                [
+                    "kůň",
+                    "přijde"
+                ],
+                [
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -284.421,
+                -179.59,
+                284.421,
+                174.91
+            ]
+        },
+        {
+            "look": "seventies",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 35.029,
+            "box": [
+                -373.408,
+                -44.671,
+                373.408,
+                36.474
+            ]
+        },
+        {
+            "look": "seventies",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -329.48,
+                -168.74,
+                329.48,
+                174.05
+            ]
+        },
+        {
+            "look": "arcade",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký"
+                ],
+                [
+                    "kůň",
+                    "přijde"
+                ],
+                [
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 55.8,
+            "box": [
+                -288.374,
+                -129.456,
+                288.374,
+                129.456
+            ]
+        },
+        {
+            "look": "arcade",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 24.887,
+            "box": [
+                -376.29,
+                -15.43,
+                376.29,
+                15.43
+            ]
+        },
+        {
+            "look": "arcade",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 55.8,
+            "box": [
+                -372.074,
+                -129.456,
+                372.074,
+                129.456
+            ]
+        },
+        {
+            "look": "scoreboard",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ",
+                    "KŮŇ"
+                ],
+                [
+                    "PŘIJDE",
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 77.4,
+            "box": [
+                -373.726,
+                -125.078,
+                373.726,
+                109.134
+            ]
+        },
+        {
+            "look": "scoreboard",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 33.298,
+            "box": [
+                -361.698,
+                -27.504,
+                361.698,
+                21.144
+            ]
+        },
+        {
+            "look": "scoreboard",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 77.4,
+            "box": [
+                -348.107,
+                -183.902,
+                348.107,
+                176.085
+            ]
+        },
+        {
+            "look": "race",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ",
+                    "PŘIJDE"
+                ],
+                [
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 93.6,
+            "box": [
+                -297.684,
+                -179.809,
+                297.684,
+                154.725
+            ]
+        },
+        {
+            "look": "race",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 38.381,
+            "box": [
+                -368.956,
+                -30.206,
+                368.956,
+                20.304
+            ]
+        },
+        {
+            "look": "race",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 93.6,
+            "box": [
+                -361.811,
+                -178.495,
+                361.811,
+                168.48
+            ]
+        },
+        {
+            "look": "neon",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -322.096,
+                -103.797,
+                322.097,
+                105.903
+            ]
+        },
+        {
+            "look": "neon",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 37.301,
+            "box": [
+                -378.156,
+                -23.761,
+                378.156,
+                15.032
+            ]
+        },
+        {
+            "look": "neon",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -281.745,
+                -142.74,
+                281.745,
+                149.31
+            ]
+        },
+        {
+            "look": "console",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 117,
+            "box": [
+                -355.68,
+                -152.685,
+                355.68,
+                143.325
+            ]
+        },
+        {
+            "look": "console",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 58.653,
+            "box": [
+                -365.997,
+                -39.884,
+                365.997,
+                25.807
+            ]
+        },
+        {
+            "look": "console",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 117,
+            "box": [
+                -332.28,
+                -207.09,
+                332.28,
+                216.45
+            ]
+        },
+        {
+            "look": "boss-fight",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ",
+                    "PŘIJDE"
+                ],
+                [
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 86.4,
+            "box": [
+                -311.245,
+                -170.368,
+                311.245,
+                147.904
+            ]
+        },
+        {
+            "look": "boss-fight",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 35.011,
+            "box": [
+                -374.861,
+                -25.208,
+                374.861,
+                16.63
+            ]
+        },
+        {
+            "look": "boss-fight",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 86.4,
+            "box": [
+                -369.878,
+                -158.976,
+                369.878,
+                145.152
+            ]
+        },
+        {
+            "look": "breaking",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ",
+                    "KŮŇ"
+                ],
+                [
+                    "PŘIJDE",
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 91.8,
+            "box": [
+                -299.727,
+                -140.179,
+                299.727,
+                113.648
+            ]
+        },
+        {
+            "look": "breaking",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 51.052,
+            "box": [
+                -366.146,
+                -37.574,
+                366.146,
+                28.487
+            ]
+        },
+        {
+            "look": "breaking",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ",
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 91.8,
+            "box": [
+                -335.345,
+                -129.989,
+                335.345,
+                121.91
+            ]
+        },
+        {
+            "look": "white-strip",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 81,
+            "box": [
+                -258.795,
+                -129.6,
+                258.795,
+                125.145
+            ]
+        },
+        {
+            "look": "white-strip",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 46.494,
+            "box": [
+                -367.578,
+                -40.263,
+                367.578,
+                29.105
+            ]
+        },
+        {
+            "look": "white-strip",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš",
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 81,
+            "box": [
+                -306.504,
+                -112.104,
+                306.504,
+                120.933
+            ]
+        },
+        {
+            "look": "television",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 63,
+            "box": [
+                -245.07,
+                -96.957,
+                245.07,
+                99.54
+            ]
+        },
+        {
+            "look": "television",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 37.448,
+            "box": [
+                -371.823,
+                -30.258,
+                371.823,
+                20.821
+            ]
+        },
+        {
+            "look": "television",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš",
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 63,
+            "box": [
+                -300.888,
+                -89.019,
+                300.888,
+                90.279
+            ]
+        },
+        {
+            "look": "film",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 84.6,
+            "box": [
+                -272.116,
+                -94.16,
+                272.116,
+                95.598
+            ]
+        },
+        {
+            "look": "film",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 43.038,
+            "box": [
+                -380,
+                -23.8,
+                380,
+                14.977
+            ]
+        },
+        {
+            "look": "film",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš",
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 84.6,
+            "box": [
+                -325.16,
+                -84.769,
+                325.16,
+                88.745
+            ]
+        },
+        {
+            "look": "poster",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ",
+                    "KŮŇ"
+                ],
+                [
+                    "PŘIJDE",
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 130.5,
+            "box": [
+                -353.524,
+                -146.421,
+                353.525,
+                119.277
+            ]
+        },
+        {
+            "look": "poster",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 59.97,
+            "box": [
+                -380,
+                -30.705,
+                380,
+                21.589
+            ]
+        },
+        {
+            "look": "poster",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 130.5,
+            "box": [
+                -328.077,
+                -212.976,
+                328.077,
+                207.495
+            ]
+        },
+        {
+            "look": "quote",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -294.21,
+                -102.87,
+                294.21,
+                99.18
+            ]
+        },
+        {
+            "look": "quote",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 37.064,
+            "box": [
+                -380,
+                -22.387,
+                380,
+                20.089
+            ]
+        },
+        {
+            "look": "quote",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš",
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -355.815,
+                -94.77,
+                355.815,
+                94.5
+            ]
+        },
+        {
+            "look": "typewriter",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 86.4,
+            "box": [
+                -362.88,
+                -94.608,
+                362.88,
+                90.72
+            ]
+        },
+        {
+            "look": "typewriter",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 42.222,
+            "box": [
+                -380,
+                -23.096,
+                380,
+                12.709
+            ]
+        },
+        {
+            "look": "typewriter",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 86.4,
+            "box": [
+                -336.96,
+                -132.624,
+                336.96,
+                134.266
+            ]
+        },
+        {
+            "look": "bar-plate",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ",
+                    "PŘIJDE"
+                ],
+                [
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -349.47,
+                -205.83,
+                335.97,
+                186.3
+            ]
+        },
+        {
+            "look": "bar-plate",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 30.661,
+            "box": [
+                -351.74,
+                -28.422,
+                347.141,
+                22.26
+            ]
+        },
+        {
+            "look": "bar-plate",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,"
+                ],
+                [
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -288.27,
+                -267.03,
+                274.77,
+                248.94
+            ]
+        },
+        {
+            "look": "bar-plate",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ"
+                ],
+                [
+                    "mistr",
+                    "světa",
+                    "v",
+                    "agility"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -349.47,
+                -181.35,
+                335.97,
+                176.562
+            ]
+        },
+        {
+            "look": "bar-plate",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "ALICE"
+                ],
+                [
+                    "Just",
+                    "Chatting"
+                ],
+                [
+                    "12.",
+                    "prosince"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -239.454,
+                -138.78,
+                225.954,
+                151.596
+            ]
+        },
+        {
+            "look": "bar-plate",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "PŘÍŠERNĚ"
+                ],
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ-BĚŽEC"
+                ],
+                [
+                    "poslala",
+                    "klip",
+                    "z",
+                    "přenosu,"
+                ],
+                [
+                    "na",
+                    "který",
+                    "se",
+                    "ptali"
+                ],
+                [
+                    "úplně",
+                    "všichni"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -356.742,
+                -315.99,
+                343.242,
+                310.716
+            ]
+        },
+        {
+            "look": "bar-plate",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "gyp"
+                ]
+            ],
+            "letterPx": 30.661,
+            "box": [
+                -351.74,
+                -40.932,
+                347.141,
+                39.301
+            ]
+        },
+        {
+            "look": "strip",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ",
+                    "PŘIJDE"
+                ],
+                [
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -328.77,
+                -203.67,
+                328.77,
+                184.14
+            ]
+        },
+        {
+            "look": "strip",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 31.943,
+            "box": [
+                -359.099,
+                -25.778,
+                359.099,
+                19.357
+            ]
+        },
+        {
+            "look": "strip",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,"
+                ],
+                [
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -267.57,
+                -251.055,
+                267.57,
+                232.965
+            ]
+        },
+        {
+            "look": "strip",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ"
+                ],
+                [
+                    "mistr",
+                    "světa",
+                    "v",
+                    "agility"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -328.77,
+                -182.867,
+                328.77,
+                177.588
+            ]
+        },
+        {
+            "look": "strip",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "ALICE"
+                ],
+                [
+                    "Just",
+                    "Chatting"
+                ],
+                [
+                    "12.",
+                    "prosince"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -212.542,
+                -146.51,
+                212.542,
+                158.851
+            ]
+        },
+        {
+            "look": "strip",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "PŘÍŠERNĚ"
+                ],
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ-BĚŽEC"
+                ],
+                [
+                    "poslala",
+                    "klip",
+                    "z",
+                    "přenosu,"
+                ],
+                [
+                    "na",
+                    "který",
+                    "se",
+                    "ptali"
+                ],
+                [
+                    "úplně",
+                    "všichni"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -328.77,
+                -345.82,
+                328.77,
+                340.07
+            ]
+        },
+        {
+            "look": "strip",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "gyp"
+                ]
+            ],
+            "letterPx": 31.943,
+            "box": [
+                -359.099,
+                -40.165,
+                359.099,
+                38.292
+            ]
+        },
+        {
+            "look": "plain-line",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -359.64,
+                -133.83,
+                359.64,
+                139.86
+            ]
+        },
+        {
+            "look": "plain-line",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 34.672,
+            "box": [
+                -378.34,
+                -27.98,
+                378.34,
+                23.785
+            ]
+        },
+        {
+            "look": "plain-line",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -315.99,
+                -181.53,
+                315.99,
+                197.1
+            ]
+        },
+        {
+            "look": "plain-line",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "mistr",
+                    "světa",
+                    "v",
+                    "agility"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -359.64,
+                -108.126,
+                359.64,
+                110.047
+            ]
+        },
+        {
+            "look": "plain-line",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "alice"
+                ],
+                [
+                    "Just",
+                    "Chatting"
+                ],
+                [
+                    "12.",
+                    "prosince"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -183.469,
+                -134.982,
+                183.469,
+                145.073
+            ]
+        },
+        {
+            "look": "plain-line",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Příšerně"
+                ],
+                [
+                    "žluťoučký"
+                ],
+                [
+                    "kůň-běžec"
+                ],
+                [
+                    "poslala",
+                    "klip",
+                    "z",
+                    "přenosu,",
+                    "na"
+                ],
+                [
+                    "který",
+                    "se",
+                    "ptali",
+                    "úplně",
+                    "všichni"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -358.365,
+                -252.522,
+                358.365,
+                267.473
+            ]
+        },
+        {
+            "look": "plain-line",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "gyp"
+                ]
+            ],
+            "letterPx": 34.672,
+            "box": [
+                -378.34,
+                -41.655,
+                378.34,
+                42.395
+            ]
+        },
+        {
+            "look": "pill-tag",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký"
+                ],
+                [
+                    "kůň",
+                    "přijde"
+                ],
+                [
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -300.375,
+                -196.515,
+                300.375,
+                194.445
+            ]
+        },
+        {
+            "look": "pill-tag",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 30.371,
+            "box": [
+                -347.204,
+                -23.295,
+                347.204,
+                17.19
+            ]
+        },
+        {
+            "look": "pill-tag",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -361.71,
+                -169.335,
+                361.71,
+                177.705
+            ]
+        },
+        {
+            "look": "pill-tag",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký"
+                ],
+                [
+                    "kůň"
+                ],
+                [
+                    "mistr",
+                    "světa",
+                    "v",
+                    "agility"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -301.147,
+                -173.027,
+                301.147,
+                167.256
+            ]
+        },
+        {
+            "look": "pill-tag",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "alice"
+                ],
+                [
+                    "Just",
+                    "Chatting"
+                ],
+                [
+                    "12.",
+                    "prosince"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -223.43,
+                -143.233,
+                223.43,
+                145.649
+            ]
+        },
+        {
+            "look": "pill-tag",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Příšerně"
+                ],
+                [
+                    "žluťoučký"
+                ],
+                [
+                    "kůň-běžec"
+                ],
+                [
+                    "poslala",
+                    "klip",
+                    "z",
+                    "přenosu,"
+                ],
+                [
+                    "na",
+                    "který",
+                    "se",
+                    "ptali"
+                ],
+                [
+                    "úplně",
+                    "všichni"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -332.899,
+                -303.802,
+                332.899,
+                311.078
+            ]
+        },
+        {
+            "look": "pill-tag",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "gyp"
+                ]
+            ],
+            "letterPx": 30.371,
+            "box": [
+                -347.204,
+                -35.548,
+                347.204,
+                33.6
+            ]
+        },
+        {
+            "look": "duo-plates",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ",
+                    "KŮŇ"
+                ],
+                [
+                    "PŘIJDE",
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -300.87,
+                -147.06,
+                300.87,
+                114.48
+            ]
+        },
+        {
+            "look": "duo-plates",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 48.516,
+            "box": [
+                -363.406,
+                -39.37,
+                363.406,
+                28.018
+            ]
+        },
+        {
+            "look": "duo-plates",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ",
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -356.58,
+                -125.01,
+                356.58,
+                113.58
+            ]
+        },
+        {
+            "look": "duo-plates",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ",
+                    "KŮŇ"
+                ],
+                [
+                    "MISTR",
+                    "SVĚTA",
+                    "V",
+                    "AGILITY"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -300.24,
+                -119.842,
+                300.24,
+                86.945
+            ]
+        },
+        {
+            "look": "duo-plates",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "ALICE"
+                ],
+                [
+                    "JUST",
+                    "CHATTING"
+                ],
+                [
+                    "12.",
+                    "PROSINCE"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -181.681,
+                -113.42,
+                181.681,
+                113.103
+            ]
+        },
+        {
+            "look": "duo-plates",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "PŘÍŠERNĚ"
+                ],
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ-BĚŽEC"
+                ],
+                [
+                    "POSLALA",
+                    "KLIP",
+                    "Z",
+                    "PŘENOSU,"
+                ],
+                [
+                    "NA",
+                    "KTERÝ",
+                    "SE",
+                    "PTALI",
+                    "ÚPLNĚ",
+                    "VŠICHNI"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -359.518,
+                -276.489,
+                359.518,
+                255.112
+            ]
+        },
+        {
+            "look": "duo-plates",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "GYP"
+                ]
+            ],
+            "letterPx": 48.516,
+            "box": [
+                -363.406,
+                -55.974,
+                363.406,
+                44.451
+            ]
+        },
+        {
+            "look": "frame-box",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -342.135,
+                -151.92,
+                342.135,
+                145.35
+            ]
+        },
+        {
+            "look": "frame-box",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 37.075,
+            "box": [
+                -349.039,
+                -37.742,
+                349.039,
+                26.805
+            ]
+        },
+        {
+            "look": "frame-box",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -310.59,
+                -202.23,
+                310.59,
+                198.36
+            ]
+        },
+        {
+            "look": "frame-box",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "MISTR",
+                    "SVĚTA",
+                    "V",
+                    "AGILITY"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -342.135,
+                -122.451,
+                342.135,
+                94.886
+            ]
+        },
+        {
+            "look": "frame-box",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "alice"
+                ],
+                [
+                    "JUST",
+                    "CHATTING"
+                ],
+                [
+                    "12.",
+                    "PROSINCE"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -214.188,
+                -125.892,
+                214.188,
+                114.707
+            ]
+        },
+        {
+            "look": "frame-box",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Příšerně"
+                ],
+                [
+                    "žluťoučký"
+                ],
+                [
+                    "kůň-běžec"
+                ],
+                [
+                    "POSLALA",
+                    "KLIP"
+                ],
+                [
+                    "Z",
+                    "PŘENOSU,",
+                    "NA",
+                    "KTERÝ"
+                ],
+                [
+                    "SE",
+                    "PTALI",
+                    "ÚPLNĚ",
+                    "VŠICHNI"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -307.97,
+                -278.208,
+                307.97,
+                260.633
+            ]
+        },
+        {
+            "look": "frame-box",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "GYP"
+                ]
+            ],
+            "letterPx": 37.075,
+            "box": [
+                -349.039,
+                -48.175,
+                349.039,
+                36.82
+            ]
+        },
+        {
+            "look": "ticket",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ",
+                    "PŘIJDE"
+                ],
+                [
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -379.351,
+                -201.783,
+                334.351,
+                179.643
+            ]
+        },
+        {
+            "look": "ticket",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 33.722,
+            "box": [
+                -342.167,
+                -50.19,
+                325.306,
+                41.894
+            ]
+        },
+        {
+            "look": "ticket",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ"
+                ],
+                [
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,"
+                ],
+                [
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -328.428,
+                -248.887,
+                283.428,
+                226.747
+            ]
+        },
+        {
+            "look": "ticket",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ"
+                ],
+                [
+                    "MISTR",
+                    "SVĚTA"
+                ],
+                [
+                    "V",
+                    "AGILITY"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -352.955,
+                -210.215,
+                307.955,
+                187.679
+            ]
+        },
+        {
+            "look": "ticket",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "ALICE"
+                ],
+                [
+                    "JUST",
+                    "CHATTING"
+                ],
+                [
+                    "12.",
+                    "PROSINCE"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -316.799,
+                -135.607,
+                271.799,
+                135.301
+            ]
+        },
+        {
+            "look": "ticket",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "PŘÍŠERNĚ"
+                ],
+                [
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ-BĚŽEC"
+                ],
+                [
+                    "POSLALA",
+                    "KLIP"
+                ],
+                [
+                    "Z",
+                    "PŘENOSU,",
+                    "NA"
+                ],
+                [
+                    "KTERÝ",
+                    "SE",
+                    "PTALI"
+                ],
+                [
+                    "ÚPLNĚ",
+                    "VŠICHNI"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -359.724,
+                -321.095,
+                314.724,
+                298.559
+            ]
+        },
+        {
+            "look": "ticket",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "GYP"
+                ]
+            ],
+            "letterPx": 33.722,
+            "box": [
+                -342.854,
+                -61.52,
+                325.993,
+                53.076
+            ]
+        },
+        {
+            "look": "handwritten",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "přijde",
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 130.5,
+            "box": [
+                -348.631,
+                -150.532,
+                348.631,
+                160.58
+            ]
+        },
+        {
+            "look": "handwritten",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 52.41,
+            "box": [
+                -372.191,
+                -30.948,
+                372.191,
+                23.349
+            ]
+        },
+        {
+            "look": "handwritten",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 130.5,
+            "box": [
+                -306.349,
+                -203.776,
+                306.349,
+                221.002
+            ]
+        },
+        {
+            "look": "handwritten",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký",
+                    "kůň"
+                ],
+                [
+                    "mistr",
+                    "světa",
+                    "v",
+                    "agility"
+                ]
+            ],
+            "letterPx": 130.5,
+            "box": [
+                -348.631,
+                -124.797,
+                348.631,
+                120.295
+            ]
+        },
+        {
+            "look": "handwritten",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "alice"
+                ],
+                [
+                    "Just",
+                    "Chatting"
+                ],
+                [
+                    "12.",
+                    "prosince"
+                ]
+            ],
+            "letterPx": 130.5,
+            "box": [
+                -222.777,
+                -154.134,
+                222.777,
+                173.265
+            ]
+        },
+        {
+            "look": "handwritten",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Příšerně"
+                ],
+                [
+                    "žluťoučký"
+                ],
+                [
+                    "kůň-běžec"
+                ],
+                [
+                    "poslala",
+                    "klip",
+                    "z",
+                    "přenosu,"
+                ],
+                [
+                    "na",
+                    "který",
+                    "se",
+                    "ptali"
+                ],
+                [
+                    "úplně",
+                    "všichni"
+                ]
+            ],
+            "letterPx": 130.5,
+            "box": [
+                -356.407,
+                -352.989,
+                356.407,
+                374.6
+            ]
+        },
+        {
+            "look": "handwritten",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "gyp"
+                ]
+            ],
+            "letterPx": 52.41,
+            "box": [
+                -372.191,
+                -51.011,
+                372.191,
+                49.522
+            ]
+        },
+        {
+            "look": "case-bar-right",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký"
+                ],
+                [
+                    "kůň",
+                    "přijde"
+                ],
+                [
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -266.625,
+                -180.63,
+                320.625,
+                178.92
+            ]
+        },
+        {
+            "look": "case-bar-right",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 31.097,
+            "box": [
+                -329.439,
+                -27.583,
+                348.097,
+                20.959
+            ]
+        },
+        {
+            "look": "case-bar-right",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,",
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -324,
+                -164.34,
+                378,
+                178.56
+            ]
+        },
+        {
+            "look": "case-bar-right",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký"
+                ],
+                [
+                    "kůň"
+                ],
+                [
+                    "mistr",
+                    "světa"
+                ],
+                [
+                    "v",
+                    "agility"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -286.335,
+                -231.03,
+                340.335,
+                230.4
+            ]
+        },
+        {
+            "look": "case-bar-right",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "alice"
+                ],
+                [
+                    "Just",
+                    "Chatting"
+                ],
+                [
+                    "12.",
+                    "prosince"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -336.915,
+                -164.7,
+                390.915,
+                178.92
+            ]
+        },
+        {
+            "look": "case-bar-right",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Příšerně"
+                ],
+                [
+                    "žluťoučký"
+                ],
+                [
+                    "kůň-běžec"
+                ],
+                [
+                    "poslala",
+                    "klip"
+                ],
+                [
+                    "z",
+                    "přenosu,",
+                    "na"
+                ],
+                [
+                    "který",
+                    "se",
+                    "ptali"
+                ],
+                [
+                    "úplně",
+                    "všichni"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -338.22,
+                -365.94,
+                392.22,
+                380.52
+            ]
+        },
+        {
+            "look": "case-bar-right",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "gyp"
+                ]
+            ],
+            "letterPx": 31.097,
+            "box": [
+                -329.439,
+                -44.997,
+                348.097,
+                44.779
+            ]
+        },
+        {
+            "look": "case-bar-top",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký"
+                ],
+                [
+                    "kůň",
+                    "přijde"
+                ],
+                [
+                    "v",
+                    "pátek"
+                ]
+            ],
+            "letterPx": 89.496,
+            "box": [
+                -379.798,
+                -330.732,
+                379.798,
+                310.282
+            ]
+        },
+        {
+            "look": "case-bar-top",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 22.497,
+            "box": [
+                -352.999,
+                -31.057,
+                352.999,
+                19.37
+            ]
+        },
+        {
+            "look": "case-bar-top",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Co",
+                    "říkáš"
+                ],
+                [
+                    "na",
+                    "mýho"
+                ],
+                [
+                    "rebela,"
+                ],
+                [
+                    "vole?"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -322.267,
+                -386.887,
+                322.268,
+                364.568
+            ]
+        },
+        {
+            "look": "case-bar-top",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "Žluťoučký"
+                ],
+                [
+                    "kůň"
+                ],
+                [
+                    "mistr",
+                    "světa",
+                    "v",
+                    "agility"
+                ]
+            ],
+            "letterPx": 89.496,
+            "box": [
+                -379.798,
+                -276.216,
+                379.798,
+                234.18
+            ]
+        },
+        {
+            "look": "case-bar-top",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "alice"
+                ],
+                [
+                    "Just",
+                    "Chatting"
+                ],
+                [
+                    "12.",
+                    "prosince"
+                ]
+            ],
+            "letterPx": 90,
+            "box": [
+                -194.625,
+                -196.839,
+                194.625,
+                178.137
+            ]
+        },
+        {
+            "look": "case-bar-top",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "Příšerně"
+                ],
+                [
+                    "žluťoučký"
+                ],
+                [
+                    "kůň-běžec"
+                ],
+                [
+                    "poslala",
+                    "klip",
+                    "z",
+                    "přenosu,"
+                ],
+                [
+                    "na",
+                    "který",
+                    "se",
+                    "ptali",
+                    "úplně",
+                    "všichni"
+                ]
+            ],
+            "letterPx": 85.732,
+            "box": [
+                -378.293,
+                -374.825,
+                378.293,
+                357.627
+            ]
+        },
+        {
+            "look": "case-bar-top",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "gyp"
+                ]
+            ],
+            "letterPx": 22.497,
+            "box": [
+                -352.999,
+                -42.681,
+                352.999,
+                32.114
+            ]
+        },
+        {
+            "look": "case-rows",
+            "text": "Žluťoučký kůň přijde v pátek",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ",
+                    "KŮŇ"
+                ],
+                [
+                    "PŘIJDE",
+                    "V",
+                    "PÁTEK"
+                ]
+            ],
+            "letterPx": 72,
+            "box": [
+                -247.831,
+                -124.204,
+                247.831,
+                90.148
+            ]
+        },
+        {
+            "look": "case-rows",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ]
+            ],
+            "letterPx": 50.02,
+            "box": [
+                -377.802,
+                -38.591,
+                377.802,
+                26.886
+            ]
+        },
+        {
+            "look": "case-rows",
+            "text": "Co říkáš na mýho rebela, vole?",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "CO",
+                    "ŘÍKÁŠ",
+                    "NA",
+                    "MÝHO"
+                ],
+                [
+                    "REBELA,",
+                    "VOLE?"
+                ]
+            ],
+            "letterPx": 72,
+            "box": [
+                -283.104,
+                -89.208,
+                283.104,
+                80.064
+            ]
+        },
+        {
+            "look": "case-rows",
+            "text": "Žluťoučký kůň\nmistr světa v agility",
+            "px": 90,
+            "wrapPx": 760,
+            "accent": 1,
+            "lines": [
+                [
+                    "ŽLUŤOUČKÝ",
+                    "KŮŇ"
+                ],
+                [
+                    "mistr",
+                    "světa"
+                ],
+                [
+                    "v",
+                    "agility"
+                ]
+            ],
+            "letterPx": 72,
+            "box": [
+                -247.831,
+                -159.793,
+                247.831,
+                138.985
+            ]
+        },
+        {
+            "look": "case-rows",
+            "text": "alice\nJust Chatting\n12. prosince",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "ALICE"
+                ],
+                [
+                    "Just",
+                    "Chatting"
+                ],
+                [
+                    "12.",
+                    "prosince"
+                ]
+            ],
+            "letterPx": 72,
+            "box": [
+                -254.304,
+                -114.48,
+                254.304,
+                126.936
+            ]
+        },
+        {
+            "look": "case-rows",
+            "text": "Příšerně žluťoučký kůň-běžec\nposlala klip z přenosu, na který se ptali úplně všichni",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "PŘÍŠERNĚ",
+                    "ŽLUŤOUČKÝ"
+                ],
+                [
+                    "KŮŇ-BĚŽEC"
+                ],
+                [
+                    "poslala",
+                    "klip"
+                ],
+                [
+                    "z",
+                    "přenosu,",
+                    "na"
+                ],
+                [
+                    "který",
+                    "se",
+                    "ptali"
+                ],
+                [
+                    "úplně",
+                    "všichni"
+                ]
+            ],
+            "letterPx": 72,
+            "box": [
+                -310.284,
+                -257.76,
+                310.284,
+                254.16
+            ]
+        },
+        {
+            "look": "case-rows",
+            "text": "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI\ngyp",
+            "px": 90,
+            "wrapPx": 760,
+            "lines": [
+                [
+                    "NEJNEOBHOSPODAŘOVÁVATELNĚJŠÍMI"
+                ],
+                [
+                    "gyp"
+                ]
+            ],
+            "letterPx": 50.02,
+            "box": [
+                -377.802,
+                -65.601,
+                377.802,
+                63.1
+            ]
+        }
+    ]
+}

@@ -21,6 +21,28 @@ public enum MainBusy {
             public var passes: Int
         }
 
+        /// One long pass of the run loop. `ms` minus `cpuMs` is what the main thread waited in it, for another process, for a
+        /// lock or for a core: a repair of our own code cannot take that away.
+        public struct Pass: Sendable, Equatable, Codable {
+            /// When it began, counted from `start()`.
+            public var atMs: Double
+            public var ms: Double
+            public var cpuMs: Double
+            /// The bodies that were drawn in it (RenderProbe), empty while the probe is off.
+            public var bodies: [String: Int]
+        }
+
+        private struct Awake {
+            let at: CFAbsoluteTime
+            let cpu: UInt64
+            let bodies: [String: Int]
+        }
+
+        /// The passes of at least `keeps` milliseconds, in the order in which they ran.
+        public private(set) var long: [Pass] = []
+        private let keeps: Double?
+        private var began: CFAbsoluteTime = 0
+        private var awake: Awake?
         private var busy: CFAbsoluteTime = 0
         private var longest: CFAbsoluteTime = 0
         private var passes = 0
@@ -28,14 +50,17 @@ public enum MainBusy {
         private var wake: CFRunLoopObserver?
         private var sleep: CFRunLoopObserver?
 
-        public init() {}
+        /// `keeps`: also remember each pass that was at least so many milliseconds long. For a bench; without it a pass costs
+        /// two clock reads.
+        public init(keeps: Double? = nil) { self.keeps = keeps }
 
         /// Counts from now: the pass this runs in counts as awake.
         public func start() {
             guard wake == nil else { return }
-            wokeAt = CFAbsoluteTimeGetCurrent()
+            began = CFAbsoluteTimeGetCurrent()
+            open(at: began)
             let wake = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.afterWaiting.rawValue, true, Int.min) { [weak self] _, _ in
-                self?.wokeAt = CFAbsoluteTimeGetCurrent()
+                self?.open(at: CFAbsoluteTimeGetCurrent())
             }
             let sleep = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, Int.max) { [weak self] _, _ in
                 self?.close(at: CFAbsoluteTimeGetCurrent())
@@ -63,9 +88,23 @@ public enum MainBusy {
             return read(now: now)
         }
 
+        private func open(at now: CFAbsoluteTime) {
+            wokeAt = now
+            if keeps != nil { awake = Awake(at: now, cpu: clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), bodies: RenderProbe.enabled ? RenderProbe.snapshot() : [:]) }
+        }
+
         private func close(at now: CFAbsoluteTime) {
             guard let woke = wokeAt else { return }
             let pass = now - woke
+            if let keeps, let awake, pass * 1000 >= keeps {
+                let cpu = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - awake.cpu) / 1_000_000
+                let drawn = RenderProbe.enabled ? RenderProbe.snapshot().reduce(into: [String: Int]()) { ran, entry in
+                    let count = entry.value - (awake.bodies[entry.key] ?? 0)
+                    if count > 0 { ran[entry.key] = count }
+                } : [:]
+                long.append(Pass(atMs: (woke - began) * 1000, ms: pass * 1000, cpuMs: cpu, bodies: drawn))
+            }
+            awake = nil
             busy += pass
             longest = max(longest, pass)
             passes += 1

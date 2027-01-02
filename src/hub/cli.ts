@@ -140,6 +140,7 @@ program
     .option("--prompts", "open the prompt library picker (⌘⇧P)")
     .option("--handoff", "open the handoff composer for --session (or the selected session)")
     .option("--usage-section [section]", `open the Usage mode at this section: ${HUB_USAGE_SECTIONS.join("|")}`)
+    .option("--usage-tool <name>", "with --usage-section calls: only this tool's AI calls")
     .option("--usage-session <id>", "open the Usage mode at this session's analysis")
     .option("--usage-harness <harness>", "with --usage-session: its harness (claude, codex, grok)")
     .option(
@@ -173,6 +174,7 @@ program
             prompts?: boolean;
             handoff?: boolean;
             usageSection?: string | true;
+            usageTool?: string;
             usageSession?: string;
             usageHarness?: string;
             usageAccount: string[];
@@ -237,6 +239,7 @@ program
                         worktree: opts.worktree,
                         work: opts.work,
                         usageSection,
+                        usageTool: opts.usageTool,
                         usageSession: opts.usageSession,
                         usageHarness: opts.usageHarness,
                         usageAccounts: opts.usageAccount,
@@ -272,6 +275,7 @@ program
                     prompts: opts.prompts,
                     handoff: opts.handoff,
                     usageSection,
+                    usageTool: opts.usageTool,
                     usageSession: opts.usageSession,
                     usageHarness: opts.usageHarness,
                     usageAccounts: opts.usageAccount,

@@ -228,7 +228,7 @@ extension Looks {
     /// fades in (TextMotion in Overlays.swift). Before 2026-11-09 the typed letters were set as a text of their own, so a
     /// centred or right-aligned line slid sideways while a later line typed and then jumped into place.
     static func drawText(_ note: EditProject.TextNote, opacity: Double, plates: TextPlates, on image: CIImage, size: CGSize,
-                         sinceUs: Int64? = nil) -> CIImage {
+                         sinceUs: Int64? = nil, pose: TextCardPose = .init()) -> CIImage {
         // R4 6 animated texts
         let motion = TextMotion.at(sinceUs: sinceUs, note: note)
         let style = textPlateStyle(note, size: size)
@@ -242,7 +242,7 @@ extension Looks {
             else { return image }
             plate = typed
         }
-        let shown = opacity * motion.opacity
+        let shown = opacity * motion.opacity * pose.opacity
         if shown < 0.999 {
             plate = plate.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(shown))])
         }
@@ -250,14 +250,25 @@ extension Looks {
         // of the full one and its extent keeps that part's place, and a risen one lands where it rests.
         let rest = textPlateRect(note, plate: full.extent.size, size: size)
         let top = rest.maxY - full.extent.height - motion.drop * rest.height
-        return plate.transformed(by: CGAffineTransform(translationX: rest.minX, y: top.rounded())).composited(over: image)
+        plate = plate.transformed(by: CGAffineTransform(translationX: rest.minX, y: top.rounded()))
+        guard pose.scale != 1 || pose.turn != 0 else { return plate.composited(over: image) }
+        // It grows from the side that its lines stand at. The pose counts y down.
+        let side: CGFloat = switch note.block?.align ?? .center {
+        case .left: rest.minX
+        case .center: rest.midX
+        case .right: rest.maxX
+        }
+        return plate.transformed(by: pose.transform(about: CGPoint(x: side, y: -rest.midY))).composited(over: image)
     }
 
     /// The font size, wrap width and line alignment a text's plate is made with on a canvas of `size`.
     static func textPlateStyle(_ note: EditProject.TextNote, size: CGSize) -> (fontSize: CGFloat, wrap: CGFloat, alignment: NSTextAlignment) {
         let unit = min(size.width, size.height)
         // R5 10 multi-line texts: the block's wrap width and line alignment.
-        return (max(8, (note.size * unit).rounded()), textBlockWidth(note, canvasWidth: size.width), textAlignment(note.block?.align))
+        let font = max(8, (note.size * unit).rounded())
+        // The letters of a text behind the person may take the whole block: its margin is as large as the letters are.
+        let margin = note.behind == nil ? 0 : 2 * TextPlates.inset(fontSize: font).width
+        return (font, textBlockWidth(note, canvasWidth: size.width) + margin, textAlignment(note.block?.align))
     }
 
     /// Where drawText puts a text's plate at rest on a canvas of `size`, in Core Image pixels (lower-left origin): its

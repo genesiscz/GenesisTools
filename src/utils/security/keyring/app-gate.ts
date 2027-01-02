@@ -112,13 +112,21 @@ export interface AppGateDeps {
     rpcSync?: (request: VaultUnlockRequest) => GenesisAppRpcOutcome<VaultUnlockReply>;
 }
 
+export interface AppGateKeyProvider extends MasterKeyProvider {
+    /**
+     * Forgets a refusal, so the next read opens the window once more. Only for a key that a person presses in a process
+     * that lives on after his "no", such as a service behind a window. Nothing calls it by itself.
+     */
+    askAgain(): void;
+}
+
 /**
  * Tests build the rung with fakes; production uses `appGateKey`. A test process never reaches the real app.
  *
  * A refusal is final for the process: the first version asked again on the next secret read, so one `tools say`
  * opened a new window every three minutes (2026-10-15 00:30).
  */
-export function createAppGateKeyProvider(deps: AppGateDeps = {}): MasterKeyProvider {
+export function createAppGateKeyProvider(deps: AppGateDeps = {}): AppGateKeyProvider {
     const available = deps.available ?? (() => !isTestProcess() && isGenesisAppRpcAvailable());
     const options = { timeoutMs: VAULT_UNLOCK_TIMEOUT_MS, isResult: isReply };
     const params = (request: VaultUnlockRequest): Record<string, unknown> => ({ ...request });
@@ -181,10 +189,13 @@ export function createAppGateKeyProvider(deps: AppGateDeps = {}): MasterKeyProvi
             const request = vaultUnlockRequest();
             return answer(rpcSync(request), request.tool);
         },
+        askAgain() {
+            refusal = undefined;
+        },
         async set() {
             throw new Error("GenesisTools.app only reads the vault key; a new key is stored by the keychain rung");
         },
     };
 }
 
-export const appGateKey: MasterKeyProvider = createAppGateKeyProvider();
+export const appGateKey: AppGateKeyProvider = createAppGateKeyProvider();

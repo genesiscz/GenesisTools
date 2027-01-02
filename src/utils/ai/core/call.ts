@@ -15,6 +15,7 @@ import { generateObject, generateText, NoObjectGeneratedError, stepCountIs, stre
 import type { z } from "zod";
 import { buildProviderOptions } from "../prompt-caching";
 import { recordUsage, type UsageEvent } from "../usage";
+import type { UsageTag } from "../usage/types";
 import type { ModelRef } from "./model-ref";
 import { resolveModel } from "./resolve";
 import type { ResolvedBinding, ResolveOptions } from "./types";
@@ -77,6 +78,8 @@ export interface CallLLMOptions {
     abortSignal?: AbortSignal;
     /** Retries after a retryable failure (429, 5xx). The SDK default is 2; a throwaway request such as a warmup wants fewer. */
     maxRetries?: number;
+    /** What the call is for; written into the usage row. */
+    usageTag?: UsageTag;
 }
 
 export interface CallLLMResult {
@@ -108,6 +111,8 @@ export interface CallLLMStructuredOptions<S extends z.ZodType = z.ZodType> {
      * the provider rejects streaming before the first chunk.
      */
     onPartial?: (partial: unknown) => void;
+    /** What the call is for; written into the usage row. */
+    usageTag?: UsageTag;
 }
 
 export interface CallLLMStructuredResult<T> {
@@ -156,6 +161,8 @@ export interface CallTarget {
      * created from a bare `ModelRef` is ours to release.
      */
     dispose?: () => void;
+    /** What the calls on this target are for; written into each usage row. */
+    usageTag?: UsageTag;
 }
 
 export interface CoreChatOptions {
@@ -372,6 +379,10 @@ function logUsage({
 
     const cacheRead = usageCacheReadTokens(usage);
     const cacheWrite = usageCacheWriteTokens(usage);
+    const meta = {
+        ...(cacheRead > 0 || cacheWrite > 0 ? { cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite } : {}),
+        ...target.usageTag,
+    };
 
     return recordUsage({
         app: target.app ?? "ai-core",
@@ -389,9 +400,7 @@ function logUsage({
         // An upstream-reported charge beats anything the catalog can derive, and
         // `recordUsage` marks it `costSource: "supplied"` so the two never blur.
         ...(costUsd === undefined ? {} : { costUsd }),
-        ...(cacheRead > 0 || cacheWrite > 0
-            ? { meta: { cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite } }
-            : {}),
+        ...(Object.keys(meta).length > 0 ? { meta } : {}),
     });
 }
 
@@ -405,6 +414,7 @@ export async function resolveCallTarget(options: {
     model?: ModelRef | ResolvedBinding;
     task?: ResolveOptions["task"];
     app?: ResolveOptions["app"];
+    usageTag?: UsageTag;
 }): Promise<CallTarget> {
     const { providerChoice, model } = options;
 
@@ -430,6 +440,7 @@ export async function resolveCallTarget(options: {
             provider: providerType,
             modelId: providerChoice.model.id,
             app: options.app,
+            usageTag: options.usageTag,
         };
     }
 
@@ -449,6 +460,7 @@ export async function resolveCallTarget(options: {
         provider: resolved.account.provider,
         modelId: resolved.model.id,
         app: options.app,
+        usageTag: options.usageTag,
         ...(selfResolved ? { dispose: () => resolved.binding.dispose?.() } : {}),
     };
 }

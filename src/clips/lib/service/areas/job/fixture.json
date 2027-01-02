@@ -1,0 +1,299 @@
+{
+    "methods": {
+        "work.get": {
+            "params": {},
+            "result": {
+                "running": 1,
+                "waiting": 2,
+                "needsYou": 1,
+                "say": "Makes clip 3 of 8 of Streamer A",
+                "share": 0.4,
+                "paused": false,
+                "stopping": false
+            }
+        },
+        "work.list": {
+            "params": {},
+            "result": {
+                "paused": false,
+                "program": null,
+                "rows": [
+                    {
+                        "job": {
+                            "id": "job-1a2b3c4d",
+                            "kind": "prepare",
+                            "label": "Clips of A long night",
+                            "progress": 0.4,
+                            "state": "running",
+                            "message": "Drawing the preview",
+                            "target": {
+                                "vodId": "twitch-1000001"
+                            },
+                            "result": null,
+                            "createdAt": "2026-01-02T03:00:00.000Z",
+                            "finishedAt": null
+                        },
+                        "by": {
+                            "kind": "app",
+                            "name": "watch streamer-a",
+                            "session": null
+                        },
+                        "first": false,
+                        "idle": false,
+                        "step": {
+                            "at": 3,
+                            "of": 8,
+                            "text": "Drawing the preview"
+                        },
+                        "waits": null,
+                        "leftSec": 320,
+                        "stuck": null,
+                        "detail": null
+                    },
+                    {
+                        "job": {
+                            "id": "job-2b3c4d5e",
+                            "kind": "clip.export",
+                            "label": "Export of He opens the wrong door",
+                            "progress": null,
+                            "state": "queued",
+                            "message": null,
+                            "target": {
+                                "clipId": "twitch-1000001-9042"
+                            },
+                            "result": null,
+                            "createdAt": "2026-01-02T03:00:00.000Z",
+                            "finishedAt": null
+                        },
+                        "by": {
+                            "kind": "person",
+                            "name": null,
+                            "session": null
+                        },
+                        "first": false,
+                        "idle": true,
+                        "step": null,
+                        "waits": {
+                            "code": "time",
+                            "say": "It has its time.",
+                            "until": "2026-01-02T08:32:00.000Z"
+                        },
+                        "leftSec": null,
+                        "stuck": null,
+                        "detail": null
+                    },
+                    {
+                        "job": {
+                            "id": "job-3c4d5e6f",
+                            "kind": "clip.titles",
+                            "label": "Titles",
+                            "progress": null,
+                            "state": "queued",
+                            "message": null,
+                            "target": {
+                                "vodId": "twitch-1000001"
+                            },
+                            "result": null,
+                            "createdAt": "2026-01-02T03:00:00.000Z",
+                            "finishedAt": null
+                        },
+                        "by": {
+                            "kind": "app",
+                            "name": "watch streamer-a",
+                            "session": null
+                        },
+                        "first": false,
+                        "idle": false,
+                        "step": null,
+                        "waits": {
+                            "code": "account",
+                            "say": "The Claude account is full. It is asked again at 03:40.",
+                            "until": "2026-01-02T02:40:00.000Z"
+                        },
+                        "leftSec": null,
+                        "stuck": null,
+                        "detail": null
+                    },
+                    {
+                        "job": {
+                            "id": "job-4d5e6f70",
+                            "kind": "clip.cut",
+                            "label": "Loading the moment",
+                            "progress": 0.2,
+                            "state": "running",
+                            "message": null,
+                            "target": {
+                                "vodId": "kick-2000002"
+                            },
+                            "result": null,
+                            "createdAt": "2026-01-02T03:00:00.000Z",
+                            "finishedAt": null
+                        },
+                        "by": {
+                            "kind": "person",
+                            "name": null,
+                            "session": null
+                        },
+                        "first": true,
+                        "idle": false,
+                        "step": null,
+                        "waits": null,
+                        "leftSec": null,
+                        "stuck": "Nothing moved for 9 minutes.",
+                        "detail": null
+                    },
+                    {
+                        "job": {
+                            "id": "job-5e6f7081",
+                            "kind": "clip.quality",
+                            "label": "Loading the best picture",
+                            "progress": null,
+                            "state": "failed",
+                            "message": "The site did not send the movie.",
+                            "target": {
+                                "vodId": "twitch-1000001"
+                            },
+                            "result": null,
+                            "createdAt": "2026-01-02T03:00:00.000Z",
+                            "finishedAt": "2026-01-02T03:10:00.000Z"
+                        },
+                        "by": {
+                            "kind": "agent",
+                            "name": "claude",
+                            "session": null
+                        },
+                        "first": false,
+                        "idle": false,
+                        "step": null,
+                        "waits": null,
+                        "leftSec": null,
+                        "stuck": null,
+                        "detail": "HTTP 429: too many requests"
+                    }
+                ],
+                "asks": [
+                    {
+                        "key": "words:twitch-1000001",
+                        "text": "3 clips of streamer-a have no words. Write down what he says?",
+                        "costs": "2 min 23 s of sound, about 40 s of this Mac",
+                        "answers": [
+                            {
+                                "label": "Write it down",
+                                "method": "prepare.words",
+                                "params": {
+                                    "sourceId": "twitch-1000001",
+                                    "confirmed": true
+                                }
+                            }
+                        ],
+                        "about": {
+                            "streamer": "streamer-a",
+                            "vodId": "twitch-1000001"
+                        }
+                    }
+                ],
+                "stopping": false,
+                "beside": [
+                    "Loads more of a clip"
+                ]
+            }
+        },
+        "job.first": {
+            "params": {
+                "jobId": "job-2b3c4d5e"
+            },
+            "result": {
+                "job": {
+                    "id": "job-2b3c4d5e",
+                    "kind": "clip.export",
+                    "label": "Export of He opens the wrong door",
+                    "progress": null,
+                    "state": "queued",
+                    "message": null,
+                    "target": {
+                        "clipId": "twitch-1000001-9042"
+                    },
+                    "result": null,
+                    "createdAt": "2026-01-02T03:00:00.000Z",
+                    "finishedAt": null
+                }
+            }
+        },
+        "job.again": {
+            "params": {
+                "jobId": "job-5e6f7081"
+            },
+            "result": {
+                "job": {
+                    "id": "job-60718293",
+                    "kind": "clip.quality",
+                    "label": "Loading the best picture",
+                    "progress": null,
+                    "state": "queued",
+                    "message": null,
+                    "target": {
+                        "vodId": "twitch-1000001"
+                    },
+                    "result": null,
+                    "createdAt": "2026-01-02T03:00:00.000Z",
+                    "finishedAt": null
+                }
+            }
+        },
+        "queue.pause": {
+            "params": {
+                "paused": true
+            },
+            "result": {
+                "running": 0,
+                "waiting": 3,
+                "needsYou": 1,
+                "say": "You stopped all work.",
+                "share": null,
+                "paused": true,
+                "stopping": false
+            }
+        },
+        "night.get": {
+            "params": {},
+            "result": {
+                "hours": {
+                    "from": "23:00",
+                    "to": "08:00"
+                },
+                "awayMin": 15,
+                "waiting": 16,
+                "keepFreeGb": 20,
+                "dropDays": 7,
+                "outDays": 14,
+                "batteryAbove": 50,
+                "mostLoad": 200,
+                "say": "Works from 23:00 to 8:00, or when you are away for 15 minutes, and keeps 20 GB free. It waits for power when the battery is at 50 % or less, and while this Mac is hot or busy with other work."
+            }
+        },
+        "night.set": {
+            "params": {
+                "hours": {
+                    "from": "23:00",
+                    "to": "08:00"
+                },
+                "awayMin": 15,
+                "keepFreeGb": 20
+            },
+            "result": {
+                "hours": {
+                    "from": "23:00",
+                    "to": "08:00"
+                },
+                "awayMin": 15,
+                "waiting": 16,
+                "keepFreeGb": 20,
+                "dropDays": 7,
+                "outDays": 14,
+                "batteryAbove": 50,
+                "mostLoad": 200,
+                "say": "Works from 23:00 to 8:00, or when you are away for 15 minutes, and keeps 20 GB free. It waits for power when the battery is at 50 % or less, and while this Mac is hot or busy with other work."
+            }
+        }
+    }
+}

@@ -15,6 +15,7 @@ public struct GhostButton: View {
     var identifier: String?
     let action: () -> Void
     @Environment(\.kitLook) private var look
+    @Environment(\.colorScheme) private var scheme
 
     public init(
         _ title: String,
@@ -40,7 +41,7 @@ public struct GhostButton: View {
 
     public var body: some View {
         // The hover and pressed fills are the row button's, in every look.
-        let surface = look.surface(.ghost, hue: hue)
+        let surface = look.surface(.ghost, hue: hue, scheme: look.scheme(of: scheme))
         let radius = look.radius(.ghost, height: height, legacy: 7)
         return HStack(spacing: fullWidth ? 8 : 5) {
             Image(systemName: symbol)

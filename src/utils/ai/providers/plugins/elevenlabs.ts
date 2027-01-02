@@ -1,7 +1,9 @@
+import { ELEVENLABS_MEDIA } from "../../catalog/media/elevenlabs";
 import { resolveCredential } from "../credentials";
 import { AIElevenLabsTextToSpeechProvider } from "../elevenlabs/AIElevenLabsTextToSpeechProvider";
 import { AIElevenLabsTranscriptionProvider } from "../elevenlabs/AIElevenLabsTranscriptionProvider";
 import { ELEVENLABS_PROVIDER_ID } from "../elevenlabs/ElevenLabsClient";
+import { elevenLabsFailure } from "../elevenlabs/failure";
 import type { BindContext, ProviderBinding, ProviderPlugin } from "../plugin-types";
 import { toSpeechModel } from "../speech-adapter";
 import { toTranscriptionModel } from "../transcription-adapter";
@@ -22,6 +24,7 @@ export const elevenLabsPlugin: ProviderPlugin = {
     kind: "api-key",
     capabilities: new Set(["tts", "transcribe", "realtime"]),
     credential: { fields: ["apiKey"], envKeys: ["ELEVENLABS_API_KEY"], required: ["apiKey"] },
+    media: { offers: ELEVENLABS_MEDIA, repeat: { how: "ask" }, explain: elevenLabsFailure },
 
     async bind(ctx: BindContext): Promise<ProviderBinding> {
         const { apiKey } = await resolveCredential(ctx.account, this.credential);

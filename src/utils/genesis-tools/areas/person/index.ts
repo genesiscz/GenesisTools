@@ -18,6 +18,7 @@ import {
     presentInApp,
     presentInSystemDialog,
     printRequest,
+    withFocusChoice,
 } from "./surfaces";
 
 export const person = defineArea({
@@ -48,7 +49,9 @@ export const person = defineArea({
             native: {
                 needs: [Need.person.display, Need.service.client("request.present")],
                 run: async (ctx) =>
-                    ctx.service ? ctx.service.present(ctx.args, ctx.timeoutMs) : ctx.pass("No service door."),
+                    ctx.service
+                        ? ctx.service.present(withFocusChoice(ctx.args, ctx.areaConfig), ctx.timeoutMs)
+                        : ctx.pass("No service door."),
             },
             fallback: {
                 appProcess: { needs: [Need.person.display, Need.app.rpc("request.present")], run: presentInApp },

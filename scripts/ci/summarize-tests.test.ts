@@ -31,13 +31,14 @@ test.skipIf(skip.onWindows)("the CI selector includes file readers and falls bac
     };
     git("init", "-q");
     git("commit", "--allow-empty", "-qm", "base");
-    const select = (file: string) => {
+    // The runner of this test may itself be one part of the suite.
+    const select = (file: string, part = "") => {
         writeFileSync(join(cwd, file), "fixture\n");
         git("add", file);
         git("commit", "-qm", "change fixture");
         const p = Bun.spawnSync(["bash", join(import.meta.dir, "test-changed.sh"), "HEAD^"], {
             cwd,
-            env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+            env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_SHARD: part },
         });
         expect(p.exitCode, p.stderr.toString()).toBe(0);
         return p.stdout.toString();
@@ -55,6 +56,11 @@ test.skipIf(skip.onWindows)("the CI selector includes file readers and falls bac
     expect(hook).toContain("babysit/scripts/scripts.test.ts");
     expect(hook).toContain("pre-commit-hook.test.ts");
     expect(hook).toContain("[ci] file-reader tests complete");
+    writeFileSync(join(cwd, ".githooks/pre-push"), "");
+    git("commit", "-qam", "an empty hook, so that the next change is one");
+    const second = select(".githooks/pre-push", "2/2");
+    expect(second).not.toContain("file-reader tests complete");
+    expect(second).toContain("--shard=2/2");
     const workflow = select(".github/workflows/ci.yml");
     expect(workflow).toContain("typecheck.test.ts");
     expect(workflow).toContain("summarize-tests.test.ts");
@@ -65,6 +71,11 @@ test.skipIf(skip.onWindows)("the CI selector includes file readers and falls bac
     const fixtures = "src/macos/GenesisKit/Sources/GenesisKitFixtures/Recording";
     mkdirSync(join(cwd, fixtures), { recursive: true });
     expect(select(`${fixtures}/windows.json`)).toContain("scripts/test.ts --parallel windows.test.ts");
+    const contracts = "src/recorder/commands/registrars/__fixtures__";
+    mkdirSync(join(cwd, contracts), { recursive: true });
+    const contract = select(`${contracts}/cli-contracts.json`);
+    expect(contract).toContain("scripts/ci/registrar-tables.test.ts");
+    expect(contract).not.toContain("[ci] full test suite");
     expect(select("scripts/ci/summarize-tests.sh")).toContain("summarize-tests.test.ts");
     expect(select("scripts/ci/ai-credentials-guard.sh")).toContain("ai-credentials-guard.test.ts");
     expect(select("scripts/ci/pid-safety-guard.sh")).not.toContain("pid-safety-guard.test.ts");

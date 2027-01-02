@@ -5,13 +5,14 @@ import SwiftUI
 /// time, who ate the bar, what one point buys, the plans' value, the workers and the proxy, the avoidable spend, and
 /// one session's analysis.
 enum HubUsageSection: String, CaseIterable, Identifiable {
-    case limits, spend, waste, attribution, efficiency, plans, agents, session
+    case limits, calls, spend, waste, attribution, efficiency, plans, agents, session
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .limits: return "Limits"
+        case .calls: return "Tools"
         case .spend: return "Spend"
         case .waste: return "Waste"
         case .attribution: return "Attribution"
@@ -25,6 +26,7 @@ enum HubUsageSection: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .limits: return "gauge.with.dots.needle.67percent"
+        case .calls: return "wrench.and.screwdriver"
         case .spend: return "chart.bar.xaxis"
         case .waste: return "flame"
         case .attribution: return "chart.pie"
@@ -38,6 +40,7 @@ enum HubUsageSection: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .limits: return "Every account's windows, burn lanes, forecasts, spikes and poll coverage"
+        case .calls: return "Which tool of GenesisTools used which AI account, and for what"
         case .spend: return "Dollars over time, stacked by provider, account, model, project or harness"
         case .waste: return "Avoidable spend: cache rebuilds after an idle gap, a compaction or a model change"
         case .attribution: return "Who ate each window since its reset: projects and sessions"
@@ -53,6 +56,7 @@ enum HubUsageSection: String, CaseIterable, Identifiable {
         switch self {
         case .limits: return [.limits, .series, .health, .spikes, .alerts, .advise, .drift]
         case .spend: return [.pivot]
+        case .calls: return [.calls]
         case .waste: return [.waste]
         case .attribution: return [.attribution]
         case .efficiency: return [.drift]
@@ -65,7 +69,7 @@ enum HubUsageSection: String, CaseIterable, Identifiable {
 
 /// One loaded door, by name, so a section's state is a dictionary and not fifteen optionals of different types.
 enum HubUsageDoorKey: String, CaseIterable {
-    case limits, series, health, spikes, alerts, advise, pivot, waste, attribution, drift, plans, workers, proxy, report
+    case limits, series, health, spikes, alerts, advise, pivot, waste, attribution, drift, plans, workers, proxy, report, calls
 }
 
 /// A session the analysis screen shows: its id and, when known, the harness that wrote it.
@@ -122,6 +126,9 @@ final class HubUsageModel: ObservableObject {
     }
     /// Accounts whose lanes show; empty shows every account.
     @Published var selectedAccounts: [String] = []
+    /// The filters of the Tools section; nil shows every tool and every account. A link sets the tool (`--usage-tool`).
+    @Published var callsTool: String?
+    @Published var callsAccount: String?
     @Published var analysisSession: HubUsageSessionRef? {
         didSet { if oldValue != analysisSession { invalidate([.report]) } }
     }
@@ -146,6 +153,7 @@ final class HubUsageModel: ObservableObject {
     @Published private(set) var workers: UsageWorkersReport?
     @Published private(set) var proxy: UsageEnvelope<UsageProxyData>?
     @Published private(set) var report: UsageSessionReportEnvelope?
+    @Published private(set) var calls: UsageEnvelope<UsageCallsData>?
 
     /// The table and the lanes, built off the main thread after each Limits load.
     @Published private(set) var table: (columns: [UsageTableColumn], rows: [UsageTableRow]) = ([], [])
@@ -235,7 +243,7 @@ final class HubUsageModel: ObservableObject {
     /// The range or the resolution changed: the range-bound doors read again, and a read still running for the old
     /// range is dropped when it lands.
     func rangeChanged() {
-        invalidate([.series, .health, .spikes, .pivot, .waste])
+        invalidate([.series, .health, .spikes, .pivot, .waste, .calls])
         loadIfStale()
     }
 
@@ -290,13 +298,15 @@ final class HubUsageModel: ObservableObject {
             case .drift: return drift?.warnings ?? []
             case .plans: return plans?.warnings ?? []
             case .proxy: return proxy?.warnings ?? []
-            case .workers, .report: return []
+            // The Tools section says its own warning, with a way to Spend.
+            case .workers, .report, .calls: return []
             }
         }
         return UsageWarning.merged(all)
     }
 
-    var sectionErrors: [String] { section.doors(settings).compactMap { errors[$0] } }
+    /// The Tools section draws its own failure in place of its table.
+    var sectionErrors: [String] { section.doors(settings).filter { $0 != .calls }.compactMap { errors[$0] } }
     /// The failed acknowledge, on the sections that show the alerts.
     var sectionAckError: String? { section.doors(settings).contains(.alerts) ? ackError : nil }
     var sectionLoading: Bool { section.doors(settings).contains(where: loading.contains) }
@@ -380,6 +390,9 @@ final class HubUsageModel: ObservableObject {
             case .proxy:
                 let value = try await client.envelope(.proxy, as: UsageProxyData.self)
                 apply = { self.proxy = value }
+            case .calls:
+                let value = try await client.envelope(.calls(range), as: UsageCallsData.self)
+                apply = { self.calls = value }
             case .workers:
                 let value = try await client.plain(.workers, as: UsageWorkersReport.self)
                 apply = { self.workers = value }
@@ -426,6 +439,7 @@ final class HubUsageModel: ObservableObject {
         case .proxy: door = .proxy
         case .workers: door = .workers
         case .report: door = .sessionReport(id: session?.id ?? "<id>", harness: session?.harness)
+        case .calls: door = .calls(range)
         }
         return "tools " + door.argv.joined(separator: " ")
     }
@@ -464,10 +478,13 @@ final class HubUsageModel: ObservableObject {
             selectAccounts(named: request.usageAccounts)
             section = .limits
         }
+        if let tool = request.usageTool { callsTool = tool }
         if let id = request.usageSession {
             openSession(id, harness: request.usageHarness)
         } else if let section = request.usageSection.flatMap(HubUsageSection.init(rawValue:)) {
             self.section = section
+        } else if request.usageTool != nil {
+            section = .calls
         }
     }
 

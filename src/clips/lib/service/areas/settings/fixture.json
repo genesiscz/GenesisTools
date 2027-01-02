@@ -1,0 +1,534 @@
+{
+    "methods": {
+        "who.get": {
+            "params": {},
+            "result": {
+                "rows": [
+                    {
+                        "job": "words",
+                        "now": {
+                            "id": "this-mac",
+                            "title": "This Mac",
+                            "account": null,
+                            "costs": "free",
+                            "price": "free",
+                            "note": null
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "this-mac",
+                                "title": "This Mac",
+                                "account": null,
+                                "costs": "free",
+                                "price": "free",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "look",
+                        "now": {
+                            "id": "this-mac",
+                            "title": "This Mac",
+                            "account": null,
+                            "costs": "free",
+                            "price": "free",
+                            "note": null
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "this-mac",
+                                "title": "This Mac",
+                                "account": null,
+                                "costs": "free",
+                                "price": "free",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "titles",
+                        "now": {
+                            "id": "acc_work/claude-sonnet-5-6",
+                            "title": "Claude Sonnet 5.6",
+                            "account": "work",
+                            "costs": "plan",
+                            "price": "in your plan",
+                            "note": null
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "acc_work/claude-sonnet-5-6",
+                                "title": "Claude Sonnet 5.6",
+                                "account": "work",
+                                "costs": "plan",
+                                "price": "in your plan",
+                                "note": null
+                            },
+                            {
+                                "id": "acc_home/claude-sonnet-5-6",
+                                "title": "Claude Sonnet 5.6",
+                                "account": "home",
+                                "costs": "plan",
+                                "price": "in your plan",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "script",
+                        "now": null,
+                        "why": "The app cannot do that yet. You or your agent writes the script.",
+                        "choices": [],
+                        "mayBeNobody": true
+                    },
+                    {
+                        "job": "voice",
+                        "now": {
+                            "id": "this-mac/macos/system",
+                            "title": "Voice of this Mac",
+                            "account": null,
+                            "costs": "free",
+                            "price": "free",
+                            "note": "Apple's licence (macOS 27, 2 F) allows system voices for personal, non-commercial use and forbids to publish them."
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "this-mac/macos/system",
+                                "title": "Voice of this Mac",
+                                "account": null,
+                                "costs": "free",
+                                "price": "free",
+                                "note": "Apple's licence (macOS 27, 2 F) allows system voices for personal, non-commercial use and forbids to publish them."
+                            },
+                            {
+                                "id": "acc_voices/elevenlabs/eleven_v4",
+                                "title": "ElevenLabs v4",
+                                "account": "voices",
+                                "costs": "money",
+                                "price": "$0.08 for 1000 letters",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "pictures",
+                        "now": null,
+                        "why": "Off, because your limit is $0.",
+                        "choices": [
+                            {
+                                "id": "acc_pictures/xai/grok-imagine-image",
+                                "title": "Grok Imagine picture",
+                                "account": "pictures",
+                                "costs": "money",
+                                "price": "$0.02 for a picture",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": true
+                    },
+                    {
+                        "job": "motion",
+                        "now": null,
+                        "why": "Off, because your limit is $0.",
+                        "choices": [],
+                        "mayBeNobody": true
+                    }
+                ],
+                "spend": {
+                    "limitUsd": 0,
+                    "usedUsd": 0,
+                    "since": null
+                }
+            }
+        },
+        "who.set": {
+            "params": {
+                "job": "pictures",
+                "choice": "acc_pictures/xai/grok-imagine-image",
+                "confirmed": true
+            },
+            "result": {
+                "rows": [
+                    {
+                        "job": "words",
+                        "now": {
+                            "id": "this-mac",
+                            "title": "This Mac",
+                            "account": null,
+                            "costs": "free",
+                            "price": "free",
+                            "note": null
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "this-mac",
+                                "title": "This Mac",
+                                "account": null,
+                                "costs": "free",
+                                "price": "free",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "look",
+                        "now": {
+                            "id": "this-mac",
+                            "title": "This Mac",
+                            "account": null,
+                            "costs": "free",
+                            "price": "free",
+                            "note": null
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "this-mac",
+                                "title": "This Mac",
+                                "account": null,
+                                "costs": "free",
+                                "price": "free",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "titles",
+                        "now": {
+                            "id": "acc_work/claude-sonnet-5-6",
+                            "title": "Claude Sonnet 5.6",
+                            "account": "work",
+                            "costs": "plan",
+                            "price": "in your plan",
+                            "note": null
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "acc_work/claude-sonnet-5-6",
+                                "title": "Claude Sonnet 5.6",
+                                "account": "work",
+                                "costs": "plan",
+                                "price": "in your plan",
+                                "note": null
+                            },
+                            {
+                                "id": "acc_home/claude-sonnet-5-6",
+                                "title": "Claude Sonnet 5.6",
+                                "account": "home",
+                                "costs": "plan",
+                                "price": "in your plan",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "script",
+                        "now": null,
+                        "why": "The app cannot do that yet. You or your agent writes the script.",
+                        "choices": [],
+                        "mayBeNobody": true
+                    },
+                    {
+                        "job": "voice",
+                        "now": {
+                            "id": "this-mac/macos/system",
+                            "title": "Voice of this Mac",
+                            "account": null,
+                            "costs": "free",
+                            "price": "free",
+                            "note": "Apple's licence (macOS 27, 2 F) allows system voices for personal, non-commercial use and forbids to publish them."
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "this-mac/macos/system",
+                                "title": "Voice of this Mac",
+                                "account": null,
+                                "costs": "free",
+                                "price": "free",
+                                "note": "Apple's licence (macOS 27, 2 F) allows system voices for personal, non-commercial use and forbids to publish them."
+                            },
+                            {
+                                "id": "acc_voices/elevenlabs/eleven_v4",
+                                "title": "ElevenLabs v4",
+                                "account": "voices",
+                                "costs": "money",
+                                "price": "$0.08 for 1000 letters",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "pictures",
+                        "now": {
+                            "id": "acc_pictures/xai/grok-imagine-image",
+                            "title": "Grok Imagine picture",
+                            "account": "pictures",
+                            "costs": "money",
+                            "price": "$0.02 for a picture",
+                            "note": null
+                        },
+                        "why": "Off, because your limit is $0.",
+                        "choices": [
+                            {
+                                "id": "acc_pictures/xai/grok-imagine-image",
+                                "title": "Grok Imagine picture",
+                                "account": "pictures",
+                                "costs": "money",
+                                "price": "$0.02 for a picture",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": true
+                    },
+                    {
+                        "job": "motion",
+                        "now": null,
+                        "why": "Off, because your limit is $0.",
+                        "choices": [],
+                        "mayBeNobody": true
+                    }
+                ],
+                "spend": {
+                    "limitUsd": 0,
+                    "usedUsd": 0,
+                    "since": null
+                }
+            }
+        },
+        "who.limit": {
+            "params": {
+                "usd": 5,
+                "confirmed": true
+            },
+            "result": {
+                "rows": [
+                    {
+                        "job": "words",
+                        "now": {
+                            "id": "this-mac",
+                            "title": "This Mac",
+                            "account": null,
+                            "costs": "free",
+                            "price": "free",
+                            "note": null
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "this-mac",
+                                "title": "This Mac",
+                                "account": null,
+                                "costs": "free",
+                                "price": "free",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "look",
+                        "now": {
+                            "id": "this-mac",
+                            "title": "This Mac",
+                            "account": null,
+                            "costs": "free",
+                            "price": "free",
+                            "note": null
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "this-mac",
+                                "title": "This Mac",
+                                "account": null,
+                                "costs": "free",
+                                "price": "free",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "titles",
+                        "now": {
+                            "id": "acc_work/claude-sonnet-5-6",
+                            "title": "Claude Sonnet 5.6",
+                            "account": "work",
+                            "costs": "plan",
+                            "price": "in your plan",
+                            "note": null
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "acc_work/claude-sonnet-5-6",
+                                "title": "Claude Sonnet 5.6",
+                                "account": "work",
+                                "costs": "plan",
+                                "price": "in your plan",
+                                "note": null
+                            },
+                            {
+                                "id": "acc_home/claude-sonnet-5-6",
+                                "title": "Claude Sonnet 5.6",
+                                "account": "home",
+                                "costs": "plan",
+                                "price": "in your plan",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "script",
+                        "now": null,
+                        "why": "The app cannot do that yet. You or your agent writes the script.",
+                        "choices": [],
+                        "mayBeNobody": true
+                    },
+                    {
+                        "job": "voice",
+                        "now": {
+                            "id": "this-mac/macos/system",
+                            "title": "Voice of this Mac",
+                            "account": null,
+                            "costs": "free",
+                            "price": "free",
+                            "note": "Apple's licence (macOS 27, 2 F) allows system voices for personal, non-commercial use and forbids to publish them."
+                        },
+                        "why": null,
+                        "choices": [
+                            {
+                                "id": "this-mac/macos/system",
+                                "title": "Voice of this Mac",
+                                "account": null,
+                                "costs": "free",
+                                "price": "free",
+                                "note": "Apple's licence (macOS 27, 2 F) allows system voices for personal, non-commercial use and forbids to publish them."
+                            },
+                            {
+                                "id": "acc_voices/elevenlabs/eleven_v4",
+                                "title": "ElevenLabs v4",
+                                "account": "voices",
+                                "costs": "money",
+                                "price": "$0.08 for 1000 letters",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": false
+                    },
+                    {
+                        "job": "pictures",
+                        "now": null,
+                        "why": "Nobody is chosen.",
+                        "choices": [
+                            {
+                                "id": "acc_pictures/xai/grok-imagine-image",
+                                "title": "Grok Imagine picture",
+                                "account": "pictures",
+                                "costs": "money",
+                                "price": "$0.02 for a picture",
+                                "note": null
+                            }
+                        ],
+                        "mayBeNobody": true
+                    },
+                    {
+                        "job": "motion",
+                        "now": null,
+                        "why": "No account of GenesisTools makes them.",
+                        "choices": [],
+                        "mayBeNobody": true
+                    }
+                ],
+                "spend": {
+                    "limitUsd": 5,
+                    "usedUsd": 0,
+                    "since": "2026-01-02T10:00:00.000Z"
+                }
+            }
+        },
+        "disk.get": {
+            "params": {},
+            "result": {
+                "streamers": [
+                    {
+                        "streamer": "streamer-a",
+                        "name": "Streamer A",
+                        "bytes": 4510000000,
+                        "clips": {
+                            "count": 14,
+                            "bytes": 1900000000,
+                            "folders": [
+                                "/invented/clips/clips/twitch-1000001-9042"
+                            ]
+                        },
+                        "recordings": {
+                            "count": 3,
+                            "bytes": 2200000000,
+                            "folders": [
+                                "/invented/clips/vods/twitch-1000001"
+                            ]
+                        },
+                        "proofs": {
+                            "count": 6,
+                            "bytes": 410000000,
+                            "folders": [
+                                "/invented/clips/clips/twitch-1000001-9042/agent"
+                            ]
+                        }
+                    },
+                    {
+                        "streamer": null,
+                        "name": null,
+                        "bytes": 38000000,
+                        "clips": {
+                            "count": 1,
+                            "bytes": 38000000,
+                            "folders": [
+                                "/invented/clips/clips/holiday-1a2b3c"
+                            ]
+                        },
+                        "recordings": {
+                            "count": 0,
+                            "bytes": 0,
+                            "folders": []
+                        },
+                        "proofs": {
+                            "count": 0,
+                            "bytes": 0,
+                            "folders": []
+                        }
+                    }
+                ],
+                "other": {
+                    "count": 4,
+                    "bytes": 92000000,
+                    "folders": [
+                        "/invented/clips/sounds"
+                    ]
+                },
+                "bytes": 4640000000,
+                "freeBytes": 212000000000,
+                "folder": "/invented/clips"
+            }
+        }
+    }
+}
+

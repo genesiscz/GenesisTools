@@ -13,10 +13,11 @@
  * launcher (`tools hub`) adds its part when the installed app lacks it.
  */
 
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 
 /** A bundle step that only some parts need; the host build skips all of them. */
-export type AppBundleStep = "diff-viewer" | "markdown-webview" | "clicky-library";
+export type AppBundleStep = "diff-viewer" | "markdown-webview" | "clicky-library" | "text-fonts";
 
 /**
  * One face of the app: a first argument that starts a long-lived process of the bundle (`GenesisTools --meetings`).
@@ -46,6 +47,13 @@ export interface AppPart {
     bundleSteps: readonly AppBundleStep[];
     /** Parts a build with this one makes too (Package.swift `requires`); never a code dependency. */
     requires?: readonly string[];
+    /**
+     * Not out yet: the part runs only on a Mac whose owner turned the staged faces on (`scripts/native/staging.ts on`,
+     * `NativeStaging` in Swift), and no launcher builds it anywhere else.
+     */
+    staging?: true;
+    /** The part is younger than the list of parts in the manifest, so a build from before that list never has it. */
+    afterPartsList?: true;
     summary: string;
 }
 
@@ -81,6 +89,7 @@ const PARTS = [
         faces: [{ flag: "--widget", window: true, reopen: "widget", quit: { name: "Widget", order: 10 } }],
         bundleSteps: [],
         requires: ["features"],
+        staging: true,
         summary: "the agent widget (staging)",
     },
     {
@@ -89,6 +98,7 @@ const PARTS = [
         faces: [],
         bundleSteps: ["clicky-library"],
         requires: ["features"],
+        staging: true,
         summary: "Clicky, the keyboard sounds (staging)",
     },
     {
@@ -103,7 +113,7 @@ const PARTS = [
         // A menu bar item and the live recordings' controls, no window: the quit question never names it, and a
         // rebuild brings the item back.
         faces: [{ flag: "--recorder", window: false, reopen: "recorder" }],
-        bundleSteps: [],
+        bundleSteps: ["text-fonts"],
         // Settings → Recorder lives in the feature settings window.
         requires: ["features"],
         summary: "the screen recorder: its menu bar item, the live recordings' controls and the recording editor",
@@ -114,6 +124,19 @@ const PARTS = [
         bundleSteps: [],
         requires: ["features"],
         summary: "the Meetings window and the Meetings settings pages",
+    },
+    {
+        id: "clips",
+        // The scan reads one movie, prints its findings and ends, so nothing reopens or names it.
+        faces: [
+            { flag: "--clips", window: true, reopen: "clips", quit: { name: "Clips", order: 70 } },
+            { flag: "--clips-scan", window: false },
+        ],
+        // Its list of fonts shows each name in its own letters.
+        bundleSteps: ["text-fonts"],
+        staging: true,
+        afterPartsList: true,
+        summary: `the Clips window, and the sensors of ${toolCommand("clips")}: webcam box, heads, text, sounds and beats of a clip (staging)`,
     },
 ] as const satisfies readonly AppPart[];
 
@@ -192,7 +215,9 @@ export function installedParts(manifest: { parts?: readonly string[] } | undefin
     }
 
     if (!manifest.parts) {
-        return [...ALL_PART_IDS].sort();
+        return APP_PARTS.filter((part) => !part.afterPartsList)
+            .map((part) => part.id)
+            .sort();
     }
 
     // The manifest may come from a build of another checkout with a part this one does not know: keep the known ones
@@ -224,6 +249,11 @@ export function partsForBuild(choice: PartsChoice): string[] {
     const wanted = normalizeParts(choice.exactly ?? [...choice.installed, ...(choice.add ?? [])]);
     const required = wanted.flatMap((id) => APP_PARTS.find((part) => part.id === id)?.requires ?? []);
     return normalizeParts([...wanted, ...required]);
+}
+
+/** Whether a part is not out yet, so that it runs and is built only where its owner turned the staged faces on. */
+export function isStagedPart(id: string): boolean {
+    return APP_PARTS.some((part) => part.id === id && part.staging === true);
 }
 
 /** The part that serves a face flag (`--hub` → `hub`), or undefined for a host face. */

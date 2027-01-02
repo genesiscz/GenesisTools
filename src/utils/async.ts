@@ -345,6 +345,23 @@ export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
     });
 }
 
+/**
+ * A window limit: at most `limit` calls in any `windowMs`. `taken` are the times of the places given out, oldest first
+ * (a place may lie in the future); the call adds its own place to it and drops those that left the window.
+ */
+export function takeWindowPlace(
+    taken: number[],
+    { now, limit, windowMs }: { now: number; limit: number; windowMs: number }
+): number {
+    while (taken.length > 0 && taken[0] <= now - windowMs) {
+        taken.shift();
+    }
+
+    const at = taken.length < limit ? now : Math.max(now, taken[taken.length - limit] + windowMs);
+    taken.push(at);
+    return at;
+}
+
 export { untilAborted } from "./until-aborted";
 
 // ============= Concurrent Map =============

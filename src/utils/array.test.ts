@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { IntervalIndex, moveItem, wrapArray } from "./array";
+import { IntervalIndex, moveItem, nextGreater, wrapArray } from "./array";
 
 describe("wrapArray", () => {
     it("wraps a single value in an array", () => {
@@ -18,6 +18,18 @@ describe("wrapArray", () => {
 
     it("returns empty array for undefined", () => {
         expect(wrapArray(undefined)).toEqual([]);
+    });
+});
+
+describe("nextGreater", () => {
+    it("answers what a search of the rest of the list answers, also for a list that is not in order", () => {
+        const values = [3, 1, null, 4, 4, 2, 9, null, 0, 5, 5, 7, 1];
+        const slow = values.map((value, at) =>
+            value === null
+                ? undefined
+                : (values.slice(at + 1).find((other) => other !== null && other > value) ?? undefined)
+        );
+        expect(nextGreater(values)).toEqual(slow);
     });
 });
 

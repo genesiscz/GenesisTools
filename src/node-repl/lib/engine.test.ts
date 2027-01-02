@@ -157,6 +157,16 @@ describe("console output streams while the turn runs", () => {
         }
     });
 
+    it("console.log prints a nested answer as deep as the last value of a turn", async () => {
+        const engine = new ReplEngine({ defaultTimeoutMs: 10_000 });
+        try {
+            const { text } = await engine.run('console.log({ rows: [{ moments: [{ what: "a laugh" }] }] })');
+            expect(text).toContain("a laugh");
+        } finally {
+            await engine.shutdown();
+        }
+    });
+
     it("leaves the turn text whole when nothing streamed or the text does not start with the streamed lines", () => {
         expect(withoutStreamed("a\nb", [])).toBe("a\nb");
         expect(withoutStreamed("x\ny\nresult", ["x", "y"])).toBe("result");
@@ -672,6 +682,7 @@ describe("toolsets", () => {
             expect(list.text).toContain("counter: Counts the preloads of this worker.");
             expect((await engine.run('search("path")')).text).toContain("counter.logTo");
             expect((await engine.run('describe("counter.logTo")')).text).toContain("Parameters:");
+            expect((await engine.run('help("counter.logTo")')).text).toContain("Parameters:");
             const docs = await engine.run('help("counter")');
             expect(docs.text).toContain("- counter.logTo(path) [reversible]: ");
             expect(docs.text).toContain(`describe("counter.logTo") prints one in full`);
@@ -974,12 +985,13 @@ it("a turn that failed early keeps its later output out of the next turn, and th
     const engine = new ReplEngine();
     try {
         const failed = await engine.run(
-            "setTimeout(() => { throw new Error('early') }, 10); await sleep(100); console.log('late-line'); 'turn1 done'",
+            "const nextBegan = new Promise((resolve) => { globalThis.begin = resolve }); setTimeout(() => { throw new Error('early') }, 10); await nextBegan; console.log('late-line'); 'turn1 done'",
             5000
         );
         expect(failed.ok).toBe(false);
         expect(failed.error).toContain("early");
-        const next = await engine.run("await sleep(250); 'turn2'", 5000);
+        // The late lines come while this turn runs, however slow the machine is.
+        const next = await engine.run("globalThis.begin(); await sleep(100); 'turn2'", 5000);
         expect(next.text).toBe("turn2");
         const after = await engine.run("'turn3'");
         expect(after.text).toContain("late-line");

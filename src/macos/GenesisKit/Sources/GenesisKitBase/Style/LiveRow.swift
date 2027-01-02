@@ -32,7 +32,9 @@ private struct LiveRowModifier: ViewModifier {
                 if inside != hovering { hovering = inside }
             }
             // A row that scrolls out from under a still pointer gets no exit event (`RowButtonStyle` does the same).
-            .onDisappear { hovering = false }
+            // Only a change is written: a table that measures its rows takes them out again and again, and each write asks
+            // the window for one more layout pass.
+            .onDisappear { if hovering { hovering = false } }
     }
 }
 

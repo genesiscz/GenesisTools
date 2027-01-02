@@ -1,3 +1,5 @@
+import { APICallError } from "ai";
+
 /** Statuses every speech provider treats as final: the request itself is wrong, so a retry repeats it. */
 const NEVER_RETRY = [400, 401, 403, 404] as const;
 
@@ -16,4 +18,18 @@ export function shouldRetrySynthesize(error: unknown, alsoFinal: readonly number
     const statuses = [...NEVER_RETRY, ...alsoFinal];
 
     return !new RegExp(`\\b(${statuses.join("|")})\\b`).test(message);
+}
+
+/**
+ * The error for a speech request that the service answered with a refusal. The message keeps the status for the rule
+ * above; the status and the headers as fields tell a media order that nothing runs and when it may ask again.
+ */
+export function speechRefused(message: string, response: Pick<Response, "url" | "status" | "headers">): APICallError {
+    return new APICallError({
+        message,
+        url: response.url,
+        requestBodyValues: {},
+        statusCode: response.status,
+        responseHeaders: Object.fromEntries(response.headers.entries()),
+    });
 }

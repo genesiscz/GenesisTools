@@ -32,6 +32,15 @@ import { VIDEO_STEPS } from "./lib/api";
 import { registerShrinkCommand } from "./shrink/command";
 import { registerStreamCommands } from "./stream/command";
 
+/** The flag of each setting of `frames`, for the message about a value that is refused. */
+const SETTING_FLAGS: Record<string, string> = {
+    fps: "--fps",
+    framesPerImage: "--frames-per-image",
+    minimumDifferencePct: "--difference",
+    startUs: "--start",
+    endUs: "--end",
+};
+
 export function registerVideoCommands(program: Command): void {
     program
         .command("probe <input>")
@@ -298,7 +307,11 @@ export function registerVideoCommands(program: Command): void {
                 });
                 if (!parsed.success) {
                     out.log.error(
-                        parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")
+                        parsed.error.issues
+                            .map(
+                                ({ path, message }) => `${SETTING_FLAGS[path.join(".")] ?? path.join(".")}: ${message}`
+                            )
+                            .join("; ")
                     );
                     process.exitCode = 1;
                     return;

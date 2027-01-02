@@ -5,8 +5,10 @@ import { sayElevenLabsVoiceCommand } from "@genesiscz/utils/genesis-tools/tools/
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage/storage";
-import { shouldRetrySynthesize } from "../synthesize-retry";
+import { z } from "zod";
+import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
 import { ElevenLabsClient } from "./ElevenLabsClient";
+import { wordsOfCharacters } from "./word-times";
 
 /** ElevenLabs' flagship multilingual voice model, and the API's own default. */
 export const ELEVENLABS_DEFAULT_MODEL_ID = "eleven_multilingual_v2";
@@ -23,6 +25,17 @@ const WAV_OUTPUT_FORMAT = "wav_24000";
 
 const SUPPORTED_TASKS: ReadonlySet<AITask> = new Set(["tts"]);
 const SYNTHESIZE_RETRY_DELAY = rateLimitAwareDelay();
+
+const timedSpeechSchema = z.object({
+    audio_base64: z.string().min(1),
+    alignment: z
+        .object({
+            characters: z.array(z.string()),
+            character_start_times_seconds: z.array(z.number()),
+            character_end_times_seconds: z.array(z.number()),
+        })
+        .nullish(),
+});
 
 interface ElevenLabsVoiceListResponse {
     voices?: Array<{
@@ -125,7 +138,7 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
 
     async synthesize(text: string, options?: TTSOptions): Promise<TTSResult> {
         return retry(() => this.synthesizeOnce(text, options), {
-            maxAttempts: 3,
+            maxAttempts: options?.tries ?? 3,
             getDelay: SYNTHESIZE_RETRY_DELAY,
             shouldRetry: (error: unknown) => shouldRetrySynthesize(error, [422]),
         });
@@ -138,7 +151,7 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
      */
     synthesizeStream(text: string, options?: TTSOptions): { audio: AsyncIterable<Uint8Array>; contentType: string } {
         const contentType = pickContentType(options?.format);
-        const request = this.postSpeech({ text, options, stream: true });
+        const request = this.postSpeech({ text, options, part: "stream" });
 
         const audio = (async function* iterate(): AsyncIterable<Uint8Array> {
             const response = await request;
@@ -179,14 +192,29 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
     }
 
     private async synthesizeOnce(text: string, options?: TTSOptions): Promise<TTSResult> {
-        const response = await this.postSpeech({ text, options, stream: false });
+        const contentType = pickContentType(options?.format);
+
+        if (options?.words) {
+            const timed = timedSpeechSchema.parse(
+                SafeJSON.parse(await (await this.postSpeech({ text, options, part: "with-timestamps" })).text(), {
+                    strict: true,
+                })
+            );
+            const words = timed.alignment ? wordsOfCharacters(timed.alignment) : undefined;
+            return { audio: Buffer.from(timed.audio_base64, "base64"), contentType, ...(words ? { words } : {}) };
+        }
+
+        const response = await this.postSpeech({ text, options });
         const arrayBuffer = await response.arrayBuffer();
-        const contentType = response.headers.get("content-type") ?? pickContentType(options?.format);
-        return { audio: Buffer.from(arrayBuffer), contentType };
+        return { audio: Buffer.from(arrayBuffer), contentType: response.headers.get("content-type") ?? contentType };
     }
 
-    private async postSpeech(args: { text: string; options?: TTSOptions; stream: boolean }): Promise<Response> {
-        const { text, options, stream } = args;
+    private async postSpeech(args: {
+        text: string;
+        options?: TTSOptions;
+        part?: "stream" | "with-timestamps";
+    }): Promise<Response> {
+        const { text, options, part } = args;
         const voiceId = await this.resolveVoiceId(options?.voice);
         const query = new URLSearchParams({ output_format: outputFormatFor(options?.format) });
         const body: Record<string, unknown> = { text, model_id: this.modelId };
@@ -206,8 +234,8 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
             body.voice_settings = this.voiceSettings;
         }
 
-        const path = `/v1/text-to-speech/${encodeURIComponent(voiceId)}${stream ? "/stream" : ""}`;
-        logger.debug({ voiceId, model: this.modelId, stream, chars: text.length }, "ElevenLabs TTS request");
+        const path = `/v1/text-to-speech/${encodeURIComponent(voiceId)}${part ? `/${part}` : ""}`;
+        logger.debug({ voiceId, model: this.modelId, part, chars: text.length }, "ElevenLabs TTS request");
 
         const response = await this.client.fetch(`${path}?${query.toString()}`, {
             method: "POST",
@@ -217,7 +245,10 @@ export class AIElevenLabsTextToSpeechProvider implements AITextToSpeechProvider 
 
         if (!response.ok) {
             const errBody = await readErrorBody(response);
-            throw new Error(`ElevenLabs TTS failed: ${response.status} ${response.statusText} — ${errBody}`);
+            throw speechRefused(
+                `ElevenLabs TTS failed: ${response.status} ${response.statusText} — ${errBody}`,
+                response
+            );
         }
 
         return response;

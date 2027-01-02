@@ -2304,6 +2304,472 @@
           "change": "ended"
         }
       }
+    },
+    {
+      "method": "styles.save",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 60,
+        "method": "styles.save",
+        "params": {
+          "kind": "text",
+          "title": "Alice green",
+          "look": {
+            "type": {
+              "font": "poppins",
+              "weight": 700
+            }
+          }
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 60,
+        "result": {
+          "style": {
+            "id": "my-alice-green",
+            "title": "Alice green",
+            "owner": "own",
+            "revision": 1,
+            "basedOn": null,
+            "updatedAt": "2026-12-28T17:32:00.651Z",
+            "kind": "text",
+            "uses": [
+              "caption",
+              "text"
+            ],
+            "look": {
+              "title": "Alice green",
+              "type": {
+                "font": "poppins",
+                "weight": 700,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+              },
+              "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+              },
+              "outline": [],
+              "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+              },
+              "show": "all",
+              "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 140,
+                "gapMs": 40,
+                "spring": 0.3
+              },
+              "speakers": [],
+              "leave": {
+                "how": "fade",
+                "ms": 120
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "styles.list",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 61,
+        "method": "styles.list",
+        "params": {
+          "kind": "transition"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 61,
+        "result": {
+          "styles": [
+            {
+              "id": "cut",
+              "title": "Cut",
+              "about": "No transition: the next piece starts at once.",
+              "owner": "built-in",
+              "revision": 1,
+              "basedOn": null,
+              "updatedAt": null,
+              "kind": "transition",
+              "transition": {
+                "ms": 0,
+                "ease": "linear",
+                "out": {},
+                "in": {}
+              }
+            },
+            {
+              "id": "crossfade",
+              "title": "Crossfade",
+              "about": "The next piece fades in over the one that leaves.",
+              "owner": "built-in",
+              "revision": 1,
+              "basedOn": null,
+              "updatedAt": null,
+              "kind": "transition",
+              "transition": {
+                "ms": 300,
+                "ease": "smooth",
+                "out": {},
+                "in": {
+                  "opacity": [
+                    0,
+                    1
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "styles.get",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 62,
+        "method": "styles.get",
+        "params": {
+          "id": "my-alice-green"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 62,
+        "result": {
+          "style": {
+            "id": "my-alice-green",
+            "title": "Alice green",
+            "owner": "own",
+            "revision": 1,
+            "basedOn": null,
+            "updatedAt": "2026-12-28T17:32:00.651Z",
+            "kind": "text",
+            "uses": [
+              "caption",
+              "text"
+            ],
+            "look": {
+              "title": "Alice green",
+              "type": {
+                "font": "poppins",
+                "weight": 700,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+              },
+              "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+              },
+              "outline": [],
+              "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+              },
+              "show": "all",
+              "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 140,
+                "gapMs": 40,
+                "spring": 0.3
+              },
+              "speakers": [],
+              "leave": {
+                "how": "fade",
+                "ms": 120
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "styles.copy",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 63,
+        "method": "styles.copy",
+        "params": {
+          "id": "crossfade",
+          "title": "Slow fade"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 63,
+        "result": {
+          "style": {
+            "id": "my-slow-fade",
+            "title": "Slow fade",
+            "owner": "own",
+            "revision": 1,
+            "basedOn": {
+              "id": "crossfade",
+              "revision": 1
+            },
+            "updatedAt": "2026-12-28T17:32:00.667Z",
+            "kind": "transition",
+            "transition": {
+              "title": "Slow fade",
+              "ms": 300,
+              "ease": "smooth",
+              "out": {},
+              "in": {
+                "opacity": [
+                  0,
+                  1
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "styles.export",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 64,
+        "method": "styles.export",
+        "params": {
+          "id": "my-alice-green",
+          "path": "/Users/alice/alice-green.json"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 64,
+        "result": {
+          "path": "/Users/alice/alice-green.json"
+        }
+      }
+    },
+    {
+      "method": "styles.import",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 65,
+        "method": "styles.import",
+        "params": {
+          "path": "/Users/alice/alice-green.json"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 65,
+        "result": {
+          "style": {
+            "id": "my-alice-green-2",
+            "title": "Alice green",
+            "owner": "own",
+            "revision": 1,
+            "basedOn": null,
+            "updatedAt": "2026-12-28T17:32:00.672Z",
+            "kind": "text",
+            "uses": [
+              "caption",
+              "text"
+            ],
+            "look": {
+              "title": "Alice green",
+              "type": {
+                "font": "poppins",
+                "weight": 700,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+              },
+              "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+              },
+              "outline": [],
+              "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+              },
+              "show": "all",
+              "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 140,
+                "gapMs": 40,
+                "spring": 0.3
+              },
+              "speakers": [],
+              "leave": {
+                "how": "fade",
+                "ms": 120
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "styles.forget",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 66,
+        "method": "styles.forget",
+        "params": {
+          "id": "my-alice-green"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 66,
+        "result": {
+          "removed": true
+        }
+      }
+    },
+    {
+      "method": "styles.restore",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 67,
+        "method": "styles.restore",
+        "params": {
+          "id": "my-alice-green",
+          "revision": 1
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 67,
+        "result": {
+          "style": {
+            "id": "my-alice-green",
+            "title": "Alice green",
+            "owner": "own",
+            "revision": 2,
+            "basedOn": null,
+            "updatedAt": "2026-12-28T17:32:00.677Z",
+            "kind": "text",
+            "uses": [
+              "caption",
+              "text"
+            ],
+            "look": {
+              "title": "Alice green",
+              "type": {
+                "font": "poppins",
+                "weight": 700,
+                "italic": false,
+                "size": 1,
+                "case": "typed",
+                "spacing": 0,
+                "line": 1.12,
+                "slant": 0
+              },
+              "fill": {
+                "color": "#FFFFFF",
+                "angle": 90
+              },
+              "outline": [],
+              "card": {
+                "words": 4,
+                "letters": 22,
+                "lines": 2,
+                "stack": false,
+                "turn": 0
+              },
+              "show": "all",
+              "come": {
+                "how": "fade",
+                "by": "text",
+                "ms": 140,
+                "gapMs": 40,
+                "spring": 0.3
+              },
+              "speakers": [],
+              "leave": {
+                "how": "fade",
+                "ms": 120
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "method": "styles.pictures",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 68,
+        "method": "styles.pictures",
+        "params": {
+          "ids": [
+            "my-alice-green"
+          ]
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 68,
+        "result": {
+          "pictures": {
+            "my-alice-green": "/Users/alice/.genesis-tools/styles/pictures/0123456789abcdef01234567-12.png"
+          }
+        }
+      }
+    },
+    {
+      "method": "styles.preview",
+      "direction": "client→service",
+      "request": {
+        "jsonrpc": "2.0",
+        "id": 69,
+        "method": "styles.preview",
+        "params": {
+          "id": "my-alice-green",
+          "text": "Alice Novak"
+        }
+      },
+      "reply": {
+        "jsonrpc": "2.0",
+        "id": 69,
+        "result": {
+          "picture": "/Users/alice/.genesis-tools/styles/pictures/0123456789abcdef01234567-12.png"
+        }
+      }
     }
   ]
 }

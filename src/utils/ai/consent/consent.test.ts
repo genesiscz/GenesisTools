@@ -1,0 +1,327 @@
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { recordUsage } from "@genesiscz/utils/ai/usage";
+import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
+import { withTimeZone } from "@genesiscz/utils/test/timezone";
+import { guessTokens } from "./guess";
+import { consentNotice } from "./notice";
+import {
+    ConsentUnreadable,
+    consentPath,
+    endOf,
+    readConsent,
+    saveAnswer,
+    saveOpen,
+    setPool,
+    stateOf,
+    stillHolds,
+    takeBack,
+    takeOnce,
+} from "./store";
+import { type AiUse, type ConsentAccount, type ConsentRequest, HOW_LONG } from "./types";
+
+const use: AiUse = {
+    tool: "clips",
+    toolTitle: "Clips",
+    use: "script",
+    title: "Write and check a script",
+    offers: [],
+};
+
+beforeEach(() => {
+    env.testing.set("GENESIS_TOOLS_HOME", mkdtempSync(join(tmpdir(), "gt-consent-")));
+});
+afterEach(() => env.testing.unset("GENESIS_TOOLS_HOME"));
+
+const state = (now = new Date()) => stateOf(readConsent(), "clips", "script", now);
+const yes = (howLong: (typeof HOW_LONG)[number], accounts = ["acc_work"]) =>
+    saveAnswer(use, { yes: { accounts, howLong, capUsd: null, via: "dialog" } });
+
+describe("how long a yes holds", () => {
+    test("each length ends where it says, also at the end of a day", () => {
+        withTimeZone("Europe/Prague", () => {
+            const late = new Date(2026, 11, 29, 23, 59);
+            const ends = Object.fromEntries(HOW_LONG.map((howLong) => [howLong, endOf(howLong, late)]));
+            expect(ends).toEqual({
+                once: new Date(2026, 11, 30, 23, 59).toISOString(),
+                "1h": new Date(2026, 11, 30, 0, 59).toISOString(),
+                "2h": new Date(2026, 11, 30, 1, 59).toISOString(),
+                "4h": new Date(2026, 11, 30, 3, 59).toISOString(),
+                "8h": new Date(2026, 11, 30, 7, 59).toISOString(),
+                today: new Date(2026, 11, 30).toISOString(),
+                always: null,
+            });
+        });
+    });
+
+    test("today ends at the next local midnight over a change of summer time", () => {
+        withTimeZone("Europe/Prague", () => {
+            expect(endOf("today", new Date("2027-03-27T22:30:00Z"))).toBe("2027-03-27T23:00:00.000Z");
+            expect(endOf("today", new Date("2027-03-28T00:30:00Z"))).toBe("2027-03-28T22:00:00.000Z");
+            expect(endOf("today", new Date("2027-10-30T22:30:00Z"))).toBe("2027-10-31T23:00:00.000Z");
+        });
+    });
+});
+
+describe("the saved answers", () => {
+    test("a yes holds until its end, then it is over", async () => {
+        const saved = await yes("1h");
+        expect(state().kind).toBe("yes");
+        const after = new Date(Date.parse(saved?.until ?? "") + 1);
+        expect(state(after)).toEqual({ kind: "none", over: true });
+        expect(state(new Date())).toMatchObject({ kind: "yes", yes: { id: saved?.id } });
+    });
+
+    test("a once is taken by one of two runs", async () => {
+        const saved = await yes("once");
+        expect(await takeOnce(saved?.id ?? "", "run-a")).toBe(true);
+        expect(await takeOnce(saved?.id ?? "", "run-b")).toBe(false);
+        expect(await takeOnce(saved?.id ?? "", "run-a")).toBe(true);
+        expect(state()).toEqual({ kind: "none", over: true });
+    });
+
+    test("an open question, a no and a take back", async () => {
+        await saveOpen(use, "ai-use:1");
+        expect(state()).toMatchObject({ kind: "open", request: "ai-use:1" });
+        const until = new Date(Date.now() + 3_600_000).toISOString();
+        await saveAnswer(use, { no: { until } });
+        expect(state()).toEqual({ kind: "no", until });
+        await yes("always");
+        expect(state().kind).toBe("yes");
+        expect(await takeBack("clips")).toEqual([{ use: "script", accounts: ["acc_work"], howLong: "always" }]);
+        expect(state()).toEqual({ kind: "none", over: false });
+        expect(await takeBack("clips", "script")).toEqual([]);
+    });
+
+    test("the accounts chosen in the settings replace those of the live yes", async () => {
+        await yes("always", ["acc_work"]);
+        await setPool("clips", ["acc_personal", "acc_work"]);
+        expect(state()).toMatchObject({ kind: "yes", yes: { accounts: ["acc_personal", "acc_work"] } });
+        expect(readConsent().tools.clips.pool).toEqual(["acc_personal", "acc_work"]);
+    });
+
+    test("unknown keys stay after a write", async () => {
+        await yes("1h");
+        const file = readConsent();
+        writeFileSync(consentPath(), SafeJSON.stringify({ ...file, extra: { kept: true } }));
+        await setPool("clips", ["acc_work"]);
+        expect(readFileSync(consentPath(), "utf8")).toContain('"kept": true');
+    });
+
+    test("a file that does not parse, or is newer, is kept and gives no yes", async () => {
+        mkdirSync(dirname(consentPath()), { recursive: true });
+        for (const text of ["{broken", '{"version":2,"notice":{"after":"off"},"tools":{}}']) {
+            writeFileSync(consentPath(), text);
+            expect(() => readConsent()).toThrow(ConsentUnreadable);
+            await expect(yes("always")).rejects.toThrow(ConsentUnreadable);
+            expect(readFileSync(consentPath(), "utf8")).toBe(text);
+        }
+    });
+});
+
+const account = (id: string, extra: Partial<ConsentAccount> = {}): ConsentAccount => ({
+    id,
+    name: id.replace("acc_", ""),
+    provider: "anthropic-sub",
+    costs: "plan",
+    room: "5 h 34% used, week 61% used",
+    stopped: null,
+    usd: null,
+    ...extra,
+});
+
+const request: ConsentRequest = {
+    id: "ai-use:clips:script:1",
+    use: {
+        tool: "clips",
+        toolTitle: "Clips",
+        use: "script",
+        title: "Write and check a script",
+        modelTitle: "Claude Sonnet 5.6, low effort",
+    },
+    about: 'It writes the script of "Why is a cloud so heavy?".',
+    guess: { tokens: 26_412, from: "earlier-runs", runs: 5 },
+    why: { kind: "first" },
+    accounts: [account("acc_personal"), account("acc_work")],
+    ticked: ["acc_work"],
+};
+const now = new Date(2026, 11, 29, 18, 0);
+
+test("a take back ends an earlier yes and leaves a later one, also in one millisecond", async () => {
+    setSystemTime(new Date("2026-03-02T10:00:00.000Z"));
+    try {
+        const give = () =>
+            saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "1h", capUsd: null, via: "dialog" } });
+        const earlier = await give();
+        await takeBack("clips");
+        const later = await give();
+        const saved = readConsent().tools.clips.uses.script;
+        expect([earlier, later].map((yes) => yes && stillHolds(saved, yes, new Date()))).toEqual([false, true]);
+    } finally {
+        setSystemTime();
+    }
+});
+
+describe("the dialog", () => {
+    test("the first time", () => {
+        const notice = consentNotice(request, now);
+        expect(notice.title).toBe("Clips wants to use your Claude account");
+        expect(notice.reason).toBe('It writes the script of "Why is a cloud so heavy?".');
+        expect(notice.fields).toEqual([
+            { label: "Tokens", value: "About 26,000 (as its last 5 runs)" },
+            { label: "Model", value: "Claude Sonnet 5.6, low effort" },
+            { label: "Cost", value: "In your plan, no money" },
+        ]);
+        expect(notice.buttons).toEqual({ confirm: "Use it", decline: "Not now" });
+        expect(notice.rows).toEqual([
+            { id: "acc_work", title: "work", detail: "5 h 34% used, week 61% used", ticked: true, available: true },
+            {
+                id: "acc_personal",
+                title: "personal",
+                detail: "5 h 34% used, week 61% used",
+                ticked: false,
+                available: true,
+            },
+        ]);
+        expect(notice.remember?.map((choice) => choice.title)).toEqual([
+            "Just this once",
+            "For 1 hour",
+            "For 2 hours",
+            "For 4 hours",
+            "For 8 hours",
+            "Today until midnight",
+            "Always",
+        ]);
+    });
+
+    test("says what the ticks mean only with several accounts, and brings the picture of an account", () => {
+        const several = consentNotice(request, now);
+        expect(several.footnote).toBe(
+            "The ticked accounts are used in turn: the first until its limit, then the next."
+        );
+        expect(several).toMatchObject({ picture: "person.crop.circle", pictureAccent: "sparkles" });
+        expect(consentNotice({ ...request, accounts: [account("acc_work")] }, now).footnote).toBe("");
+    });
+
+    test("the tokens say where they come from", () => {
+        const line = (guess: ConsentRequest["guess"]) => consentNotice({ ...request, guess }, now).fields?.[0].value;
+        expect(line(null)).toBe("Nobody knows yet, it is the first time");
+        expect(line({ tokens: 26_412, from: "counted" })).toBe("About 26,000 (counted from the text)");
+        expect(line({ tokens: 900, from: "earlier-runs", runs: 1 })).toBe("About 900 (as its last run)");
+    });
+
+    test("after a stop", () => {
+        const until = new Date(2026, 11, 29, 22, 10).toISOString();
+        const stopped = { id: "acc_work", why: "limit" as const, until };
+        const notice = consentNotice(
+            {
+                ...request,
+                why: { kind: "stopped", accounts: [stopped] },
+                accounts: [account("acc_work", { stopped }), account("acc_personal")],
+                ticked: ["acc_work", "acc_personal"],
+            },
+            now
+        );
+        expect(notice.title).toBe("Your Claude account is at its limit");
+        expect(notice.reason).toBe(
+            '"work" is at its limit until 22:10.\nNot finished yet: It writes the script of "Why is a cloud so heavy?".'
+        );
+        expect(notice.rows).toEqual([
+            {
+                id: "acc_personal",
+                title: "personal",
+                detail: "5 h 34% used, week 61% used",
+                ticked: true,
+                available: true,
+            },
+            { id: "acc_work", title: "work", detail: "At its limit until 22:10", ticked: false, available: false },
+        ]);
+        const unknown = consentNotice(
+            { ...request, why: { kind: "stopped", accounts: [{ ...stopped, until: null }] } },
+            now
+        );
+        expect(unknown.reason).toContain('"work" is at its limit, when it ends is not known.');
+    });
+
+    test("more than three expired plans are one row at the end", () => {
+        const lapsed = (name: string) =>
+            account(`acc_${name}`, { stopped: { id: `acc_${name}`, why: "plan", until: null } });
+        const rowsOf = (names: string[]) =>
+            consentNotice({ ...request, accounts: [account("acc_work"), ...names.map(lapsed)] }, now).rows ?? [];
+        expect(rowsOf(["a", "b", "c"]).map((row) => row.title)).toEqual(["work", "a", "b", "c"]);
+        const many = rowsOf(["a", "b", "c", "d", "e"]);
+        expect(many).toHaveLength(2);
+        expect(many[1]).toEqual({
+            id: "expired-plans",
+            title: "5 accounts with an expired plan",
+            detail: "a, b, c, d, e",
+            ticked: false,
+            available: false,
+            selectable: false,
+        });
+    });
+
+    test("money is never ticked at first, says its price and has no Always", () => {
+        const notice = consentNotice(
+            {
+                ...request,
+                accounts: [
+                    account("acc_work"),
+                    account("acc_api", {
+                        costs: "money",
+                        room: null,
+                        usd: { about: 0.04, cap: 1 },
+                        provider: "anthropic",
+                    }),
+                ],
+                ticked: ["acc_work", "acc_api"],
+            },
+            now
+        );
+        expect(notice.rows?.[1]).toEqual({
+            id: "acc_api",
+            title: "api",
+            detail: "Costs real money: about $0.04, and it stops near $1.00 for this yes",
+            ticked: false,
+            available: true,
+        });
+        expect(notice.remember?.map((choice) => choice.id)).not.toContain("always");
+        expect(notice.remember?.[0].title).toBe("Just this once, up to about $1.00");
+        expect(notice.fields?.[2].value).toBe("Your plans cost no money. Some accounts below cost real money");
+    });
+});
+
+describe("the guess", () => {
+    const row = (run: string, tokens: number, at: string, extra: Record<string, unknown> = {}) =>
+        recordUsage({
+            at,
+            app: "clips",
+            accountId: "acc_work",
+            provider: "anthropic-sub",
+            modelId: "claude-sonnet-5-6",
+            inputTokens: 1,
+            outputTokens: 0,
+            meta: { use: "script", run, cacheReadTokens: tokens - 1, ...extra },
+        });
+
+    test("the median of the last five runs counts cached tokens", async () => {
+        const at = (day: number) => new Date(2026, 11, day, 12).toISOString();
+        await row("old", 9_000_000, at(1));
+        for (const [index, tokens] of [100, 200, 300, 400, 500].entries()) {
+            await row(`r${index}`, tokens, at(10 + index));
+        }
+
+        await row("r4", 100, at(15), { cacheWriteTokens: 50 });
+        await row("other", 5_000, at(16), { use: "titles" });
+        const guess = guessTokens({ counted: null, tool: "clips", use: "script", now: new Date(at(20)) });
+        expect(guess).toEqual({ tokens: 300, from: "earlier-runs", runs: 5 });
+        expect(guessTokens({ counted: 12, tool: "clips", use: "script", now })).toEqual({
+            tokens: 12,
+            from: "counted",
+        });
+        expect(guessTokens({ counted: null, tool: "clips", use: "read", now })).toBeNull();
+    });
+});

@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 protocol RecorderHostFace: AnyObject {
     /// Opens (or brings back) the editor of `path` and answers its window number.
-    func openEditor(path: String, focus: Bool, atSeconds: Double?, tab: InspectorTab?) async throws -> Int
+    func openEditor(path: String, focus: Bool, atSeconds: Double?, tool: EditorToolID?) async throws -> Int
     func showLibrary(focus: Bool)
     func showPicker(focus: Bool)
     /// `{ front?, open: [{ path, title, window }] }`, the rows editor-open.json holds.
@@ -32,9 +32,9 @@ enum RecorderHostMethods {
         [
             "window.open": method { request in
                 let params = Params(request)
-                let tab = try params.tab()
+                let tool = try params.tab()
                 let window = try await face.openEditor(path: try params.path("path"), focus: params.bool("focus") ?? true,
-                                                       atSeconds: params.number("atSeconds"), tab: tab)
+                                                       atSeconds: params.number("atSeconds"), tool: tool)
                 return ["opened": true, "window": window, "pid": Int(getpid())]
             },
             "window.show": method { request in
@@ -79,7 +79,8 @@ enum RecorderHostMethods {
                     EditProject.OutputSize(width: ($0["width"] as? NSNumber)?.intValue, height: ($0["height"] as? NSNumber)?.intValue)
                 }
                 let result = try await RecorderRenders.export(source: try params.path("path"), out: try params.optionalPath("out"),
-                                                              size: size, isCancelled: { request.isCancelled }) { fraction in
+                                                              size: size, fps: params.number("fps").flatMap { $0 >= 1 ? $0 : nil },
+                                                              isCancelled: { request.isCancelled }) { fraction in
                     let now = Int(fraction * 100)
                     guard now != percent else { return }
                     percent = now
@@ -172,12 +173,13 @@ enum RecorderHostMethods {
             return URL(fileURLWithPath: expanded).standardizedFileURL.path
         }
 
-        func tab() throws -> InspectorTab? {
+        /// `tab` names a tool, or a tab of the classic look.
+        func tab() throws -> EditorToolID? {
             guard let raw = object["tab"] as? String else { return nil }
-            guard let tab = InspectorTab(rawValue: raw) else {
-                throw invalid("\(method): tab is one of \(InspectorTab.allCases.map(\.rawValue).joined(separator: ", ")), not \(raw)")
+            guard let tool = RecorderTools.named(raw) else {
+                throw invalid("\(method): tab is one of \(RecorderTools.names.joined(separator: ", ")), not \(raw)")
             }
-            return tab
+            return tool
         }
 
         /// A recording folder that exists.
@@ -203,7 +205,7 @@ enum RecorderHostMethods {
             if let width = number("width") { request.width = CGFloat(width) }
             if let height = number("height") { request.height = CGFloat(height) }
             request.atSeconds = number("atSeconds")
-            request.tab = try tab()
+            request.tool = try tab()
             request.selectZoom = int("selectZoom")
             request.selectClip = int("selectClip")
             request.selectMarker = int("selectMarker")
@@ -234,9 +236,9 @@ enum RecorderHostMethods {
 /// The running recorder face: the same calls the `SingleInstance` forward and the live recordings make.
 @MainActor
 final class LiveRecorderFace: RecorderHostFace {
-    func openEditor(path: String, focus: Bool, atSeconds: Double?, tab: InspectorTab?) async throws -> Int {
+    func openEditor(path: String, focus: Bool, atSeconds: Double?, tool: EditorToolID?) async throws -> Int {
         try await withCheckedThrowingContinuation { continuation in
-            EditorWindows.shared.open(path: path, focus: focus, atSeconds: atSeconds, tab: tab) { result in
+            EditorWindows.shared.open(path: path, focus: focus, atSeconds: atSeconds, tool: tool) { result in
                 continuation.resume(with: result.map(\.windowNumber))
             }
         }

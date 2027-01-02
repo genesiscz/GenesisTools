@@ -99,6 +99,7 @@ import transcriptWordsFixture from "@genesiscz/utils/recording-editor/__fixtures
 import * as denoise from "@genesiscz/utils/recording-editor/denoise";
 import { RecordingEditor } from "@genesiscz/utils/recording-editor/editor";
 import {
+    editProjectSchema,
     readProject,
     transcriptCachePath,
     wholeProject,
@@ -1990,6 +1991,23 @@ describe("a copied recording folder", () => {
     });
 });
 
+describe("an edit of a home that was copied", () => {
+    test("reads the files of the old home from this one, and leaves a path that a person wrote", async () => {
+        const home = mkdtempSync(join(tmpdir(), "moved-home-"));
+        const old = "/nobody/.genesis-tools/recordings/rec-a";
+        const project = {
+            ...wholeProject({ video: `${old}/screen.mp4`, durationUs: 1_000_000, width: 100, height: 100 }),
+            texts: [{ id: "t1", startUs: 0, endUs: 1_000_000, text: `${old}/notes.txt`, x: 0.5, y: 0.5 }],
+        };
+
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
+            const opened = inItsFolder(join(home, "edit.json"), editProjectSchema.parse(project));
+            expect(opened.source.video).toBe(join(home, ".genesis-tools", "recordings", "rec-a", "screen.mp4"));
+            expect(opened.texts?.[0]?.text).toBe(`${old}/notes.txt`);
+        });
+    });
+});
+
 describe("movie sheet times", () => {
     test("each frame sits in the middle of its share of the range, never on an end", () => {
         expect(spreadTimes({ fromUs: 0, toUs: 6_000_000, count: 3 })).toEqual([1_000_000, 3_000_000, 5_000_000]);
@@ -2063,7 +2081,26 @@ describe("movie chapters", () => {
         expect(line.plays).toBe(10);
         expect(line.words.map((word) => word.fold)).toEqual(["so", "jako", "we", "start", "jako", "now"]);
         expect(line.words.every((word) => word.estimated)).toBe(true);
+        expect(line.words.map((word) => word.filler)).toEqual([
+            undefined,
+            "all",
+            undefined,
+            undefined,
+            "all",
+            undefined,
+        ]);
         expect(await transcriptWords(path)).toHaveLength(1);
+
+        // A corrected line shows its new words, and a cut still finds the heard ones.
+        await editProject(path, [{ op: "fixLine", from: 10, text: "So Jakob, we start now." }]);
+        expect((await transcriptWords(path))[0].words.map(({ word, now, hidden }) => hidden ?? now ?? word)).toEqual([
+            "So",
+            "Jakob,",
+            "we",
+            "start",
+            true,
+            "now.",
+        ]);
 
         // The second "jako" alone, the way the editor sends it through tools recorder apply.
         await editProject(path, [{ op: "cutWords", at: line.start, words: "jako", occurrence: 2, padMs: 0 }]);
@@ -2090,7 +2127,7 @@ describe("movie chapters", () => {
         writeProject(path, project);
         writeFileSync(join(root, "talk.transcript.json"), SafeJSON.stringify({ segments: transcriptCuts.segments }));
 
-        expect(await transcriptWords(path)).toEqual(transcriptWordsFixture.lines);
+        expect<unknown>(await transcriptWords(path)).toEqual(transcriptWordsFixture.lines);
     });
 
     test("an edit that hides an item warns, and an edit that changes nothing saves nothing", async () => {

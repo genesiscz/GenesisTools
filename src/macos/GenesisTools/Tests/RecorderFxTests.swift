@@ -4,6 +4,20 @@ import CoreText
 import XCTest
 @testable import GenesisToolsRecorder
 
+extension TransitionLook {
+    /// The built-in look of one of the four older kinds.
+    static func shape(_ kind: EditProject.TransitionKind) -> EditProject.TransitionShape {
+        EditProject.TransitionShape.legacy[kind.rawValue] ?? EditProject.TransitionShape(ms: 0)
+    }
+}
+
+extension TransitionLook.Mark {
+    init(kind: EditProject.TransitionKind, progress: Double, incoming: Bool, otherSourceUs: Int64, otherRedactions: [EditProject.Redaction]) {
+        self.init(shape: TransitionLook.shape(kind), progress: progress, incoming: incoming, otherSourceUs: otherSourceUs,
+                  otherRedactions: otherRedactions)
+    }
+}
+
 /// Round 4 fx-render: transitions at cuts, the magnifier lens and the 3D tilt, checked on rendered pixels.
 final class RecorderFxTests: XCTestCase {
     private let context = CIContext()
@@ -51,7 +65,7 @@ final class RecorderFxTests: XCTestCase {
         XCTAssertTrue(after.incoming)
         XCTAssertEqual(after.otherSourceUs, 3_999_999)
         // One join's own transition wins over the default, and none there is a hard cut.
-        let own = EditProject.Transitions(default: .init(kind: .crossfade, ms: 400), joins: ["c2": .init(kind: .none, ms: 300)])
+        let own = EditProject.Transitions(default: .init(kind: .crossfade, ms: 400), joins: ["c2": .init(kind: EditProject.TransitionKind.none, ms: 300)])
         XCTAssertTrue(TransitionLook.joins(in: cutProject(own)).isEmpty)
     }
 
@@ -167,6 +181,77 @@ final class RecorderFxTests: XCTestCase {
         XCTAssertEqual(wiped.extent, extent)
     }
 
+    /// transitions.cases.json: every library row's numbers and what both sides draw at five moments, written by the
+    /// TypeScript side. The same numbers must give the same values here, and the three built-in looks must be its rows.
+    func testBothSidesDrawTheValuesOfTheSharedCases() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../utils/recording-editor/transitions.cases.json").standardizedFileURL
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let cases = try XCTUnwrap(root["cases"] as? [[String: Any]])
+        XCTAssertEqual(cases.compactMap { $0["id"] as? String },
+                       ["cut", "crossfade", "zoom", "blur", "dip-black", "dip-white", "slide", "whip", "push-up", "spin", "sweep", "swing", "stack"])
+        for item in cases {
+            let id = item["id"] as? String ?? "?"
+            let data = try JSONSerialization.data(withJSONObject: try XCTUnwrap(item["look"]))
+            let shape = try JSONDecoder().decode(EditProject.TransitionShape.self, from: data)
+            if let legacy = EditProject.TransitionShape.legacy[id] {
+                XCTAssertEqual(legacy, shape, "the Swift copy of \(id) is the library's row")
+            }
+            for moment in try XCTUnwrap(item["values"] as? [[String: Any]]) {
+                let at = try XCTUnwrap(moment["at"] as? Double)
+                let sides = TransitionLook.values(shape, at: at)
+                for (name, drawn) in [("out", sides.out), ("in", sides.in)] {
+                    let expected = try XCTUnwrap(moment[name] as? [String: Double])
+                    let got = ["opacity": drawn.opacity, "scale": drawn.scale, "blur": drawn.blur, "shiftX": drawn.shiftX,
+                               "shiftY": drawn.shiftY, "turn": drawn.turn, "wipe": drawn.wipe]
+                    XCTAssertEqual(Set(expected.keys), Set(got.compactMap { $0.value == nil ? nil : $0.key }), "\(id) \(name) at \(at)")
+                    for (key, value) in expected {
+                        XCTAssertEqual((got[key] ?? nil) ?? .nan, value, accuracy: 0.00001, "\(id) \(name).\(key) at \(at)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A bell that rises only late would first swing below zero: a blur sigma below zero is no blur.
+    func testABellNeverSwingsPastWhatItsNumberCanBe() {
+        let shape = EditProject.TransitionShape(ms: 600, out: .init(opacity: [1, 1, 0], blur: [0, 0, 0.3]), in: .init())
+        let out = TransitionLook.values(shape, at: 0.25).out
+        XCTAssertEqual(out.blur, 0)
+        XCTAssertEqual(out.opacity, 1)
+    }
+
+    /// The coming side of a slide casts its shadow ahead of itself, onto the slower side it covers.
+    func testASlideCastsAShadowAheadOfTheComingSide() {
+        let extent = CGRect(x: 0, y: 0, width: 200, height: 100)
+        let white = CIImage(color: .white).cropped(to: extent)
+        let shape = EditProject.TransitionShape(ms: 550, out: .init(shiftX: [0, -0.28]), in: .init(shiftX: [1, 0]))
+        let mark = TransitionLook.Mark(shape: shape, progress: 0.5, incoming: false, otherSourceUs: 0, otherRedactions: [])
+        let drawn = TransitionLook.blend(live: white, still: white, mark: mark)
+        XCTAssertLessThan(gray(drawn, 98, 50), 220, "just left of the coming edge at x 100 the leaving side is shaded")
+        XCTAssertEqual(gray(drawn, 104, 50), 255, "the coming side itself is not")
+        XCTAssertEqual(gray(drawn, 60, 50), 255, "away from the edge there is no shade")
+    }
+
+    /// The parts of a joined movie follow one another with no gap in the source: only a piece's own entry makes a join.
+    func testAPieceThatGoesOnFromTheOneBeforePlaysOnlyItsOwnTransition() {
+        var project = cutProject(EditProject.Transitions(default: .init(kind: .crossfade, ms: 400)))
+        project.clips = [.init(id: "c1", fromUs: 0, toUs: 5_000_000), .init(id: "c2", fromUs: 5_000_000, toUs: 9_000_000)]
+        XCTAssertTrue(TransitionLook.joins(in: project).isEmpty, "the default stays out of a plain split")
+        project.transitions?.joins = ["c2": .init(kind: .crossfade, ms: 400)]
+        XCTAssertEqual(TransitionLook.joins(in: project).map(\.atUs), [5_000_000])
+    }
+
+    /// An edit saved with a kind plays the look of that name, and a second load changes nothing.
+    func testAnEditSavedWithAKindLoadsAsItsLook() throws {
+        let old = cutProject(EditProject.Transitions(default: .init(kind: .crossfade, ms: 400), joins: ["c2": .init(kind: EditProject.TransitionKind.none, ms: 300)]))
+        let loaded = try EditProject.decode(old.encoded())
+        XCTAssertEqual(loaded.transitions?.default.look, "crossfade")
+        XCTAssertEqual(loaded.transitions?.joins?["c2"]?.look, "cut")
+        XCTAssertEqual(loaded.transitions?.looks, ["crossfade": TransitionLook.shape(.crossfade)])
+        XCTAssertEqual(try EditProject.decode(loaded.encoded()), loaded)
+    }
+
     func testTheLensMagnifiesUnderItsCentreAndLeavesTheRest() {
         // Black left half, white right half; the lens sits left of the edge at 4×.
         let extent = CGRect(x: 0, y: 0, width: 200, height: 100)
@@ -239,7 +324,7 @@ final class RecorderFxTests: XCTestCase {
         model.setTransitionKind(.crossfade)
         model.setTransitionLength(600)
         model.finishGesture()
-        XCTAssertEqual(service.project.transitions?.default, EditProject.Transition(kind: .crossfade, ms: 600))
+        XCTAssertEqual(service.project.transitions?.default, EditProject.Transition(kind: .crossfade, look: "crossfade", ms: 600))
         model.setTilt(true)
         model.finishGesture()
         model.changeTilt { $0.strength = 0.8 }

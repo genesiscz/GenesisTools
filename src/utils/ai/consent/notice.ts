@@ -1,0 +1,208 @@
+/**
+ * The dialog that asks a person for a yes, as a question of the `person` area. Pure: every word comes from the
+ * request, and only "today or another day" of a time looks at the clock (`now`).
+ */
+import type { NoticeInput } from "@genesiscz/utils/genesis-tools/areas/person/request";
+import { type ConsentAccount, type ConsentRequest, HOW_LONG, type HowLong, type StoppedAccount } from "./types";
+
+const PROVIDER_WORDS: Record<string, string> = {
+    "anthropic-sub": "Claude",
+    "openai-sub": "Codex",
+    "grok-sub": "Grok",
+};
+
+const HOW_LONG_TITLES: Record<HowLong, string> = {
+    once: "Just this once",
+    "1h": "For 1 hour",
+    "2h": "For 2 hours",
+    "4h": "For 4 hours",
+    "8h": "For 8 hours",
+    today: "Today until midnight",
+    always: "Always",
+};
+
+/** The most rows one question takes. */
+const MAX_ROWS = 40;
+/** More accounts with an expired plan than this are one row. */
+const MAX_EXPIRED_ROWS = 3;
+const EXPIRED_ROW = "expired-plans";
+
+/** Two significant figures: the number is a guess, so no more. */
+function roughly(tokens: number): string {
+    return Number(tokens.toPrecision(2)).toLocaleString("en-US");
+}
+
+function tokensLine(guess: ConsentRequest["guess"]): string {
+    if (!guess) {
+        return "Nobody knows yet, it is the first time";
+    }
+
+    if (guess.from === "counted") {
+        return `About ${roughly(guess.tokens)} (counted from the text)`;
+    }
+
+    const runs = guess.runs ?? 5;
+    return `About ${roughly(guess.tokens)} (as its last ${runs === 1 ? "run" : `${runs} runs`})`;
+}
+
+function dollars(amount: number): string {
+    return `$${amount.toFixed(2)}`;
+}
+
+/** Local time of day, with the date when it is another day. */
+export function clockTime(iso: string, now: Date): string {
+    const at = new Date(iso);
+    const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return at.toDateString() === now.toDateString()
+        ? time
+        : `${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+}
+
+function stoppedLine(stopped: StoppedAccount, now: Date): string {
+    if (stopped.why === "plan") {
+        return "Its plan is expired";
+    }
+
+    if (stopped.why === "login") {
+        return "Needs a new login";
+    }
+
+    return stopped.until
+        ? `At its limit until ${clockTime(stopped.until, now)}`
+        : "At its limit, when it ends is not known";
+}
+
+function accountDetail(account: ConsentAccount, now: Date): string | null {
+    const parts = [
+        account.costs === "money" && account.usd
+            ? `Costs real money: about ${dollars(account.usd.about)}, and it stops near ${dollars(account.usd.cap)} for this yes`
+            : null,
+        account.stopped ? stoppedLine(account.stopped, now) : account.room,
+    ].filter((part): part is string => Boolean(part));
+    return parts.length ? parts.join(". ").slice(0, 500) : null;
+}
+
+function costLine(accounts: readonly ConsentAccount[]): string {
+    if (accounts.every((account) => account.costs === "plan")) {
+        return "In your plan, no money";
+    }
+
+    return accounts.every((account) => account.costs === "money")
+        ? "Costs real money, see each account"
+        : "Your plans cost no money. Some accounts below cost real money";
+}
+
+export function providerWord(accounts: readonly Pick<ConsentAccount, "provider">[]): string {
+    const words = new Set(accounts.map((account) => PROVIDER_WORDS[account.provider] ?? "AI"));
+    return words.size === 1 ? [...words][0] : "AI";
+}
+
+/** The question after a stop: which account, until when, and what is not finished. */
+function stoppedReason(request: ConsentRequest, stopped: StoppedAccount[], now: Date): string {
+    const lines = stopped.map((account) => {
+        const name = request.accounts.find((entry) => entry.id === account.id)?.name ?? "An account";
+        if (account.why === "plan") {
+            return `The plan of "${name}" is expired.`;
+        }
+
+        if (account.why === "login") {
+            return `"${name}" needs a new login.`;
+        }
+
+        return account.until
+            ? `"${name}" is at its limit until ${clockTime(account.until, now)}.`
+            : `"${name}" is at its limit, when it ends is not known.`;
+    });
+    return [...lines, `Not finished yet: ${request.about}`].join("\n");
+}
+
+function stoppedTitle(word: string, stopped: readonly StoppedAccount[]): string {
+    const all = (why: StoppedAccount["why"]) => stopped.every((account) => account.why === why);
+    if (all("login")) {
+        return `Your ${word} account needs a new login`;
+    }
+
+    if (all("plan")) {
+        return `Your ${word} plan is expired`;
+    }
+
+    return stopped.some((account) => account.why === "limit")
+        ? `Your ${word} account is at its limit`
+        : `Your ${word} account cannot be used`;
+}
+
+export function consentNotice(request: ConsentRequest, now: Date = new Date()): NoticeInput {
+    const { use, accounts, why } = request;
+    const word = providerWord(accounts);
+    let title = `${use.toolTitle} wants to use your ${word} account`;
+    let reason = request.about;
+    if (why.kind === "stopped") {
+        title = stoppedTitle(word, why.accounts);
+        reason = stoppedReason(request, why.accounts, now);
+    }
+
+    const ticked = new Set(
+        accounts
+            .filter((account) => account.costs === "plan" && !account.stopped && request.ticked.includes(account.id))
+            .map((account) => account.id)
+    );
+    const position = (account: ConsentAccount) =>
+        ticked.has(account.id) ? request.ticked.indexOf(account.id) : Number.MAX_SAFE_INTEGER;
+    const expired = accounts.filter((account) => account.stopped?.why === "plan");
+    const folded = expired.length > MAX_EXPIRED_ROWS ? expired : [];
+    const rows: NonNullable<NoticeInput["rows"]> = accounts
+        .filter((account) => !folded.includes(account))
+        .sort((a, b) => position(a) - position(b))
+        .slice(0, folded.length ? MAX_ROWS - 1 : MAX_ROWS)
+        .map((account) => {
+            const detail = accountDetail(account, now);
+            return {
+                id: account.id,
+                title: account.name.slice(0, 200),
+                ...(detail ? { detail } : {}),
+                ticked: ticked.has(account.id),
+                available: !account.stopped,
+                // An expired plan or a dead login. One at a limit takes its turn when the limit ends.
+                ...(account.stopped && account.stopped.why !== "limit" ? { selectable: false } : {}),
+            };
+        });
+    if (folded.length) {
+        rows.push({
+            id: EXPIRED_ROW,
+            title: `${folded.length} accounts with an expired plan`,
+            detail: folded
+                .map((account) => account.name)
+                .join(", ")
+                .slice(0, 500),
+            ticked: false,
+            available: false,
+            selectable: false,
+        });
+    }
+
+    const cap = Math.max(0, ...accounts.map((account) => (account.costs === "money" ? (account.usd?.cap ?? 0) : 0)));
+    const hasMoney = accounts.some((account) => account.costs === "money");
+    const remember = HOW_LONG.filter((howLong) => !hasMoney || howLong !== "always").map((howLong) => ({
+        id: howLong,
+        title: hasMoney ? `${HOW_LONG_TITLES[howLong]}, up to about ${dollars(cap)}` : HOW_LONG_TITLES[howLong],
+    }));
+
+    return {
+        kind: "notice",
+        id: request.id,
+        title: title.slice(0, 200),
+        reason,
+        fields: [
+            { label: "Tokens", value: tokensLine(request.guess) },
+            { label: "Model", value: use.modelTitle },
+            { label: "Cost", value: costLine(accounts) },
+        ],
+        buttons: { confirm: "Use it", decline: "Not now" },
+        rows,
+        remember,
+        footnote:
+            rows.length > 1 ? "The ticked accounts are used in turn: the first until its limit, then the next." : "",
+        picture: "person.crop.circle",
+        pictureAccent: "sparkles",
+    };
+}

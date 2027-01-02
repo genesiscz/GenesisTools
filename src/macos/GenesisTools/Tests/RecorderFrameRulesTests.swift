@@ -48,9 +48,9 @@ final class RecorderFrameRulesTests: XCTestCase {
             let project = try edit(item)
             let expected = try XCTUnwrap(item["value"] as? [[String: Any]])
                 .filter { (int($0["halfUs"]) ?? 0) > 0 }
-                .map { "\($0["clip"] ?? "") \($0["atUs"] ?? "") \($0["kind"] ?? "") \($0["ms"] ?? "") \($0["halfUs"] ?? "")" }
+                .map { "\($0["clip"] ?? "") \($0["atUs"] ?? "") \($0["look"] ?? "") \($0["ms"] ?? "") \($0["halfUs"] ?? "")" }
             let joins = TransitionLook.joins(in: project)
-                .map { "\($0.clip) \($0.atUs) \($0.transition.kind.rawValue) \($0.transition.ms) \($0.halfUs)" }
+                .map { "\($0.clip) \($0.atUs) \($0.transition.lookID) \($0.transition.ms) \($0.halfUs)" }
             XCTAssertEqual(joins, expected, "joins, \(name)")
         }
     }

@@ -20,7 +20,7 @@ import WebKit
 private let reviewInstance = SingleInstance(
     name: "review window",
     lockFile: NativePreview.hubFile("review.lock"),
-    notificationPrefix: NativePreview.namespace + ".review",
+    notificationPrefix: NativePreview.requestPrefix("review"),
     retryHint: "quit GenesisTools' review windows, then open the review again.",
     log: { HubPerf.log($0) }
 )

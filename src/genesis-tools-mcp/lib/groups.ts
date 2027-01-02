@@ -55,6 +55,15 @@ export const TOOL_GROUPS: readonly ToolGroupRow[] = [
         load: () => import("@app/ai/mcp/genesis-tools").then((m) => m.toolGroup()),
     },
     {
+        // Clips of streams: only an agent that edits videos needs them, and a picture is a path here, so the REPL
+        // toolset `clips` is the better door for one that can look.
+        id: "clips",
+        prefix: "clips_",
+        optIn: true,
+        // lint-rules-ignore: the MCP server loads a tool group only when a capability list exposes it
+        load: () => import("@app/clips/mcp/genesis-tools").then((m) => m.toolGroup()),
+    },
+    {
         // Reads X posts from their links. On by default: an agent meets such a link in any kind of work, and a public
         // post needs no account and no browser.
         id: "x",

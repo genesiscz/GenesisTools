@@ -1,6 +1,28 @@
+import { SafeJSON } from "@genesiscz/utils/json";
+import { ownValue } from "@genesiscz/utils/object";
 import { z } from "zod";
+import { hexColor } from "./hex-color";
 import { recordingItemId } from "./item-ids";
 import { sourceTimeSchema, timeToUs } from "./plan";
+import { lookIdSchema } from "./text-look";
+import {
+    CUT_LOOK,
+    type EditTransitions,
+    type JoinTransition,
+    keptLooks,
+    kindOfLook,
+    lookIdOf,
+    lookOf,
+    lookOfKind,
+    playsNothing,
+    TRANSITION_KINDS,
+    type TransitionKind,
+    transitionSchema,
+    transitionsSchema,
+} from "./transition-data";
+import { TRANSITIONS, type TransitionLook, transitionLookSchema } from "./transitions";
+
+export { type EditTransitions, TRANSITION_KINDS, type TransitionKind, transitionsSchema };
 
 /**
  * The render effects of round 4 (agent fx-render): transitions at the joins of two clips, the magnifier lens, and
@@ -8,29 +30,8 @@ import { sourceTimeSchema, timeToUs } from "./plan";
  * so an older edit loads unchanged. The editor window draws them (Render/RenderFx.swift), and so does every export.
  */
 
-/** #RRGGBB, as project.ts's hexColor (not imported: project.ts imports this file). */
-const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, "a color is #RRGGBB");
 /** The id a lens op may give a new lens (a window's own id); the service makes one when it is absent. */
 const NEW_LENS_ID = /^[A-Za-z0-9_-]{1,40}$/;
-
-export const TRANSITION_KINDS = ["none", "crossfade", "zoom", "blur"] as const;
-export type TransitionKind = (typeof TRANSITION_KINDS)[number];
-
-const transitionSchema = z.object({
-    kind: z.enum(TRANSITION_KINDS).default("none"),
-    /**
-     * The whole length asked for, centred on the join: half before it, half after. Each half plays inside at most half
-     * of its neighbouring clip, so a short clip next to the join shortens it (`transitionJoins`' `halfUs`).
-     */
-    ms: z.number().int().min(50).max(2000).default(300),
-});
-
-/** `default` is every join's; `joins` overrides one join, keyed by the id of the clip that starts there. */
-export const transitionsSchema = z.object({
-    default: transitionSchema.default({ kind: "none", ms: 300 }),
-    joins: z.record(z.string(), transitionSchema).optional(),
-});
-export type EditTransitions = z.infer<typeof transitionsSchema>;
 
 /** One loupe over a SOURCE range: it follows the pointer the viewer sees (the smooth or drawn cursor, else the recorded one), or stays at `x`/`y` (0...1 of the source picture). The drawn pointer keeps its size inside it. */
 export const lensItemSchema = z.object({
@@ -67,12 +68,14 @@ const point = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1
 export const fxOpSchemas = [
     /**
      * The transition at the joins: without `clip` the edit-wide default, with `clip` the one join where that clip
-     * starts (`kind: "default"` drops the override). info().transitions.joins lists every join.
+     * starts (`kind: "default"` drops the override). `look` is a library transition's id or a whole look of its own;
+     * `kind` is the older name of the first four. info().transitions.joins lists every join.
      */
     z
         .object({
             op: z.literal("transition"),
             kind: z.enum([...TRANSITION_KINDS, "default"]).optional(),
+            look: z.union([lookIdSchema, transitionLookSchema]).optional(),
             ms: z.number().int().min(50).max(2000).optional(),
             clip: z.string().optional(),
         })
@@ -145,9 +148,10 @@ export interface TransitionJoin {
     /** Output microseconds of the join. */
     atUs: number;
     kind: TransitionKind;
+    look: string;
     /** The length asked for; `halfUs` is what plays. */
     ms: number;
-    /** Half the transition that plays: ms / 2, held inside half of each neighbouring clip; 0 for kind none. */
+    /** Half the transition that plays: ms / 2, held inside half of each neighbouring clip; 0 for a cut. */
     halfUs: number;
     /** True when the join has its own transition, not the default. */
     own: boolean;
@@ -173,14 +177,19 @@ export function transitionJoins(project: FxProject): TransitionJoin[] {
 
         const outUs = Math.round(length / clip.speed);
 
-        if (previous && previous.toUs !== clip.fromUs) {
-            const own = base.joins?.[clip.id];
+        const own = base.joins?.[clip.id];
+
+        // A join is where the source does not go on from the piece before (a split alone joins nothing, so the default
+        // stays out of it), or where the piece has a transition of its own: in a joined movie the next part starts
+        // exactly where the last one ends. Swift has the same rule (RenderTransitions.swift).
+        if (previous && (previous.toUs !== clip.fromUs || own !== undefined)) {
             const chosen = own ?? base.default;
-            const halfUs =
-                chosen.kind === "none"
-                    ? 0
-                    : Math.min(chosen.ms * 500, Math.floor(previous.outUs / 2), Math.floor(outUs / 2));
-            joins.push({ clip: clip.id, atUs: at, kind: chosen.kind, ms: chosen.ms, halfUs, own: own !== undefined });
+            const look = lookIdOf(chosen);
+            const halfUs = playsNothing(lookOf(base, look))
+                ? 0
+                : Math.min(chosen.ms * 500, Math.floor(previous.outUs / 2), Math.floor(outUs / 2));
+            const kind = kindOfLook(look);
+            joins.push({ clip: clip.id, atUs: at, kind, look, ms: chosen.ms, halfUs, own: own !== undefined });
         }
 
         at += outUs;
@@ -225,9 +234,10 @@ export function describeFx(project: FxProject) {
                     clip: join.clip,
                     at: seconds(join.atUs),
                     kind: join.kind,
+                    look: join.look,
                     ms: join.ms,
                     playsMs,
-                    ...(join.kind !== "none" && playsMs < join.ms ? { shortened: true } : {}),
+                    ...(join.look !== CUT_LOOK && playsMs < join.ms ? { shortened: true } : {}),
                     ...(join.own ? { own: true } : {}),
                 };
             }),
@@ -265,49 +275,89 @@ function lensRange(project: FxProject, from: number, to: number): { startUs: num
     return { startUs, endUs };
 }
 
+type TransitionOp = Extract<FxOp, { op: "transition" }>;
+
+/** The id the op's look gets in the edit, with the look's copy added. */
+function namedLook(
+    transitions: EditTransitions,
+    look: string | TransitionLook
+): { id: string; added: EditTransitions } {
+    if (typeof look === "string") {
+        const found = lookOf(transitions, look);
+
+        if (!found) {
+            const known = TRANSITIONS.map((row) => row.id).join(", ");
+            throw new RangeError(`no transition look ${look}; looks: ${known}`);
+        }
+
+        return { id: look, added: { ...transitions, looks: { ...transitions.looks, [look]: found } } };
+    }
+
+    const base = lookIdSchema.safeParse(look.from?.style).data ?? "custom";
+    let id = base;
+
+    for (
+        let n = 2;
+        ownValue(transitions.looks, id) && SafeJSON.stringify(transitions.looks?.[id]) !== SafeJSON.stringify(look);
+        n++
+    ) {
+        id = `${base}-${n}`;
+    }
+
+    return { id, added: { ...transitions, looks: { ...transitions.looks, [id]: look } } };
+}
+
+/** `join` with what the op changes. A new look brings its own length unless the op gives one. */
+function changedJoin(
+    join: JoinTransition,
+    op: TransitionOp,
+    chosen: { id: string; added: EditTransitions } | undefined
+): JoinTransition {
+    const own = chosen ? lookOf(chosen.added, chosen.id) : undefined;
+    const newLook = chosen !== undefined && chosen.id !== lookIdOf(join);
+    const ms = op.ms ?? (newLook && own && own.ms > 0 ? Math.max(50, own.ms) : join.ms);
+    const id = chosen?.id ?? lookIdOf(join);
+    return transitionSchema.parse({ look: id, kind: kindOfLook(id), ms });
+}
+
+function transitionsAfter(project: FxProject, op: TransitionOp): EditTransitions {
+    const current = transitionsSchema.parse(project.transitions ?? {});
+    const asked = op.look ?? (op.kind && op.kind !== "default" ? lookOfKind(op.kind) : undefined);
+    const chosen = asked === undefined ? undefined : namedLook(current, asked);
+    const base = chosen?.added ?? current;
+
+    if (op.clip === undefined) {
+        if (op.kind === "default") {
+            throw new RangeError('kind "default" names a join\'s own transition; give clip too');
+        }
+
+        return keptLooks({ ...base, default: changedJoin(current.default, op, chosen) });
+    }
+
+    const { [op.clip]: own, ...others } = current.joins ?? {};
+    // A key whose clip is gone or first now can still be dropped, so a stale one never sticks.
+    const dropsStaleKey = op.kind === "default" && own !== undefined;
+    const after = project.clips.filter((clip) => clip.toUs > clip.fromUs).slice(1);
+
+    if (!dropsStaleKey && !after.some((clip) => clip.id === op.clip)) {
+        const known = after.map((clip) => clip.id).join(", ") || "none (the edit is one piece)";
+        throw new Error(`clip ${op.clip} starts no join; a transition goes on the pieces after the first: ${known}`);
+    }
+
+    if (op.kind === "default") {
+        const { joins: _all, ...rest } = base;
+        return keptLooks(Object.keys(others).length ? { ...rest, joins: others } : rest);
+    }
+
+    const changed = changedJoin(own ?? current.default, op, chosen);
+    return keptLooks({ ...base, joins: { ...others, [op.clip]: changed } });
+}
+
 /** One fx op on an edit; project.ts's applyOp sends these here. */
 export function applyFxOp<P extends FxProject>(project: P, op: FxOp): P {
     switch (op.op) {
-        case "transition": {
-            const current = transitionsSchema.parse(project.transitions ?? {});
-
-            if (op.clip === undefined) {
-                if (op.kind === "default") {
-                    throw new RangeError('kind "default" names a join\'s own transition; give clip too');
-                }
-
-                const next = {
-                    ...current.default,
-                    ...(op.kind ? { kind: op.kind } : {}),
-                    ...(op.ms ? { ms: op.ms } : {}),
-                };
-                return { ...project, transitions: { ...current, default: next } };
-            }
-
-            const joins = transitionJoins(project);
-            const { [op.clip]: own, ...others } = current.joins ?? {};
-            // A key whose clip starts no join any more can still be dropped, so a stale one never sticks.
-            const dropsStaleKey = op.kind === "default" && own !== undefined;
-
-            if (!dropsStaleKey && !joins.some((join) => join.clip === op.clip)) {
-                const known = joins.map((join) => join.clip).join(", ") || "none (the edit has no cut)";
-                throw new Error(`clip ${op.clip} starts no join; the joins start at clips: ${known}`);
-            }
-
-            if (op.kind === "default") {
-                return {
-                    ...project,
-                    transitions: { default: current.default, ...(Object.keys(others).length ? { joins: others } : {}) },
-                };
-            }
-
-            const next = transitionSchema.parse({
-                ...(own ?? current.default),
-                ...(op.kind ? { kind: op.kind } : {}),
-                ...(op.ms ? { ms: op.ms } : {}),
-            });
-            return { ...project, transitions: { default: current.default, joins: { ...others, [op.clip]: next } } };
-        }
+        case "transition":
+            return { ...project, transitions: transitionsAfter(project, op) };
         case "lens": {
             const items = project.lens?.items ?? [];
 

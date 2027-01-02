@@ -114,8 +114,10 @@ export interface GuardReport {
     testLines: number;
     /** The ceiling the run resolved to, so the report can say what a file was measured against. */
     ceilingMs: number;
-    /** Summed per-test ms across every file, which the relative ceiling is a share of. */
+    /** Summed per-test ms across every file of this log, which the relative ceiling is a share of. */
     summedMs: number;
+    /** On how many runners the suite was split; 1 for a run that is whole. */
+    shards: number;
     /** The suite's own reported total, in seconds, when the log carries one. */
     totalSeconds: number | null;
 }
@@ -144,7 +146,13 @@ export function completedEmptySelection(log: string): boolean {
 
 export function analyze(
     log: string,
-    options: { ceilingShare?: number; ceilingMs?: number; isConcurrent?: (file: string) => boolean } = {}
+    options: {
+        ceilingShare?: number;
+        ceilingMs?: number;
+        /** On how many runners the suite was split; the log of one holds that part of the run. */
+        shards?: number;
+        isConcurrent?: (file: string) => boolean;
+    } = {}
 ): GuardReport {
     const isConcurrent = options.isConcurrent ?? (() => false);
     const ms = new Map<string, number>();
@@ -193,9 +201,13 @@ export function analyze(
         .sort((a, b) => b.ms - a.ms);
     const summedMs = ranked.reduce((sum, row) => sum + row.ms, 0);
     // An explicit --ceiling-ms still wins, so a bisect can pin one number; otherwise the
-    // ceiling is a share of what this same run measured.
+    // ceiling is a share of what this same run measured. A runner of a split suite saw only its part, and the share is
+    // one of the whole: two runners without this had half the ceiling each, and an unchanged file of 27 s turned red.
+    // The parts are not equal, so a ceiling is off by up to a quarter (48 s and 30 s where the whole suite gives 39 s).
+    // That is close enough for an alarm about one file that grows; the exact number needs a job that reads both logs.
     const share = options.ceilingShare ?? DEFAULT_CEILING_SHARE;
-    const ceiling = options.ceilingMs ?? Math.max(MIN_CEILING_MS, Math.round(summedMs * share));
+    const shards = options.shards ?? 1;
+    const ceiling = options.ceilingMs ?? Math.max(MIN_CEILING_MS, Math.round(summedMs * shards * share));
     const over = ranked.filter((row) => row.ms > ceiling);
 
     return {
@@ -206,6 +218,7 @@ export function analyze(
         totalSeconds,
         ceilingMs: ceiling,
         summedMs,
+        shards,
     };
 }
 
@@ -222,13 +235,14 @@ function describeCeiling(report: GuardReport, explicitMs: number | undefined): s
         return "(fixed)";
     }
 
-    const share = Math.round(report.summedMs * DEFAULT_CEILING_SHARE);
+    const share = Math.round(report.summedMs * report.shards * DEFAULT_CEILING_SHARE);
+    const parts = report.shards > 1 ? ` in one of ${report.shards} parts` : "";
 
     if (share <= MIN_CEILING_MS) {
-        return `(floor; ${(DEFAULT_CEILING_SHARE * 100).toFixed(0)}% of ${(report.summedMs / 1000).toFixed(0)}s summed would be ${(share / 1000).toFixed(1)}s)`;
+        return `(floor; ${(DEFAULT_CEILING_SHARE * 100).toFixed(0)}% of ${(report.summedMs / 1000).toFixed(0)}s summed${parts} would be ${(share / 1000).toFixed(1)}s)`;
     }
 
-    return `(${(DEFAULT_CEILING_SHARE * 100).toFixed(0)}% of ${(report.summedMs / 1000).toFixed(0)}s summed)`;
+    return `(${(DEFAULT_CEILING_SHARE * 100).toFixed(0)}% of ${(report.summedMs / 1000).toFixed(0)}s summed${parts})`;
 }
 
 /** The ranking the CI "Slowest test files" step prints. Same parser as the ceiling guard. */
@@ -283,7 +297,9 @@ function main(argv: string[]): number {
     const logPath = positional[0];
 
     if (!logPath) {
-        process.stderr.write("usage: bun scripts/ci/test-runtime-guard.ts <test-log> [--ceiling-ms N] [--top]\n");
+        process.stderr.write(
+            "usage: bun scripts/ci/test-runtime-guard.ts <test-log> [--shards N] [--ceiling-ms N] [--top]\n"
+        );
         return 1;
     }
 
@@ -295,6 +311,14 @@ function main(argv: string[]): number {
     const ceilingIndex = argv.indexOf("--ceiling-ms");
     const requested = ceilingIndex === -1 ? Number.NaN : Number(argv[ceilingIndex + 1]);
     const ceilingMs = Number.isFinite(requested) && requested > 0 ? requested : undefined;
+    const shardsIndex = argv.indexOf("--shards");
+    const requestedShards = shardsIndex === -1 ? 1 : Number(argv[shardsIndex + 1]);
+
+    if (!Number.isInteger(requestedShards) || requestedShards < 1) {
+        process.stderr.write(`test-runtime-guard: --shards ${argv[shardsIndex + 1]} is no number of runners.\n`);
+        return 1;
+    }
+
     const warnIndex = argv.indexOf("--warn-total-seconds");
     const requestedWarn = warnIndex === -1 ? Number.NaN : Number(argv[warnIndex + 1]);
     const warnTotal = Number.isFinite(requestedWarn) && requestedWarn > 0 ? requestedWarn : DEFAULT_WARN_TOTAL_S;
@@ -302,6 +326,7 @@ function main(argv: string[]): number {
     const log = readFileSync(logPath, "utf8");
     const report = analyze(log, {
         ceilingMs,
+        shards: requestedShards,
         isConcurrent: (file) => sourceIsConcurrent(file, root),
     });
     const ceilingLabel = `${(report.ceilingMs / 1000).toFixed(0)}s ${describeCeiling(report, ceilingMs)}`;

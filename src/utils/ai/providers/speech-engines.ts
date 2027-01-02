@@ -30,8 +30,8 @@ import { AIXAITextToSpeechProvider } from "./xai/AIXAITextToSpeechProvider";
 const ENGINES: Record<string, (options: SpeechEngineOptions) => AITextToSpeechProvider> = {
     macos: () => new AIMacOSTextToSpeechProvider(),
     xai: ({ apiKey }) => new AIXAITextToSpeechProvider({ apiKey }),
-    openai: ({ apiKey }) => new AIOpenAITextToSpeechProvider({ apiKey }),
-    elevenlabs: ({ apiKey }) => new AIElevenLabsTextToSpeechProvider({ apiKey }),
+    openai: ({ apiKey, modelId }) => new AIOpenAITextToSpeechProvider({ apiKey, modelId }),
+    elevenlabs: ({ apiKey, modelId }) => new AIElevenLabsTextToSpeechProvider({ apiKey, modelId }),
 };
 
 export interface SpeechEngineOptions {
@@ -40,6 +40,8 @@ export interface SpeechEngineOptions {
      * each cloud engine walks the provider ladder (`providerApiKey`) itself.
      */
     apiKey?: string;
+    /** The model of a media order. Absent: the engine takes its own default. */
+    modelId?: string;
 }
 
 /** The engine for a plugin id, or undefined when that provider does not speak. */

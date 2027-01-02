@@ -77,7 +77,7 @@ extension EditProject {
         for lane in lanes {
             if let file = lane.file, !file.isEmpty, facts.mixedFrom.contains(where: { $0.source == lane.source }) {
                 excluded.insert(0)
-            } else if lane.file == nil, let track = lane.track, lane.muted {
+            } else if let track = lane.track, lane.muted || lane.file?.isEmpty == false {
                 excluded.insert(track)
             }
         }
@@ -112,5 +112,14 @@ extension EditProject.AudioLane {
                   volume: try c.decodeIfPresent(Double.self, forKey: .volume) ?? 1,
                   name: try c.decodeIfPresent(String.self, forKey: .name),
                   mutedRanges: try c.decodeIfPresent([MutedRange].self, forKey: .mutedRanges))
+    }
+}
+
+extension EditProject.AudioSettings {
+    /// The source audio tracks the preview and the export play, of `count`: none while the sound is off, else every
+    /// track `mutedTracks` does not name (the rule of `EditRenderer.render`).
+    func audibleTracks(count: Int) -> IndexSet {
+        guard include else { return [] }
+        return IndexSet((0..<max(0, count)).filter { !mutedTracks.contains($0) })
     }
 }

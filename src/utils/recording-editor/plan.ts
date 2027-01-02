@@ -44,6 +44,8 @@ const window = {
     toUs: z.number().int().positive().optional(),
 };
 
+/** The slowest and the fastest a clip of an edit plays. At the slow end one frame stands for a second: a freeze. */
+export const CLIP_SPEED = { min: 0.02, max: 16 } as const;
 export const rangeStepSchema = z.object({ kind: z.literal("range"), ...window }).strict();
 export const trimStepSchema = z.object({ kind: z.literal("trim"), ...window }).strict();
 export const speedStepSchema = z.object({ kind: z.literal("speed"), factor: z.number().min(0.25).max(16) }).strict();

@@ -1,0 +1,159 @@
+import AppKit
+import XCTest
+@testable import GenesisToolsClips
+
+/// The layout chooser on invented data: a clip whose camera stands in a corner for four seconds and fills the picture else.
+@MainActor
+final class ClipsLayoutTests: ClipsWindowCase {
+    private func openLayouts(at second: Double = 13) async throws -> ClipsWindowModel {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        model.openLayouts(at: second)
+        try await until("the layouts") { !model.layout.layouts.isEmpty }
+        return model
+    }
+
+    private func layout(_ id: String, _ model: ClipsWindowModel) throws -> ClipsLayout {
+        try XCTUnwrap(model.layout.layouts.first { $0.id == id })
+    }
+
+    func testALayoutIsOneChangeOfItsScene() async throws {
+        let model = try await openLayouts()
+        XCTAssertEqual(model.scene?.id, "s116")
+        model.choose(layout: try layout("round-camera", model))
+        XCTAssertEqual(model.scene?.layout, "round-camera", "the tile answers in the same frame")
+        await model.changing?.value
+        XCTAssertEqual(model.scenes.map(\.layout), ["camera-full", "round-camera", "camera-full"])
+        XCTAssertEqual(model.undoTitle, "Undo Layout: Round corner")
+        model.undo()
+        try await until("the old layout") { model.scene?.layout == "split" }
+    }
+
+    func testAPersonSaysYesToThePlaceOfTheCamera() async throws {
+        let model = try await openLayouts()
+        let unsure = try XCTUnwrap(model.scenes.first(where: \.isUnsure))
+        XCTAssertEqual(unsure.box("camera")?.words, "middle, 100 % wide, 100 % high")
+        XCTAssertEqual(model.scene?.box("camera")?.words.contains("right"), true)
+        model.confirm(unsure)
+        await model.changing?.value
+        XCTAssertFalse(model.scenes.contains(where: \.isUnsure), "nobody is asked again")
+        XCTAssertEqual(model.scenes.first { $0.id == unsure.id }?.box("camera"), unsure.box("camera"))
+        XCTAssertEqual(model.undoTitle, "Undo The Camera Stands Here")
+    }
+
+    func testUseForAllRemembersEveryStretchAndGoesBackToTheClip() async throws {
+        let backend = try fixture()
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.openLayouts(at: 13)
+        try await until("the layouts") { !model.layout.layouts.isEmpty }
+        model.useLayoutForAll(true)
+        try await until("the answer") { model.notice != nil }
+        XCTAssertEqual(backend.calls.count { $0 == "layout.set" }, model.scenes.count)
+        XCTAssertTrue(try XCTUnwrap(model.notice?.text).hasPrefix("New clips of Alice Live start like this"))
+    }
+
+    func testALayoutForTheWholeClip() async throws {
+        let model = try await openLayouts()
+        model.layout.takesAll = true
+        model.choose(layout: try layout("whole", model))
+        await model.changing?.value
+        XCTAssertEqual(Set(model.scenes.map(\.layout)), ["whole"])
+    }
+
+    func testTheResultFollowsAFrameBeforeTheServiceAnswers() async throws {
+        let model = try await openLayouts()
+        let before = try XCTUnwrap(model.layoutShown?.parts.first { $0.id == "camera" })
+        let from = try XCTUnwrap(model.box("camera"))
+        model.layout.hold("camera", from.pulled(HandleGrip(across: -1, down: 1), 0.06, -0.08))
+        let held = try XCTUnwrap(model.layoutShown?.parts.first { $0.id == "camera" })
+        XCTAssertLessThan(held.source.width, before.source.width)
+        XCTAssertEqual(held.canvas, before.canvas)
+        XCTAssertEqual(held.source.width / held.source.height, before.source.width / before.source.height, accuracy: 0.01, "nothing is stretched")
+        XCTAssertNil(model.changing)
+        model.settle(box: "camera")
+        await model.changing?.value
+        XCTAssertEqual(model.undoTitle, "Undo Camera Closer")
+        XCTAssertEqual(model.scene?.byHand, ["camera"])
+        XCTAssertTrue(model.layout.hand.isEmpty)
+    }
+
+    func testAMissingFrameIsDrawnAndTheLayoutComesWithIt() async throws {
+        let model = try await openLayouts()
+        model.choose(layout: try layout("detail", model))
+        XCTAssertEqual(model.layout.hand.layout, "detail")
+        XCTAssertNotNil(model.box("detail"))
+        XCTAssertEqual(model.scene?.layout, "split", "nothing is changed yet")
+        model.layout.hold("detail", ClipsBox(x: 0.8, y: 0.7, width: 0.2, height: 0.3))
+        model.settle(box: "detail")
+        await model.changing?.value
+        XCTAssertEqual(model.scene?.layout, "detail")
+        XCTAssertEqual(model.scene?.box("detail"), ClipsBox(x: 0.8, y: 0.7, width: 0.2, height: 0.3))
+    }
+
+    func testTheLineBetweenTheRowsMovesBothOfThem() async throws {
+        let model = try await openLayouts()
+        let split = try layout("split", model).following(boxes: [:], values: ["height": .number(0.5)], in: model.scene?.boxes ?? [:], source: 16.0 / 9)
+        let rows = split.parts.sorted { $0.canvas.y < $1.canvas.y }.map(\.canvas)
+        XCTAssertEqual(rows.map(\.y), [0, 0.5])
+        XCTAssertEqual(rows.map(\.height), [0.5, 0.5])
+        for part in split.parts {
+            XCTAssertEqual(part.source.width * 16 / (part.source.height * 9), part.canvas.width * 9 / (part.canvas.height * 16), accuracy: 0.01, part.id)
+        }
+        let below = try layout("camera-below", model).following(boxes: [:], values: ["height": .number(0.3)], in: [:], source: 16.0 / 9)
+        XCTAssertEqual(below.parts.first { $0.id == "camera" }?.canvas.y ?? 0, 0.7, accuracy: 0.001)
+    }
+
+    func testAFrameHoldsOnToTheBorderThatWasFound() async throws {
+        let model = try await openLayouts()
+        let found = try XCTUnwrap(model.scene?.found("camera")), snap = BoxSnap(part: "camera", scene: model.scene, others: [])
+        let picture = CGSize(width: 600, height: 600)
+        let off = ClipsBox(x: found.x + 0.006, y: 0, width: found.width - 0.006, height: found.height)
+        XCTAssertEqual(snap.snapped(off, HandleGrip(across: -1, down: 0), in: picture).0.x, found.x, accuracy: 0.0001)
+        let far = ClipsBox(x: found.x + 0.03, y: 0, width: found.width - 0.03, height: found.height)
+        XCTAssertEqual(snap.snapped(far, HandleGrip(across: -1, down: 0), in: picture).0, far)
+        let (middle, guides) = snap.snapped(ClipsBox(x: 0.395, y: 0.4, width: 0.2, height: 0.3), nil, in: picture)
+        XCTAssertEqual(middle.x, 0.4, accuracy: 0.0001)
+        XCTAssertEqual(guides.x, 300)
+    }
+
+    func testTheChangeOfTheSceneIsMovedAddedAndTakenAway() async throws {
+        let model = try await openLayouts()
+        model.move(border: "s116", to: 12.4)
+        await model.changing?.value
+        XCTAssertEqual(model.scenes.map(\.fromSec), [0, 12.4, 15.8])
+        model.setBorder(at: 25, there: true)
+        await model.changing?.value
+        XCTAssertEqual(model.scenes.count, 4)
+        model.setBorder(at: 25, there: false)
+        await model.changing?.value
+        XCTAssertEqual(model.scenes.count, 3)
+        XCTAssertEqual(model.content?.scenes.count, 3)
+    }
+
+    /// The stream stands beside the clip with every tool, and only its own page reads all layouts.
+    func testTheStreamFollowsThePlayheadAndEscGoesBackToTheClip() async throws {
+        let model = try await openLayouts(at: 1)
+        XCTAssertEqual(Set(model.layout.moments.map(\.scene)), Set(model.scenes.map(\.id)), "every scene has a moment")
+        let scene = try XCTUnwrap(model.scene)
+        model.choose(ItemRef(kind: ClipsKind.scene, id: try XCTUnwrap(model.scenes.last).id))
+        model.followStream(model.player.second)
+        XCTAssertNotEqual(model.scene?.id, scene.id)
+        XCTAssertFalse(model.removeSelected(), "a scene is no thing that goes out")
+        XCTAssertNil(model.changing)
+        while model.tool != .clip { XCTAssertTrue(ClipsKey.clear.run(on: model)) }
+        XCTAssertTrue(model.layout.isOpen, "the stream stays")
+        var other = model.scenes
+        other[0].layout = "whole"
+        model.layout.forget(unless: other)
+        XCTAssertTrue(model.layout.layouts.isEmpty, "frames of an older clip never stand on the stream")
+    }
+
+    func testAClipOfAnOlderServiceHasNoChooser() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        var detail = try XCTUnwrap(model.clip.value)
+        detail.spans = nil
+        model.clip = .loaded(detail)
+        XCTAssertFalse(model.canChooseLayouts)
+        model.openLayouts()
+        XCTAssertNotEqual(model.tool, .layout)
+    }
+}

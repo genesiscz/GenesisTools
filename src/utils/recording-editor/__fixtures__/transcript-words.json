@@ -32,7 +32,8 @@
                     "start": 10.88888888888889,
                     "end": 11.333333333333334,
                     "estimated": true,
-                    "fold": "ehm"
+                    "fold": "ehm",
+                    "filler": "sounds"
                 },
                 {
                     "word": "my",
@@ -75,14 +76,16 @@
                     "start": 20,
                     "end": 20.4,
                     "estimated": true,
-                    "fold": "hmm"
+                    "fold": "hmm",
+                    "filler": "sounds"
                 },
                 {
                     "word": "hmm.",
                     "start": 20.5,
                     "end": 20.9,
                     "estimated": true,
-                    "fold": "hmm"
+                    "fold": "hmm",
+                    "filler": "sounds"
                 },
                 {
                     "word": "We",
@@ -103,7 +106,8 @@
                     "start": 21.9,
                     "end": 22.3,
                     "estimated": true,
-                    "fold": "jako"
+                    "fold": "jako",
+                    "filler": "all"
                 },
                 {
                     "word": "now,",
@@ -117,7 +121,8 @@
                     "start": 22.9,
                     "end": 23.3,
                     "estimated": true,
-                    "fold": "jako"
+                    "fold": "jako",
+                    "filler": "all"
                 },
                 {
                     "word": "always",
@@ -182,7 +187,8 @@
                     "start": 40,
                     "end": 40.40909090909091,
                     "estimated": true,
-                    "fold": "éé"
+                    "fold": "éé",
+                    "filler": "sounds"
                 },
                 {
                     "word": "to",
@@ -203,7 +209,8 @@
                     "start": 41.36363636363637,
                     "end": 42.18181818181818,
                     "estimated": true,
-                    "fold": "jakože"
+                    "fold": "jakože",
+                    "filler": "all"
                 },
                 {
                     "word": "dobré",
@@ -225,21 +232,24 @@
                     "start": 50,
                     "end": 50.375,
                     "estimated": true,
-                    "fold": "um"
+                    "fold": "um",
+                    "filler": "sounds"
                 },
                 {
                     "word": "like,",
                     "start": 50.5,
                     "end": 51.125,
                     "estimated": true,
-                    "fold": "like"
+                    "fold": "like",
+                    "filler": "all"
                 },
                 {
                     "word": "uh,",
                     "start": 51.25,
                     "end": 51.625,
                     "estimated": true,
-                    "fold": "uh"
+                    "fold": "uh",
+                    "filler": "sounds"
                 },
                 {
                     "word": "so",

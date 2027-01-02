@@ -34,20 +34,8 @@ private let meetingsInstance = SingleInstance(
     log: { HubPerf.log($0) }
 )
 
-/// The names of the forwarded request and its answer. They are distributed notifications, which every process of the
-/// login session sees, while the lock is per home: a window started on a sandbox (`GENESIS_TOOLS_HOME`) followed every
-/// `tools meetings window` request meant for the real window. A sandbox home carries its path in the name; the real
-/// home keeps the old name, so a window from an older build still takes the request.
 func meetingsNotificationPrefix(home: String = GenesisToolsHome.home(), realHome: String = NSHomeDirectory()) -> String {
-    let base = NativePreview.namespace + ".meetings"
-    let canonical = canonicalHome(home)
-    return canonical == canonicalHome(realHome) ? base : base + ".home:" + canonical
-}
-
-/// A home as one spelling: a trailing slash, `.` and `..` parts and symlinks (`/tmp` is `/private/tmp`) name the same
-/// folder, so they give the same notification name and a later launch reaches the window that holds the lock.
-func canonicalHome(_ path: String) -> String {
-    URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+    NativePreview.requestPrefix("meetings", home: home, realHome: realHome)
 }
 
 struct MeetingsRequest {

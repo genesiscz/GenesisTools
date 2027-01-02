@@ -11,6 +11,8 @@ final class MediaFeed: @unchecked Sendable {
     private let track: AVAssetTrack
     private let transform: CGAffineTransform
     private let camera: Bool
+    /// The numbers of the picture count and not their colour: a matte's grey is a share, which a colour space would bend.
+    private let grey: Bool
     private let sampleCursors: Bool
     private let warnings: RenderWarnings?
     private let lock = NSLock()
@@ -22,17 +24,18 @@ final class MediaFeed: @unchecked Sendable {
     private var finished = false
 
     init(asset: AVURLAsset, track: AVAssetTrack, durationUs: Int64 = 0, transform: CGAffineTransform = .identity,
-         sampleCursors: Bool = false, camera: Bool = false, warnings: RenderWarnings? = nil) {
+         sampleCursors: Bool = false, camera: Bool = false, grey: Bool = false, warnings: RenderWarnings? = nil) {
         self.asset = asset
         self.track = track
         self.durationUs = durationUs
         self.transform = transform
         self.sampleCursors = sampleCursors
         self.camera = camera
+        self.grey = grey
         self.warnings = warnings
     }
 
-    static func open(_ url: URL, warnings: RenderWarnings? = nil) async throws -> MediaFeed? {
+    static func open(_ url: URL, warnings: RenderWarnings? = nil, grey: Bool = false) async throws -> MediaFeed? {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
         let duration = try await asset.load(.duration)
@@ -41,7 +44,7 @@ final class MediaFeed: @unchecked Sendable {
         let us = duration.convertScale(1_000_000, method: .roundHalfAwayFromZero).value
         guard us > 0 else { return nil }
         return MediaFeed(asset: asset, track: track, durationUs: us, transform: transform, sampleCursors: cursors,
-                         warnings: warnings)
+                         grey: grey, warnings: warnings)
     }
 
     /// Both the picture and the sound start at this instant of the video. Reduce an unbounded offset before
@@ -107,7 +110,7 @@ final class MediaFeed: @unchecked Sendable {
             if let pixels = try? generator.copyCGImage(at: requested, actualTime: &actual),
                actual.isNumeric, actual <= requested {
                 current = (actual.convertScale(1_000_000, method: .roundHalfAwayFromZero).value,
-                           displayImage(CIImage(cgImage: pixels)))
+                           displayImage(CIImage(cgImage: pixels, options: options)))
             }
         }
         reader.timeRange = CMTimeRange(start: preceding ?? requested, duration: .positiveInfinity)
@@ -142,7 +145,7 @@ final class MediaFeed: @unchecked Sendable {
             finished = true
             return nil
         }
-        return (time.convertScale(1_000_000, method: .roundHalfAwayFromZero).value, displayImage(CIImage(cvPixelBuffer: buffer)))
+        return (time.convertScale(1_000_000, method: .roundHalfAwayFromZero).value, displayImage(CIImage(cvPixelBuffer: buffer, options: options)))
     }
 
     private func reportReadFailure(_ error: Error?) {
@@ -150,6 +153,7 @@ final class MediaFeed: @unchecked Sendable {
         warnings?.decodeFailed(asset.url, error: error)
     }
 
+    private var options: [CIImageOption: Any]? { grey ? [.colorSpace: NSNull()] : nil }
     private func displayImage(_ input: CIImage) -> CIImage {
         var image = input
         if camera {
@@ -266,12 +270,12 @@ struct MediaLayers {
     static func needsNewMovie(_ before: EditProject, _ after: EditProject) -> Bool {
         if before.camera?.corner != after.camera?.corner || before.camera?.x != after.camera?.x
             || before.camera?.y != after.camera?.y || before.camera?.margin != after.camera?.margin { return true }
-        if (before.layers?.order ?? []) != (after.layers?.order ?? []) { return true }
+        if (before.layers?.order ?? []) != (after.layers?.order ?? []) || before.matte != after.matte { return true }
         let old = before.layers?.media ?? [], new = after.layers?.media ?? []
         guard old != new else { return false }
         guard old.count == new.count else { return true }
         for (a, b) in zip(old, new) {
-            if a.id != b.id || a.file != b.file || a.kind != b.kind { return true }
+            if a.id != b.id || a.file != b.file || a.kind != b.kind || a.source != b.source { return true }
             if a.x != b.x || a.y != b.y || a.startUs != b.startUs || a.endUs != b.endUs { return true }
             let oldSound = a.kind == .video && a.videoSound && !a.hidden
             let newSound = b.kind == .video && b.videoSound && !b.hidden
@@ -284,7 +288,7 @@ struct MediaLayers {
     init(project: EditProject, warnings: RenderWarnings) async {
         folder = URL(fileURLWithPath: project.source.video).deletingLastPathComponent()
         var cached: [URL: Still] = [:]
-        for layer in project.layers?.media ?? [] {
+        for layer in project.layers?.media ?? [] where layer.source != .movie {
             let url = fileURL(layer.file)
             switch layer.kind {
             case .image:
@@ -313,12 +317,67 @@ struct MediaLayers {
         return entry.feed
     }
 
-    func draw(_ layer: EditProject.MediaLayer, at us: Int64, on base: CIImage, canvas: CGSize) -> CIImage {
+    /// A soft layer at full strength. The blur, as a share of its width, leaves light and no shape. The lift opens the
+    /// dark parts, the colour keeps them from going grey, and the stops keep it darker than the picture, so that white
+    /// words are readable on it.
+    private static let softest = (blur: 0.235, lift: 1.1, color: 1.0, stops: 1.55, walls: 0.7)
+
+    /// Whoever sits in the middle would leave a grey brown spot of skin. The colours of the wall on both sides meet there.
+    private static func walls(_ light: CIImage, share: Double, rect: CGRect) -> CIImage {
+        func side(from x: Double) -> CIImage {
+            let part = CGRect(x: rect.minX + x * rect.width, y: rect.minY, width: 0.16 * rect.width, height: rect.height)
+            return light.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: part)])
+                .clampedToExtent().cropped(to: rect).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.5])
+        }
+        // Over the whole width and smooth at both ends, or the end of the way would show as a line.
+        let way = CIFilter.smoothLinearGradient()
+        way.point0 = CGPoint(x: rect.minX, y: rect.midY)
+        way.point1 = CGPoint(x: rect.maxX, y: rect.midY)
+        way.color0 = .black
+        way.color1 = .white
+        let blend = CIFilter.blendWithMask()
+        blend.inputImage = side(from: 0.84)
+        blend.backgroundImage = side(from: 0)
+        blend.maskImage = way.outputImage?.cropped(to: rect)
+        guard let wall = blend.outputImage else { return light }
+        return light.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: wall, kCIInputTimeKey: share])
+    }
+
+    private static func softened(_ image: CIImage, by soft: Double, rect: CGRect) -> CIImage {
+        // Its own edge goes on past it, or the blur would mix the black around it into the picture.
+        let light = image.clampedToExtent().applyingGaussianBlur(sigma: soft * softest.blur * rect.width).cropped(to: rect)
+        // A cover is a piece of the wall already, and only a backdrop is as soft as this.
+        return (soft < 0.4 ? light : walls(light, share: softest.walls, rect: rect))
+            .applyingFilter("CIGammaAdjust", parameters: ["inputPower": 1 / (1 + soft * softest.lift)])
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + soft * softest.color])
+            .applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: -soft * softest.stops])
+    }
+
+    private static func mask(_ layer: EditProject.MediaLayer, rect: CGRect) -> CIImage? {
+        if let shape = layer.shape { return CameraFeed.shapeMask(shape, rect: rect) }
+        guard let corner = layer.corner, corner > 0 else { return nil }
+        let radius = min(0.5, corner) * min(rect.width, rect.height)
+        // The edge of a soft layer fades out over its corner: a cover must not show where it ends.
+        let fades = (layer.soft ?? 0) > 0
+        let generator = CIFilter.roundedRectangleGenerator()
+        generator.extent = fades ? rect.insetBy(dx: radius / 2, dy: radius / 2) : rect
+        generator.radius = Float(radius)
+        generator.color = CIColor.white
+        guard let shape = generator.outputImage else { return nil }
+        return (fades ? shape.applyingGaussianBlur(sigma: radius / 4) : shape).cropped(to: rect)
+    }
+
+    /// `movie` is the source picture of the frame, which a layer with source `.movie` shows a part of.
+    func draw(_ asked: EditProject.MediaLayer, at us: Int64, on base: CIImage, canvas: CGSize, movie: CIImage? = nil) -> CIImage {
+        let layer = MotionKeys.placed(asked, atSourceUs: us)
         guard !layer.hidden, layer.opacity > 0, us >= layer.startUs, us < layer.endUs else { return base }
         let frame: CIImage?
         switch layer.kind {
+        case _ where layer.source == .movie:
+            frame = movie
         case .image:
-            frame = images[layer.file]?.image(width: layer.width * canvas.width, square: layer.shape != nil, canvas: canvas)
+            // The picture is decoded for the widest that it is drawn at, and a crop draws it that much larger.
+            frame = images[layer.file]?.image(width: (asked.track?.map(\.width).max() ?? layer.width) * canvas.width / (layer.crop?.width ?? 1), square: layer.shape != nil, canvas: canvas)
         case .video:
             guard let feed = video(layer) else { return base }
             let elapsed = us - layer.startUs
@@ -328,27 +387,55 @@ struct MediaLayers {
             frame = feed.frame(at: at)
         }
         guard var image = frame, image.extent.width > 0, image.extent.height > 0 else { return base }
-        let extent = image.extent
+        // A crop that moves takes its exact place: whole pixels of the source would make a slow move tremble.
+        let moves = layer.track != nil
+        let extent = layer.crop.map { moves ? $0.exactRect(in: image.extent) : $0.rect(in: image.extent) } ?? image.extent
+        guard extent.width > 0, extent.height > 0 else { return base }
         let width = layer.width * canvas.width
         let height = layer.shape == nil ? width * extent.height / extent.width : width
-        let rect = CGRect(x: layer.x * canvas.width - width / 2, y: (1 - layer.y) * canvas.height - height / 2,
+        var rect = CGRect(x: layer.x * canvas.width - width / 2, y: (1 - layer.y) * canvas.height - height / 2,
                           width: width, height: height)
+        if layer.crop != nil {
+            // Whole pixels, with the crop's own edge repeated past it: a crop often meets the canvas edge or another
+            // picture, where a half transparent row, or a row of what lies beside the crop, shows as a line.
+            rect = rect.integral
+            image = moves ? image.clampedToExtent() : image.cropped(to: extent).clampedToExtent()
+        }
         let scale = max(width / extent.width, height / extent.height)
         image = image.transformed(by: CGAffineTransform(translationX: -extent.midX, y: -extent.midY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             .transformed(by: CGAffineTransform(translationX: rect.midX, y: rect.midY)).cropped(to: rect)
-        if let shape = layer.shape {
+        if let soft = layer.soft, soft > 0 {
+            image = Self.softened(image, by: soft, rect: rect)
+        }
+        if let mask = Self.mask(layer, rect: rect) {
             let blend = CIFilter.blendWithMask()
             blend.inputImage = image
-            blend.maskImage = CameraFeed.shapeMask(shape, rect: rect)
+            blend.maskImage = mask
             blend.backgroundImage = CIImage.empty()
             image = blend.outputImage ?? image
+        }
+        if let turn = layer.turn, turn != 0 {
+            // Core Image counts y from the bottom, so clockwise is a turn below zero there.
+            image = image.transformed(by: CGAffineTransform(translationX: -rect.midX, y: -rect.midY).concatenating(CGAffineTransform(rotationAngle: -turn * .pi / 180))
+                .concatenating(CGAffineTransform(translationX: rect.midX, y: rect.midY)))
         }
         if layer.opacity < 1 {
             image = image.applyingFilter("CIColorMatrix", parameters: [
                 "inputAVector": CIVector(x: 0, y: 0, z: 0, w: layer.opacity),
             ])
         }
-        return image.composited(over: base).cropped(to: CGRect(origin: .zero, size: canvas))
+        let shaded = layer.shadow.map { Self.shadow(under: image, $0, canvas: canvas).composited(over: base) } ?? base
+        return image.composited(over: shaded).cropped(to: CGRect(origin: .zero, size: canvas))
+    }
+
+    /// The picture as a dark soft shape a little lower. It is made of what is seen, so a cut-out PNG has its own shadow and
+    /// no box. Its size follows the canvas: a small layer and a large one stand at the same height over the movie.
+    private static func shadow(under image: CIImage, _ strength: Double, canvas: CGSize) -> CIImage {
+        guard strength > 0 else { return CIImage.empty() }
+        let side = min(canvas.width, canvas.height), none = CIVector(x: 0, y: 0, z: 0, w: 0)
+        return image.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": none, "inputGVector": none, "inputBVector": none, "inputAVector": CIVector(x: 0, y: 0, z: 0, w: min(1, strength) * 0.95),
+        ]).applyingGaussianBlur(sigma: side * 0.02).transformed(by: CGAffineTransform(translationX: 0, y: -side * 0.016))
     }
 }

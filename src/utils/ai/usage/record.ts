@@ -65,7 +65,8 @@ export async function recordUsage(input: UsageEventInput): Promise<UsageEvent> {
 
     if (costUsd !== undefined) {
         event.costUsd = costUsd;
-        event.costSource = supplied === undefined ? "catalog" : "supplied";
+        // An order knows whether the service named its charge or the list did; a caller that says nothing booked it itself.
+        event.costSource = supplied === undefined ? "catalog" : (input.costSource ?? "supplied");
     }
 
     write(event);

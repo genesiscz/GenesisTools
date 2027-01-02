@@ -91,6 +91,7 @@ export const RECORDER_REGISTRARS: LazyRegistrar[] = [
     { names: ["project"], load: async () => (await import("./commands/registrars/project")).register },
     { names: ["apply"], load: async () => (await import("./commands/registrars/apply")).register },
     { names: ["export"], load: async () => (await import("./commands/registrars/export")).register },
+    { names: ["styles"], load: async () => (await import("./commands/registrars/styles")).register },
     { names: ["finish"], load: async () => (await import("./commands/registrars/finish")).register },
     { names: ["cut-words"], load: async () => (await import("./commands/registrars/cut-words")).register },
     { names: ["words"], load: async () => (await import("./commands/registrars/words")).register },

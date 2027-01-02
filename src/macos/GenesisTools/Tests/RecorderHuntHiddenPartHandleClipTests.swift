@@ -20,6 +20,37 @@ final class RecorderHuntHiddenPartHandleClipTests: XCTestCase {
         XCTAssertEqual(rect.height, expected.height, accuracy: 1e-9, "\(message): height", line: line)
     }
 
+    func testTheGripsStandOnTheLayerThatShowsThePart() throws {
+        // A clip with the face on top: the game below shows the middle of the movie, and the main picture is behind both.
+        var project = EditProject.whole(video: "/tmp/movie.mp4", durationUs: 10_000_000, width: 1920, height: 1080, cursor: nil, recording: nil)
+        project.frame = try JSONDecoder().decode(EditProject.Frame.self, from: Data(##"{"aspect":"9:16","fit":"cover","background":{"kind":"color","colors":["#000000"]},"padding":0,"cornerRadius":0,"shadow":false}"##.utf8))
+        func layer(_ id: String, y: Double, _ crop: EditProject.MediaLayer.Crop) -> EditProject.MediaLayer {
+            var layer = EditProject.MediaLayer(id: id, kind: .video, file: "movie.mp4", startUs: 0, endUs: 10_000_000)
+            (layer.y, layer.width, layer.crop, layer.source) = (y, 1, crop, .movie)
+            return layer
+        }
+        // 1080 wide in the movie's height of 1080 is 0.5625; on 1080 x 1920 each point of the game is as large as in the movie.
+        project.layers = .init(order: ["game", "face"], media: [layer("game", y: 0.6875, .init(x: 0.21875, y: 0, width: 0.5625, height: 1)),
+                                                                layer("face", y: 0.15, .init(x: 0.7, y: 0, width: 0.3, height: 0.3))])
+        let places = Looks.moviePlaces(project: project, cursor: nil, atOutput: 1_000_000), size = CGSize(width: 1080, height: 1920)
+        XCTAssertEqual(places.count, 3)
+        let part = CGRect(x: 0.4, y: 0.6, width: 0.2, height: 0.1), map = try XCTUnwrap(Looks.place(showing: part, in: places))
+        let shown = try XCTUnwrap(HiddenPartDrag.shown(part, size: size, map: map))
+        // The game starts at 0.6875 * 1920 - 540 = 780, and 0.4 of the movie is 348 points from the game's left edge.
+        assertRect(shown, CGRect(x: 348, y: 780 + 648, width: 384, height: 108), "on the game")
+        assertRect(HiddenPartDrag.moved(part, by: CGSize(width: 0, height: 108), size: size, map: map), CGRect(x: 0.4, y: 0.7, width: 0.2, height: 0.1), "the hand has it there")
+
+        let onHim = CGRect(x: 0.8, y: 0.1, width: 0.1, height: 0.1), face = try XCTUnwrap(Looks.place(showing: onHim, in: places))
+        XCTAssertEqual(face, places[2], "a part of the camera shows in the face")
+        XCTAssertNil(Looks.place(showing: CGRect(x: 0, y: 0.5, width: 0.1, height: 0.1), in: places), "the clip shows nothing of it")
+        XCTAssertEqual(Looks.place(at: CGPoint(x: 0.5, y: 0.9), in: places), places[1], "a new part is drawn on what the hand sees")
+
+        // The grips of an arrow stand on the same layer, also of one that points straight down or at him.
+        XCTAssertEqual(ShapeHandles.map(of: .init(id: "a", startUs: 0, endUs: 10_000_000, kind: .arrow, x1: 0.4, y1: 0.6, x2: 0.5, y2: 0.7), in: places), places[1])
+        XCTAssertEqual(ShapeHandles.map(of: .init(id: "b", startUs: 0, endUs: 10_000_000, kind: .arrow, x1: 0.85, y1: 0.05, x2: 0.85, y2: 0.2), in: places), places[2])
+        XCTAssertEqual(ShapeHandles.map(of: .init(id: "c", startUs: 0, endUs: 10_000_000, kind: .box, x1: 0.02, y1: 0.5, x2: 0.1, y2: 0.6), in: places), places[0], "one that the clip does not show keeps its grips")
+    }
+
     func testAClickOrADragOnAPartThatReachesPastTheZoomKeepsTheWholePart() {
         assertRect(HiddenPartDrag.moved(stored, by: .zero, size: size, map: zoomed), stored, "a click keeps the part")
         // 48 pt of a 960 pt view is 0.05 of the canvas, which is 0.025 of the source under a 2x zoom.
