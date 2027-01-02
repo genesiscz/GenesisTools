@@ -7,6 +7,15 @@ final class SingleInstanceTests: XCTestCase {
         SingleInstance(name: "test", lockFile: lock, notificationPrefix: "test.single.\(UUID().uuidString)", retryHint: "", log: { _ in })
     }
 
+    /// An argument can be a path or a word of the person, so a log line only counts them.
+    func testTheLogNamesNoArgument() {
+        var lines: [String] = []
+        let later = SingleInstance(name: "test", lockFile: FileManager.default.temporaryDirectory.appendingPathComponent("unused.lock"),
+                                   notificationPrefix: "test.single.\(UUID().uuidString)", retryHint: "", log: { lines.append($0) })
+        later.handOff(["--open", "/tmp/Lanterna.md"])
+        XCTAssertEqual(lines, ["singleInstance: handed 2 arguments to the running test, not waiting for its answer"])
+    }
+
     func testTheProbeDescriptorClosesWhenTheWatcherIsDestroyed() throws {
         let lock = FileManager.default.temporaryDirectory.appendingPathComponent("single-\(UUID().uuidString).lock")
         defer { try? FileManager.default.removeItem(at: lock) }

@@ -93,7 +93,7 @@ public final class SingleInstance: @unchecked Sendable {
     public func forward(_ args: [String]) -> Bool {
         for attempt in 1...forwardAttempts {
             if post(args) {
-                log("singleInstance: handed \(args) to the running \(name) (attempt \(attempt))")
+                log("singleInstance: handed \(args.count) arguments to the running \(name) (attempt \(attempt))")
                 return true
             }
         }
@@ -112,7 +112,7 @@ public final class SingleInstance: @unchecked Sendable {
         DistributedNotificationCenter.default().postNotificationName(
             request, object: UUID().uuidString, userInfo: ["args": args], deliverImmediately: true
         )
-        log("singleInstance: handed \(args) to the running \(name), not waiting for its answer")
+        log("singleInstance: handed \(args.count) arguments to the running \(name), not waiting for its answer")
     }
 
     private func post(_ args: [String]) -> Bool {
@@ -141,7 +141,7 @@ public final class SingleInstance: @unchecked Sendable {
         center.suspended = false
         center.addObserver(forName: request, object: nil, queue: .main) { [log, name, ack] note in
             let args = note.userInfo?["args"] as? [String] ?? []
-            log("singleInstance: \(name) request \(args)")
+            log("singleInstance: \(name) request with \(args.count) arguments")
             apply(args)
             center.postNotificationName(ack, object: note.object as? String, userInfo: nil, deliverImmediately: true)
         }
