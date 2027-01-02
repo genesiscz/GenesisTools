@@ -23,6 +23,9 @@ const billSchema = z.array(z.object({ description: z.string(), cost: z.coerce.nu
 const environmentsSchema = z.array(z.object({ name: z.string(), active: z.union([z.boolean(), z.string()]) }));
 const tokenSchema = z.object({ "Modal-Key": z.string().min(1), "Modal-Secret": z.string().min(1) });
 
+const activeOf = (environments: z.infer<typeof environmentsSchema>): string =>
+    environments.find(({ active }) => active === true || active === "True")?.name ?? "main";
+
 export interface ModalRunResult {
     code: number;
     out: string;
@@ -99,8 +102,7 @@ export function createModalCompany(run: ModalRun = runModal): GpuCompany {
     };
 
     const makeLogin = async (signal: AbortSignal | undefined): Promise<GpuLogin> => {
-        const environments = await json(["environment", "list", "--json"], environmentsSchema);
-        const active = environments.find(({ active }) => active === true || active === "True")?.name ?? "main";
+        const active = activeOf(await json(["environment", "list", "--json"], environmentsSchema));
         const out = await ask(["workspace", "proxy-tokens", "create", "--json"], {
             timeoutMs: READ_TIMEOUT_MS,
             signal,
@@ -135,6 +137,18 @@ export function createModalCompany(run: ModalRun = runModal): GpuCompany {
 
         async missingProgram() {
             return Bun.which("modal") ? null : { name: "modal", install: "uv tool install modal && modal setup" };
+        },
+
+        async place() {
+            const environments = await json(["environment", "list", "--json"], environmentsSchema);
+            const info = await ask(["token", "info"], { timeoutMs: READ_TIMEOUT_MS });
+            const workspace = /^Workspace:\s+(\S+)/m.exec(info)?.[1];
+
+            if (!workspace) {
+                throw new Error("Modal named no workspace for the login of this Mac.");
+            }
+
+            return `${workspace}/${activeOf(environments)}`;
         },
 
         async deploy({ model, idleSec, login, signal, progress }: GpuDeployOrder) {

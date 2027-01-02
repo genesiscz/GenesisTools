@@ -114,6 +114,7 @@ const company: GpuCompany = {
     budget: { page: "", words: "" },
     usdPerSec: () => 0.001,
     missingProgram: async () => null,
+    place: async () => "work/main",
     deploy: async () => {
         throw new Error("no");
     },
@@ -275,6 +276,29 @@ describe("the window and a rented GPU", () => {
         // The company was asked to start, so the money of it is counted.
         expect(readDeployment("zonos3-small")?.month.usd).toBeGreaterThan(0);
     });
+
+    test("a stop ends a pending start also after a play that wakes nothing", async () => {
+        const { copy } = await made();
+        const { made: through } = door();
+        let isPressed = false;
+        const starting: GpuDoor = {
+            ...through,
+            fetch: async () => new Response(null, { status: 503 }),
+            sleep: async (ms) => {
+                // The clock moves, so a stop that misses ends at the start limit and not never.
+                await through.sleep(ms);
+
+                if (!isPressed) {
+                    isPressed = true;
+                    await playRentedAtDesk({ id: copy.id, wake: false, door: through, standInSample });
+                    stopRentedAtDesk();
+                }
+            },
+        };
+        await expect(playRentedAtDesk({ id: copy.id, wake: true, door: starting, standInSample })).rejects.toThrow(
+            "You stopped it."
+        );
+    });
 });
 
 describe("a message in a voice of a rented GPU", () => {
@@ -309,6 +333,22 @@ describe("a message in a voice of a rented GPU", () => {
         expect(said).toMatchObject({ kind: "refused" });
         expect(said.kind === "refused" && said.line).toContain("Use --wake to start it.");
         expect(asked).toEqual([]);
+    });
+
+    test("sends no codes to another account than the copy was made for", async () => {
+        const voice = await made();
+        saveDeployment(
+            deployment({
+                accountId: "acc_other",
+                awake: { since: new Date(NOW).toISOString(), lastUse: new Date(NOW).toISOString() },
+            })
+        );
+        const { made: through, asked } = door();
+        const said = await speakRented({ voice, text: "Done.", wake: true, mayStandIn: true, door: through });
+        expect(said).toMatchObject({ kind: "stand-in", standIn: { name: "Alice (exact)" } });
+        expect(said.kind === "stand-in" && said.line).toContain("Copy the voice again");
+        expect(asked).toEqual([]);
+        expect(await rentedNotice(voice, { wake: false })).toContain("Copy the voice again");
     });
 
     test("wakes for one message only when asked", async () => {

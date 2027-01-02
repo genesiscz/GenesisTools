@@ -169,16 +169,23 @@ def create_app(engine: Engine) -> FastAPI:
     @app.post("/v1/audio/speech")
     async def speech(body: Speech):
         began = time.monotonic()
+        stream = None
+        started = False
 
         try:
             stream = await run_in_threadpool(start_speech, engine, body)
             events = stream.__aiter__()
             head = await asyncio.wait_for(anext(events, None), MAX_REQUEST_SECONDS)
+            started = True
         except Refused as e:
             return refusal(e.status, str(e))
         except Exception as e:
             log.error("speech failed before sound: %s", type(e).__name__)
             return refusal(500, f"the engine failed: {type(e).__name__}")
+        finally:
+            # Ending the wait does not end the engine's work: without this the request keeps its slot.
+            if not started and stream is not None:
+                stream.cancel()
 
         encoder = audio.Encoder(body.response_format, None, stream=body.stream)
 

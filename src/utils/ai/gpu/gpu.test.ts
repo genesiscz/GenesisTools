@@ -50,9 +50,11 @@ const awakeAt = (ms: number) => ({ since: new Date(ms).toISOString(), lastUse: n
 function company({
     bill = null,
     state = { kind: "asleep" },
+    place = "work/main",
 }: {
     bill?: number | null;
     state?: GpuState;
+    place?: string;
 } = {}): GpuCompany {
     return {
         id: "modal",
@@ -61,6 +63,7 @@ function company({
         budget: { page: "https://modal.com", words: "" },
         usdPerSec: () => USD_PER_SEC,
         missingProgram: async () => null,
+        place: async () => place,
         deploy: async () => {
             throw new Error("not in this test");
         },
@@ -236,6 +239,18 @@ describe("the state of a model", () => {
         });
         expect(gpuStateWords(awake)).toContain("It sleeps by itself 60 s after the last sentence.");
     });
+
+    test("asks nothing of another workspace than the one of the set-up", async () => {
+        saveDeployment(deployment({ place: "work/main", month: { id: "2027-01", usd: 1 } }));
+        const elsewhere = await gpuState(MODEL, {
+            accountCompany: async () => company({ bill: 9, place: "other/main" }),
+            now: () => new Date(NOW),
+        });
+        expect([elsewhere.state?.kind, elsewhere.usedUsd]).toEqual(["unknown", 1]);
+        expect(gpuStateWords(elsewhere)).toContain(
+            'set up in "work/main" at Modal, and this Mac points at "other/main" now'
+        );
+    });
 });
 
 describe("Modal", () => {
@@ -261,6 +276,16 @@ describe("Modal", () => {
             kind: "awake",
         });
         expect(await createModalCompany(run({ "app list": apps("stopped") })).find(MODEL)).toBeNull();
+    });
+
+    test("names the workspace and the environment that the login points at", async () => {
+        const modal = createModalCompany(
+            run({
+                "environment list": '[{"name":"main","active":false},{"name":"dev","active":true}]',
+                "token info": "Token: ak-1\nWorkspace: work (ac-1)\nUser: alice (us-1)\n",
+            })
+        );
+        expect(await modal.place()).toBe("work/dev");
     });
 
     test("adds up the bill of this model only", async () => {

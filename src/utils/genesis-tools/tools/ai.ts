@@ -82,10 +82,9 @@ export function aiConfigDefaultSetCommand(task: TaskName, target = "<@account/..
     return `${toolCommand("ai config default set")} ${task} ${target}`;
 }
 
-/** Sets a model up on a rented GPU; with `flags` the line names the two values that a first set-up needs. */
-export function aiGpuSetupCommand(model: string, flags?: "flags"): string {
-    const line = toolCommand("ai gpu setup", model);
-    return flags ? `${line} --account <name> --month-limit <usd>` : line;
+/** Sets a model up on a rented GPU. Every set-up needs the two values, also a second one. */
+export function aiGpuSetupCommand(model: string): string {
+    return `${toolCommand("ai gpu setup", model)} --account <name> --month-limit <usd>`;
 }
 
 /** Exports the secret vault to a file. */

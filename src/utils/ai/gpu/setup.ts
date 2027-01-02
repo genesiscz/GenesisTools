@@ -6,6 +6,7 @@ import { gpuAccount } from "./account";
 import { GPU_COMPANIES, isGpuCompanyId } from "./companies";
 import { forgetDeployment, monthId, readDeployment, saveDeployment, updateDeployment } from "./deployments";
 import { GPU_MODELS, type GpuModelId } from "./models";
+import { assertSamePlace, billAt } from "./place";
 import type { GpuCompany } from "./types";
 
 export const DEFAULT_IDLE_SEC = 60;
@@ -56,6 +57,10 @@ export async function setupGpu({
         throw new Error(`${company.title} needs the program ${missing.name}. Install it with: ${missing.install}`);
     }
 
+    const previous = readDeployment(model);
+    // A set-up somewhere else would leave the app and the weights of the first one behind, with nothing naming them.
+    await assertSamePlace(company, previous?.place);
+    const place = await company.place();
     let login: { callKey: string } | undefined;
 
     try {
@@ -72,13 +77,14 @@ export async function setupGpu({
 
     const before = readDeployment(model);
     const now = new Date();
-    const bill = await company.billUsd(model);
+    const bill = await billAt(company, model, place);
     const own = before?.month.id === monthId(now) ? before.month.usd : 0;
     saveDeployment({
         version: 1,
         model,
         accountId: account.id,
         url: made.url,
+        place,
         idleSec,
         monthLimitUsd,
         startsSec: before?.startsSec ?? [],
@@ -103,6 +109,7 @@ export async function removeGpu(model: GpuModelId): Promise<GpuCompany> {
     const store = await AiConfigStore.readOnly();
     const account = file ? store.account(file.accountId) : undefined;
     const company = account ? companyOf(account) : GPU_COMPANIES.modal;
+    await assertSamePlace(company, file?.place);
     await company.remove(model);
     forgetDeployment(model);
     return company;

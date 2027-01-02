@@ -19,7 +19,8 @@ const MODEL: GpuModelId = "zonos3-small";
 /** A start has 900 s and a sentence has 180 s at the company; this ends what hangs beyond both. */
 const PLAY_DEADLINE_MS = 20 * 60_000;
 
-let stopping = new AbortController();
+/** One for each sentence on its way, so a stop ends a pending start also after a later play. */
+const playing = new Set<AbortController>();
 
 /** "Alice (exact)" at Modal is suggested as "modal-alice". */
 const suggestedName = (company: string, name: string): string =>
@@ -71,7 +72,9 @@ export async function copyAtDesk({
 }
 
 export function stopRentedAtDesk(): void {
-    stopping.abort(new Error("You stopped it."));
+    for (const one of playing) {
+        one.abort(new Error("You stopped it."));
+    }
 }
 
 /**
@@ -112,7 +115,7 @@ export async function playRentedAtDesk({
     const learned = getLearnedVoice(voice.id);
     const spoken = language ?? (learned.language === "cs" || learned.language === "sk" ? learned.language : "en");
     const sentence = text?.trim() || SAMPLES[spoken];
-    stopping = new AbortController();
+    const stopping = new AbortController();
     const stop = AbortSignal.any([stopping.signal, AbortSignal.timeout(PLAY_DEADLINE_MS), ...(signal ? [signal] : [])]);
     const tell = (share: number | null, words: string) => {
         const now = { name: voice.id, share, words };
@@ -121,6 +124,8 @@ export async function playRentedAtDesk({
     };
 
     try {
+        playing.add(stopping);
+
         if (wake) {
             tell(null, "The GPU starts");
         }
@@ -155,6 +160,8 @@ export async function playRentedAtDesk({
 
         return { path: writeSample(voice.id, await macSample(sentence), "aiff"), note: null, line };
     } finally {
+        playing.delete(stopping);
+
         if (wake) {
             setWaking(null);
         }

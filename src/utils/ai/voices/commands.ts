@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import { playBuffer } from "@genesiscz/utils/audio/playback";
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { saidYes } from "@genesiscz/utils/cli/person-yes";
@@ -309,16 +310,32 @@ function registerRecordingCommands(voice: Command): void {
         });
 }
 
+const COPY_PLACES = ["gpu"] as const;
+
 /** `voice copy` under `tools say`, and `voices copy` under `tools ai`. A person only, as learning. */
 export function registerVoiceCopy(parent: Command): void {
     parent
         .command("copy <voice>")
         .description("a copy of an exact voice that speaks on a rented GPU; for a person only")
-        .requiredOption("--to <place>", 'where it speaks: "gpu"')
+        .requiredOption("--to [place]", 'where it speaks: "gpu"')
         .requiredOption("--name <name>", "what the copy is called")
-        .action(async (wanted: string, { to, name }: { to: string; name: string }) => {
-            if (to !== "gpu") {
-                throw new Error(`A voice is copied to "gpu" only, not to "${to}"`);
+        .action(async (wanted: string, { to, name }: { to: string | true; name: string }, command: Command) => {
+            const names: string[] = [];
+
+            for (let one: Command | null = command; one; one = one.parent) {
+                names.unshift(one.name());
+            }
+
+            const place = await pickEnumFlag({
+                flag: "--to",
+                given: to,
+                values: COPY_PLACES,
+                tool: `tools ${names[0]}`,
+                subcommand: names.slice(1),
+            });
+
+            if (!place) {
+                return;
             }
 
             const found = sayVoiceOf(wanted);

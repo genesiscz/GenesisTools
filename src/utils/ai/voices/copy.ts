@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { aiGpuSetupCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
+import { logger } from "@genesiscz/utils/logger";
 import { gpuCompanyOf } from "../gpu/account";
 import { readDeployment } from "../gpu/deployments";
 import type { GpuModelId } from "../gpu/models";
@@ -47,8 +48,12 @@ export async function planGpuCopy({
     if (recording.id) {
         try {
             kept = getRecording(recording.id);
-        } catch {
-            kept = undefined;
+        } catch (error) {
+            // The same bytes can be in the library under another id.
+            logger.debug(
+                { error, recording: recording.id },
+                "[voices] the recording of the voice cannot be read by its id"
+            );
         }
     }
 

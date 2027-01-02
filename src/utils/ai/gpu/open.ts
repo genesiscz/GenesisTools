@@ -4,6 +4,7 @@ import { type GpuAccount, gpuAccount, gpuCompanyOf } from "./account";
 import { type DeploymentFile, isAwake, monthUsd, readDeployment, updateDeployment } from "./deployments";
 import { GPU_MODELS, type GpuModelId } from "./models";
 import { chargeAwake, requestMostUsd, usualStartSec, usualWakeUsd, wakeMostUsd } from "./money";
+import { billAt } from "./place";
 import type { GpuCompany, GpuModel } from "./types";
 import { bookGpu } from "./usage";
 
@@ -134,7 +135,7 @@ export async function gpuWaitsFor(modelId: GpuModelId, door: GpuDoor = LIVE): Pr
 
 async function wake(rental: Rental, before: DeploymentFile): Promise<void> {
     const { order, door, model, account, usdPerSec } = rental;
-    const bill = await account.company.billUsd(order.model);
+    const bill = await billAt(account.company, order.model, before.place);
     const now = door.now();
     const spent = Math.max(monthUsd(before, now), bill ?? 0);
     const most = wakeMostUsd(model, before.idleSec, usdPerSec);

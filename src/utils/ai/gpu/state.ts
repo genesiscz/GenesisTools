@@ -6,6 +6,7 @@ import { type DeploymentFile, isAwake, monthUsd, readDeployment } from "./deploy
 import { GPU_MODELS, type GpuModelId } from "./models";
 import { usualStartSec, usualWakeUsd, wakeWords } from "./money";
 import { sleepsByItself } from "./open";
+import { assertSamePlace, billAt } from "./place";
 import type { GpuCompany, GpuState } from "./types";
 
 export interface GpuModelState {
@@ -48,6 +49,10 @@ export async function gpuState(
         }
 
         try {
+            if (candidate === owner) {
+                await assertSamePlace(candidate, file?.place);
+            }
+
             const found = await candidate.find(model);
 
             if (found) {
@@ -66,7 +71,7 @@ export async function gpuState(
         state = isAwake(file, now()) ? { kind: "awake" } : { kind: "asleep" };
     }
 
-    const bill = company ? await company.billUsd(model) : null;
+    const bill = company ? await billAt(company, model, file?.place) : null;
     const usedUsd = file ? Math.max(monthUsd(file, now()), bill ?? 0) : bill;
     const wake =
         company && file
@@ -81,14 +86,14 @@ export function gpuStateWords({ model, title, company, file, state, usedUsd, wak
     const head = `${model} (${title})`;
 
     if (!state) {
-        return `${head}: not set up. Set it up with "${aiGpuSetupCommand(model, "flags")}".`;
+        return `${head}: not set up. Set it up with "${aiGpuSetupCommand(model)}".`;
     }
 
     const where = company ? ` at ${company.title}` : "";
     const now = state.kind === "unknown" ? `the state${where} cannot be read: ${state.why}` : `${state.kind}${where}`;
 
     if (!file) {
-        return `${head}: ${now}. It is not set up on this Mac: ${aiGpuSetupCommand(model, "flags")}`;
+        return `${head}: ${now}. It is not set up on this Mac: ${aiGpuSetupCommand(model)}`;
     }
 
     const parts = [`${head}: ${now}.`];

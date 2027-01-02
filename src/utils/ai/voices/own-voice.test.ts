@@ -748,7 +748,11 @@ describe("the Voices window", () => {
             ["gpu.stop", {}],
         ] satisfies [string, unknown][]) {
             const outcome = await run(true, action, params);
-            expect([action, outcome.status]).toEqual([action, "unreachable"]);
+            expect([action, outcome.status, outcome.skipped[0]?.reason]).toEqual([
+                action,
+                "unreachable",
+                "Only a person does this, in the settings window or in a terminal of their own.",
+            ]);
         }
 
         expect((await run(true, "voices.useFor", { app: "claude", id })).status).toBe("ran");

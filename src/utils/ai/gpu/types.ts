@@ -37,6 +37,11 @@ export interface GpuCompany {
     readonly budget: { page: string; words: string };
     usdPerSec(machine: GpuModel["machine"]): number;
     missingProgram(): Promise<{ name: string; install: string } | null>;
+    /**
+     * Where the login of this Mac points now, such as a workspace. Every command of the company acts there, whatever
+     * the account of the call key is.
+     */
+    place(): Promise<string>;
     deploy(order: GpuDeployOrder): Promise<{ url: string; login: GpuLogin }>;
     /**
      * From the management side only: it never touches the server, so it never wakes it. Null: nothing has this name.
