@@ -9,7 +9,7 @@ struct EditJoin: Identifiable, Equatable {
     let atUs: Int64
     let before: EditProject.Clip
     let after: EditProject.Clip
-    /// What the join plays: its own transition, or the one of all joins.
+    /// What the join plays: its own transition, or the one of all joins. A split plays none, so it is a cut.
     let transition: EditProject.Transition
     let isOwn: Bool
     /// The movie goes on here without a gap, and nobody asked for a transition: a split, which nobody sees.
@@ -28,9 +28,9 @@ struct EditJoin: Identifiable, Equatable {
         var joins: [EditJoin] = [], at: Int64 = 0, previous: EditProject.Clip?
         for clip in project.clips where clip.sourceDurationUs > 0 {
             if let previous {
-                let own = settings?.joins?[clip.id]
-                joins.append(EditJoin(number: joins.count + 1, atUs: at, before: previous, after: clip, transition: own ?? settings?.default ?? .init(look: EditProject.Transition.cut),
-                                      isOwn: own != nil, isSplit: own == nil && previous.toUs == clip.fromUs))
+                let own = settings?.joins?[clip.id], isSplit = own == nil && previous.toUs == clip.fromUs
+                joins.append(EditJoin(number: joins.count + 1, atUs: at, before: previous, after: clip,
+                                      transition: own ?? (isSplit ? nil : settings?.default) ?? .init(look: EditProject.Transition.cut), isOwn: own != nil, isSplit: isSplit))
             }
             at += clip.outputDurationUs
             previous = clip

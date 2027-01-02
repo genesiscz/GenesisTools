@@ -66,8 +66,7 @@ struct ClipInspector: View {
                     .font(.system(size: 12.5)).foregroundStyle(RecorderPalette.dim)
                     .fixedSize(horizontal: false, vertical: true)
                 SectionLabel(text: Plural.count(placed.count, "clip"), value: formatClock(model.durationUs, tenths: true))
-                WideButton(title: "Split at the playhead", systemImage: "scissors") { model.splitAtPlayhead() }
-                    .instantTooltip("Splits the clip under the playhead in two (S)")
+                WideSplitKey(model: model, noun: "clip")
                 StillPartsSection(model: model)
                 WaitsSection(model: model) // fx B (round 4)
             }
@@ -110,8 +109,7 @@ struct ClipValues: View {
             }
         }
         if hasSplit {
-            WideButton(title: "Split at the playhead", systemImage: "scissors") { model.splitAtPlayhead() }
-                .instantTooltip("Splits the clip under the playhead in two (S)")
+            WideSplitKey(model: model, noun: "clip")
         }
         WideButton(title: "Delete clip", systemImage: "trash", role: .destructive) { model.deleteSelection() }
             .disabled(count < 2)

@@ -83,6 +83,12 @@ final class RecorderHuntPreviewRebuildInputsTests: XCTestCase {
         XCTAssertEqual(Double(model.clock.outUs), 500_000, accuracy: 500)
     }
 
+    func testARefusalNamesNoOp() {
+        XCTAssertEqual(EditorSession.plain("deleteClip refused, nothing was saved: the last clip cannot be deleted"), "Nothing changed: the last clip cannot be deleted")
+        XCTAssertEqual(EditorSession.plain("op 2 (zoom) refused, nothing was saved: no room"), "Nothing changed: no room")
+        XCTAssertEqual(EditorSession.plain("The movie is not there any more"), "The movie is not there any more")
+    }
+
     // Regression test: a drawn frame (a text, a zoom, a join) had no word about its colours, so the window showed it in stronger
     // colours than the frames beside it.
     func testEveryFrameOfThePreviewSaysItsColours() async throws {

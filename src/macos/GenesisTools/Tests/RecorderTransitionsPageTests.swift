@@ -33,6 +33,7 @@ final class RecorderTransitionsPageTests: XCTestCase {
         XCTAssertEqual(joins.map(\.id), ["b", "c", "d"])
         XCTAssertEqual(joins.map(\.isSplit), [false, true, false])
         XCTAssertEqual(joins.map(\.isOwn), [false, false, true])
+        XCTAssertEqual(joins.map(\.transition.lookID), ["crossfade", EditProject.Transition.cut, "whip"], "a split plays nothing, so its page shows a cut")
         XCTAssertEqual(joins.map(\.atUs), [4_000_000, 8_000_000, 11_000_000])
         XCTAssertEqual(TransitionLook.joins(in: project()).map(\.atUs), joins.filter { !$0.isSplit }.map(\.atUs), "the renderer has the same joins")
         XCTAssertEqual(joins[2].roomMs, 3000, "half of each neighbour: the shorter one decides")

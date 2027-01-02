@@ -24,7 +24,7 @@ struct WordCutTiles: View {
     private var calm: some View {
         // One column: the head of a page lays its parts over each other.
         VStack(alignment: .leading, spacing: 6) {
-            if hasSplit { WideButton(title: "Split at the playhead", systemImage: "scissors") { model.splitAtPlayhead() }.instantTooltip("Splits the piece under the playhead in two (S)") }
+            if hasSplit { WideSplitKey(model: model) }
             Label("Nothing to cut: no long pause, no filler, no slip", systemImage: "checkmark").font(.system(size: 12.5, weight: .semibold, design: .rounded)).foregroundStyle(.black.opacity(0.7))
                 .accessibilityIdentifier("recorder.words.nothing")
         }

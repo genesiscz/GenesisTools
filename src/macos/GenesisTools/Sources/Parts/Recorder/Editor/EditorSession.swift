@@ -155,7 +155,13 @@ final class EditorSession {
 
     /// The message of a refused call, for the window's notice.
     static func reason(_ error: Error) -> String {
-        if case let LiveRecordingRPCClient.Failure.remote(_, message) = error { return message }
+        if case let LiveRecordingRPCClient.Failure.remote(_, message) = error { return plain(message) }
         return error.localizedDescription
+    }
+
+    /// An agent reads which op was refused ("deleteClip refused, nothing was saved: ..."); a person pressed a key and does not
+    /// know its name.
+    static func plain(_ message: String) -> String {
+        message.replacing(#/^(op \d+ \(\w+\)|\w+) refused, nothing was saved:\s*/#, with: "Nothing changed: ")
     }
 }
