@@ -264,10 +264,9 @@ export const BOARD_STEPS: readonly BoardStep[] = [
             twice: true,
             marks: [
                 {
-                    names: ["7 of 63 caption words*", "Hear it again"],
+                    names: ["7 of 63 caption words*", "Hear it again", "About 40 seconds"],
                     label: "New: held back caption words",
                     kind: "new",
-                    foot: 7,
                 },
             ],
         }
@@ -391,7 +390,7 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "The choice under each account.",
         page("PostingPage"),
         paged("accounts", "--place", "posting", "--face", "accounts"),
-        { marks: [{ names: ["Who watches there:*"], label: "New: who watches", kind: "new", isEach: true }] }
+        { marks: [{ names: ["Who watches there:*"], label: "New: who watches", kind: "new", isFirst: true }] }
     ),
 
     step(
@@ -598,7 +597,7 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         {
             marks: [
                 {
-                    names: ["Learn a voice with ElevenLabs", "The recording is sent to zyphra.com*"],
+                    names: ["Services", "Learn a voice with ElevenLabs", "The recording is sent to zyphra.com*"],
                     label: "Changed: a second service, ZONOS3-Small",
                     kind: "changed",
                 },

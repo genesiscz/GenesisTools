@@ -38,9 +38,15 @@ function answers(...areas: string[]): Bag {
     return Object.assign({}, ...areas.map(methodsOf));
 }
 
-/** The dates of the invented plan, moved to the week of today so that the calendar shows them. */
-function thisWeek(data: Bag): Bag {
-    const text = SafeJSON.stringify(data).replace(/2026-01-0/g, "2027-01-0");
+/** The first day of the invented plan. */
+const PLAN_DAY = Date.parse("2026-01-02T12:00:00Z");
+
+/** The dates of the invented plan, moved so that its first day is today and the calendar shows them. */
+function thisWeek(data: Bag, now = new Date()): Bag {
+    const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+    const text = SafeJSON.stringify(data).replace(/2026-01-\d\d/g, (day) =>
+        new Date(today + Date.parse(`${day}T12:00:00Z`) - PLAN_DAY).toISOString().slice(0, 10)
+    );
     return bag(SafeJSON.parse(text, { strict: true }));
 }
 
@@ -78,12 +84,17 @@ function finishedVideo(pages: string, card: Bag, movie: string): Bag {
     const own = Object.fromEntries(
         Object.entries(bag(methods)).map(([method, answer]) => [method, bag(answer).result])
     );
-    const plan = bag(bag(own["compilation.get"]).compilation);
-    const clip = { ...card, clipId: plan.clipId, cover: null, preview: movie, previewIsNow: true };
+    const clip = {
+        ...card,
+        clipId: bag(own["compilation.get"]).clipId,
+        cover: null,
+        preview: movie,
+        previewIsNow: true,
+    };
     return { ...own, "clip.list": { clips: [clip] } };
 }
 
-function pageSets(art: Art): Record<string, Bag> {
+function pageSets(art: Art, upright: string): Record<string, Bag> {
     const recording = answers("recording", "moments", "watch", "job");
     const compilation = answers("compilation", "video-post", "audience");
     const video = bag(compilation["compilation.get"]);
@@ -154,7 +165,12 @@ function pageSets(art: Art): Record<string, Bag> {
             },
         },
         music: { ...compilation, "compilation.get": withMusic },
-        words: { ...answers("words", "audience"), "clip.words": { lines: spokenLines() } },
+        words: {
+            ...answers("words", "audience"),
+            "clip.words": { lines: spokenLines() },
+            // The pictures of the ways to hide a word are drawn already, with the face in the middle of each.
+            "audience.preview": { movie: null, poster: upright, durationSec: 2, middle: 0.25, job: null },
+        },
         settings: answers("settings", "job", "watch"),
         "disk-on": {
             ...answers("settings", "job", "watch"),
@@ -235,7 +251,7 @@ function voiceStates(): Record<string, Bag> {
                     company: "Modal",
                     state,
                     words,
-                    wake: { sec: 65, usd: 0.18 },
+                    wake: { sec: 65, usd: 0.26 },
                     awakeUntil: null,
                     standIn: "Alice (exact)",
                 },
@@ -253,8 +269,8 @@ function voiceStates(): Record<string, Bag> {
     };
 }
 
-/** Writes the answers and the fixtures into `folder` and returns the file of each by its name. */
-export function writeBoardData(folder: string, movie: string): Map<string, string> {
+/** Writes the answers and the fixtures into `folder` and returns the file of each by its name. `upright` is a 9:16 still. */
+export function writeBoardData(folder: string, movie: string, upright: string): Map<string, string> {
     const pages = join(folder, "pages");
     writePages(pages);
     const art = artIn(pages);
@@ -264,7 +280,7 @@ export function writeBoardData(folder: string, movie: string): Map<string, strin
             .map((name) => [name, join(pages, `${name}.json`)])
     );
 
-    const sets = pageSets(art);
+    const sets = pageSets(art, upright);
     const [card = {}] = rows(bag(sets["cards-danger"]["clip.list"]).clips);
 
     for (const [name, set] of Object.entries({ ...sets, "videos-finished": finishedVideo(pages, card, movie) })) {

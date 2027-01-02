@@ -9,8 +9,8 @@ export interface MarkSpec {
     names: string[];
     label: string;
     kind: MarkKind;
-    /** One mark for each control that fits, not one around all of them. */
-    isEach?: boolean;
+    /** Only the first control that fits, for a control that every row repeats: a label at each would hide the row above. */
+    isFirst?: boolean;
     /** More points under the control, when its words reach further down than its frame. */
     foot?: number;
 }
@@ -59,7 +59,7 @@ export function marksFrom(
 ): Mark[] {
     const scale = picture.width / tree.window.width;
 
-    return specs.flatMap((spec) => {
+    return specs.map((spec) => {
         const missing: string[] = [];
         const frames = spec.names.flatMap((name) => {
             const found = framesOf(tree, name);
@@ -75,7 +75,7 @@ export function marksFrom(
             throw new Error(`no control with the name ${missing.join(", ")} (mark "${spec.label}")`);
         }
 
-        return (spec.isEach ? frames.map((frame) => [frame]) : [frames]).map((group) => around(group, spec));
+        return around(spec.isFirst ? frames.slice(0, 1) : frames, spec);
     });
 
     function around(frames: readonly Frame[], spec: MarkSpec): Mark {

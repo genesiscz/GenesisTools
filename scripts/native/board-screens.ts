@@ -193,7 +193,12 @@ async function main(): Promise<number> {
             const movie = await writeMovie(join(inputs, "movie"));
             const poster = join(inputs, "poster.png");
             await capture(["ffmpeg", "-v", "error", "-y", "-ss", "14.3", "-i", movie, "-frames:v", "1", poster]);
-            const data: Data = { files: writeBoardData(inputs, movie), movie, poster };
+            // The same still as a clip for phones: the camera over the game.
+            const upright = join(inputs, "upright.png");
+            const halves =
+                "split[a][b];[a]crop=350:258:896:436,scale=360:266[face];[b]crop=690:718:120:0,scale=360:374[game];[face][game]vstack";
+            await capture(["ffmpeg", "-v", "error", "-y", "-i", poster, "-filter_complex", halves, upright]);
+            const data: Data = { files: writeBoardData(inputs, movie, upright), movie, poster };
             out.println(`invented data of ${REPO} in ${inputs}`);
 
             return {
