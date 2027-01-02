@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { strengthOf } from "./highlights";
@@ -115,5 +116,9 @@ export function saveMomentModel(moments: readonly Saved[]): void {
 
     if (model) {
         writeJsonFile(modelPath(), momentModelSchema, model);
+        return;
     }
+
+    // Too few ratings now: an older model still holds ratings that a person took back.
+    rmSync(modelPath(), { force: true });
 }

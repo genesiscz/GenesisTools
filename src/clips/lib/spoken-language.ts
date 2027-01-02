@@ -41,10 +41,12 @@ export function spokenLanguage(movie: string, clip: Clip): string | null {
         toldLanguage(words.join(" ")) ??
         toldLanguage(transcript?.segments.map((segment) => segment.text).join(" ") ?? "");
 
-    if (found || !clip.streamer) {
+    if (found) {
         return found;
     }
 
-    const other = listClips().find((known) => known.streamer === clip.streamer && known.language);
+    const other = clip.streamer
+        ? listClips().find((known) => known.streamer === clip.streamer && known.language)
+        : undefined;
     return other?.language ?? code(loadEntries(clip.streamer).find((entry) => entry.url === clip.source.url)?.language);
 }

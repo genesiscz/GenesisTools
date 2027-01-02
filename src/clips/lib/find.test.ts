@@ -6,6 +6,7 @@ import { CLIP_PROVIDERS } from "@app/video/clips/providers";
 import type { Vod } from "@app/video/clips/types";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { projectPathFor, wholeProject, writeProject } from "@genesiscz/utils/recording-editor/project";
 import {
     type Candidate,
     type CandidatesFile,
@@ -19,7 +20,8 @@ import { chatPathOf, chatStamp, isCandidatesOutdated, ratedWith } from "./chat-l
 import { messagesOf } from "./chat-messages";
 import { CHAT_DELAY_SEC, type ChatEvent, readChatEvents } from "./chat-signal";
 import { locateCandidate } from "./cut";
-import { dangerOf } from "./danger";
+import { dangerOf, dangerOfClip, dangerOfLines } from "./danger";
+import { saveFacts } from "./facts";
 import { findCandidates, mergeCandidates } from "./find";
 import { findMoments } from "./find-score";
 import { funnyLines } from "./funny-lines";
@@ -833,6 +835,43 @@ describe("danger", () => {
         expect(red?.say).not.toContain("nigga");
         expect(unchecked).toMatchObject({ level: "unknown", marks: [] });
         expect(dangerOf({ words: [{ atSec: 4, text: "fuck" }] })).toBeNull();
+    });
+
+    test("a word on screen that stands against a comma or a slash is still found", () => {
+        const screen = [{ atSec: 4, text: "hello,nigga" }];
+
+        expect(dangerOf({ words: [], screen })).toMatchObject({ level: "red", marks: [{ where: "screen" }] });
+    });
+
+    test("a word of a caption line that lies before the moment is not a word of the moment", () => {
+        const line = { fromSec: 0, toSec: 10, text: "nigga and then the harbour", turns: 0, startsTurn: false };
+        const lines = [{ ...line, hidden: 0, marks: [], words: null }];
+
+        expect(dangerOfLines(lines, { fromSec: 0, toSec: 10 }, null)).toMatchObject({ level: "red" });
+        expect(dangerOfLines(lines, { fromSec: 8, toSec: 12 }, null)).toBeNull();
+    });
+
+    test("a word that the edit mutes is not said any more", () => {
+        const movie = join(mkdtempSync(join(tmpdir(), "clips-danger-")), "clip.mp4");
+        writeFileSync(movie, "");
+        const source = { width: 1920, height: 1080, canvas: { width: 1080, height: 1920 } };
+        const project = wholeProject({ video: movie, durationUs: 10_000_000, ...source });
+        writeProject(projectPathFor(movie), project);
+        const word = { kind: "word" as const, fromSec: 4, toSec: 4.4, text: "nigga", estimated: false };
+        saveFacts({ version: 1, movie, durationSec: 10, sensors: [], facts: [word] });
+
+        expect(dangerOfClip({ movie, streamer: null })?.level).toBe("red");
+
+        const mutedRanges = [{ id: "a", startUs: 3_900_000, endUs: 4_500_000 }];
+        writeProject(projectPathFor(movie), {
+            ...project,
+            audio: {
+                ...project.audio,
+                lanes: [{ id: "movie-0", source: "movie", offsetMs: 0, muted: false, volume: 1, mutedRanges }],
+            },
+        });
+
+        expect(dangerOfClip({ movie, streamer: null })).toBeNull();
     });
 });
 

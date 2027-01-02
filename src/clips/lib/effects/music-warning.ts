@@ -48,7 +48,13 @@ function musicParts(facts: FactsFile, least: number): Span[] {
 
 const total = (spans: readonly Span[]) => spans.reduce((sum, span) => sum + span.toSec - span.fromSec, 0);
 
-const playing = defineFact<Span[]>({
+/** The stretches of music, and what the hint says of those same ones. */
+interface Heard {
+    spans: Span[];
+    hint: string;
+}
+
+const playing = defineFact<Heard>({
     id: "music-for-long",
     phrase: "music plays for {seconds} s or more, and the sound is {sure} music or more",
     none: "music does not play for long enough",
@@ -93,7 +99,7 @@ const playing = defineFact<Span[]>({
                       score: 1,
                       sure: 1,
                       say: "music plays",
-                      data: spans,
+                      data: { spans, hint: gameSoundHint(facts, { least: read("sure"), pieces: spans }) },
                   },
               ]
             : [];
@@ -112,7 +118,8 @@ export class MusicWarning extends ClipEffect<typeof PARAMS> {
     readonly when = playing;
 
     build(moment: Moment, own: ValuesOf<typeof PARAMS>, { facts }: Scene): Built {
-        const spans = playing.of(moment) ?? [{ fromSec: moment.fromSec, toSec: facts.durationSec }];
+        const heard = playing.of(moment);
+        const spans = heard?.spans ?? [{ fromSec: moment.fromSec, toSec: facts.durationSec }];
         // The sum is the one of the seconds that stand in the sentence, so that anybody can add them up.
         const inSeconds = spans.map((span) => ({
             fromSec: Math.round(span.fromSec),
@@ -130,7 +137,7 @@ export class MusicWarning extends ClipEffect<typeof PARAMS> {
                       }))
                     : [],
             does: "",
-            reason: `Music plays for ${total(inSeconds)} of ${facts.durationSec.toFixed(0)} s (${where}). The app does not know which song; a known one can get the post muted or blocked.${gameSoundHint(facts)}`,
+            reason: `Music plays for ${total(inSeconds)} of ${facts.durationSec.toFixed(0)} s (${where}). The app does not know which song; a known one can get the post muted or blocked.${heard?.hint ?? gameSoundHint(facts)}`,
             toSec: spans.at(-1)?.toSec,
         };
     }

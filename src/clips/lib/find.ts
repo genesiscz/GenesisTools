@@ -99,7 +99,12 @@ export function mergeCandidates(found: readonly Candidate[], before: readonly Ca
 /** What the words add to the moments: the line that made somebody laugh, and an end that cuts no sentence. */
 function withWords(
     moments: readonly Moment[],
-    { vodId, lines, events }: { vodId: string; lines: readonly TrackLine[] | null; events: readonly ChatEvent[] | null }
+    {
+        vodId,
+        lines,
+        events,
+        durationSec,
+    }: { vodId: string; lines: readonly TrackLine[] | null; events: readonly ChatEvent[] | null; durationSec: number }
 ): Moment[] {
     if (!lines) {
         return [...moments];
@@ -113,7 +118,11 @@ function withWords(
     ].map((atSec): Laughed => ({ atSec, by: "voice" }));
     const funny = funnyLines({ lines, laughs: [...heard, ...chatLaughs(events ?? [])], messages: events ?? [] });
     const sentences = sentencesOf(lines);
-    return moments.map((moment) => endAfterSentence(withFunnyLine(moment, funny), sentences));
+    return moments.map((moment) => {
+        const ended = endAfterSentence(withFunnyLine(moment, funny), sentences);
+        // The seconds after a laugh can reach past the end of the recording.
+        return { ...ended, toSec: Math.min(ended.toSec, Math.floor(durationSec)) };
+    });
 }
 
 function toCandidates(
@@ -141,13 +150,20 @@ type Found = Pick<CandidatesFile, "vod" | "words">;
 function store(
     file: Found,
     found: Candidate[],
-    { rated, by = "both" }: { rated: ReturnType<typeof ratedWith>; by?: MomentsBy }
+    {
+        rated,
+        by = "both",
+        lines,
+    }: { rated: ReturnType<typeof ratedWith>; by?: MomentsBy; lines: readonly TrackLine[] | null }
 ): CandidatesFile {
     let shown: ReadonlySet<string> | null = null;
     const stored = changeCandidates(file.vod.id, (saved) => {
         const isLate = saved && hasOldPlaces({ site: saved.vod.site, placesVersion: saved.placesVersion });
         const before = (isLate ? saved.candidates.map(movedToClipStart) : saved?.candidates) ?? [];
-        const merged = mergeCandidates(found, before);
+        // A decided moment keeps its own seconds, so its warning is read from those and not from the found ones.
+        const merged = mergeCandidates(found, before).map((candidate) =>
+            lines ? { ...candidate, danger: dangerOfLines(lines, candidate, file.vod.streamer) } : candidate
+        );
         const ids = new Set(merged.map(({ id }) => id));
         // One sense alone is a question of a person. It takes nothing out of the list that all of them made.
         const others = by === "both" ? [] : before.filter(({ id }) => !ids.has(id));
@@ -282,9 +298,12 @@ async function findInVod(
         ? said
         : joinMoments(joinWords({ others: joinSignals({ heard, shown, hasChat }), said, hasChat }), inside);
     const lines = track?.from ? track.lines : null;
-    const moments = withWords(asChosen(all, streamer).slice(0, options.limit), { vodId: key, lines, events }).map(
-        (moment) => ({ ...moment, reasons: [...moment.reasons, ...note] })
-    );
+    const moments = withWords(asChosen(all, streamer).slice(0, options.limit), {
+        vodId: key,
+        lines,
+        events,
+        durationSec,
+    }).map((moment) => ({ ...moment, reasons: [...moment.reasons, ...note] }));
     return store(
         {
             words: track ? wordsNote(track) : undefined,
@@ -299,7 +318,7 @@ async function findInVod(
             },
         },
         toCandidates(moments, { key, url, lines, streamer }),
-        { rated, by: options.by }
+        { rated, by: options.by, lines }
     );
 }
 
@@ -343,14 +362,16 @@ async function findInYoutube(source: VodSource, options: FindOptions): Promise<C
     }
 
     const lines = track?.from ? track.lines : null;
-    const quoted = withWords(asChosen(moments, streamer), { vodId: key, lines, events: null }).map((moment) => {
-        const said = captions?.lines
-            .filter((line) => line.startSec < moment.toSec && line.endSec > moment.fromSec)
-            .map((line) => line.text)
-            .join(" ");
-        const excerpt = said && said.length > 120 ? `${said.slice(0, 120)}...` : said;
-        return excerpt ? { ...moment, reasons: [...moment.reasons, `said there: "${excerpt}"`] } : moment;
-    });
+    const quoted = withWords(asChosen(moments, streamer), { vodId: key, lines, events: null, durationSec }).map(
+        (moment) => {
+            const said = captions?.lines
+                .filter((line) => line.startSec < moment.toSec && line.endSec > moment.fromSec)
+                .map((line) => line.text)
+                .join(" ");
+            const excerpt = said && said.length > 120 ? `${said.slice(0, 120)}...` : said;
+            return excerpt ? { ...moment, reasons: [...moment.reasons, `said there: "${excerpt}"`] } : moment;
+        }
+    );
     return store(
         {
             words: track ? wordsNote(track) : undefined,
@@ -365,7 +386,7 @@ async function findInYoutube(source: VodSource, options: FindOptions): Promise<C
             },
         },
         toCandidates(quoted.slice(0, options.limit), { key, url, lines, streamer }),
-        { rated: { chatStamp: null, tasteStamp: tasteStamp(streamer) }, by: options.by }
+        { rated: { chatStamp: null, tasteStamp: tasteStamp(streamer) }, by: options.by, lines }
     );
 }
 

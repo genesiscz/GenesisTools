@@ -164,7 +164,13 @@ export function relearnMoments(): void {
             return [];
         }
     });
-    saveMomentModel(all);
+
+    try {
+        saveMomentModel(all);
+    } catch (error) {
+        // The decision is saved already: a model that cannot be written must not make it look failed.
+        log.warn({ error }, "the moment model cannot be saved, so the moments teach nothing new yet");
+    }
 }
 
 /** Puts a whole list in the place of the saved one. */

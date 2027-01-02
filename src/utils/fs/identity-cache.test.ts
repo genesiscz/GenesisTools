@@ -46,7 +46,7 @@ describe("FileIdentityCache", () => {
             expect(debug).not.toHaveBeenCalled();
             // A name below a file is a real surprise, and that one is logged.
             writeFileSync(join(dir, "a-file"), "text");
-            expect(fileIdentity(join(dir, "a-file", "below", "\0"))).toBeNull();
+            expect(fileIdentity(join(dir, "a-file", "below"))).toBeNull();
             expect(debug).toHaveBeenCalledTimes(1);
         } finally {
             debug.mockRestore();
