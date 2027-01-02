@@ -8,11 +8,33 @@ import { literalSpans } from "./lexical";
 
 export const indentOf = (line: string): string => /^[ \t]*/.exec(line)?.[0] ?? "";
 
+/**
+ * The lines with the end of a doc comment blanked, when the text starts inside of one: without its opening the scanner
+ * takes those lines for code. Lines with a `*` in front are no comment when none closes it: `* items()` is a generator.
+ */
+const withoutCommentTail = (lines: string[]): string[] => {
+    const code = lines.findIndex((line) => line.trim() !== "" && !/^\s*\*(?:[\s/]|$)/.test(line));
+    const run = code === -1 ? lines : lines.slice(0, code);
+    // A `*/` with its `/*` in front of it on the same line closes nothing from above.
+    const closer = run.findIndex((line) => line.includes("*/") && !line.slice(0, line.indexOf("*/")).includes("/*"));
+    if (closer === -1 && code !== -1) {
+        return lines;
+    }
+
+    const last = closer === -1 ? lines.length : closer;
+    return lines.map((line, index) => {
+        if (index > last) {
+            return line;
+        }
+
+        const end = index === closer ? line.indexOf("*/") + 2 : line.length;
+        return " ".repeat(end) + line.slice(end);
+    });
+};
+
 /** Whether each line starts inside a string that spans lines: its spaces are content, and no shift may touch them. */
 const insideString = (lines: string[], file: string | undefined): boolean[] => {
-    // A text may start in the middle of a doc comment. Without its opening the scanner takes those lines for code.
-    const code = lines.findIndex((line) => !/^\s*\*(?:[\s/]|$)/.test(line));
-    const text = lines.map((line, index) => (index < code || code === -1 ? " ".repeat(line.length) : line)).join("\n");
+    const text = withoutCommentTail(lines).join("\n");
     const spans = file === undefined ? null : literalSpans(text, file);
     if (spans !== null) {
         let offset = 0;

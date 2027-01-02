@@ -9,14 +9,28 @@ import type { FoundPlace } from "./places";
 interface Heading {
     /** 0-based. */
     line: number;
+    /** The last line of the heading itself: the underline of a Setext heading, else `line`. */
+    end: number;
     level: number;
     title: string;
 }
+
+const UNDERLINE = /^ {0,3}(=+|-+)[ \t]*\r?$/;
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/;
+const LIST = /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
+/** An ordered list interrupts a paragraph only when it starts with 1. */
+const INTERRUPTS = /^ {0,3}(?:>|[-+*][ \t]+\S|1[.)][ \t]+\S|\||<\/?(?:div|p|table|details|summary|ul|ol|section)\b)/i;
+/** The line under the header of a table, also one without a pipe at its ends. */
+const TABLE_RULE = /^ {0,3}(?=[^\n]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*(?::?-+:?)?[ \t]*)*\r?$/;
 
 const headingsOf = (lines: string[]): Heading[] => {
     const headings: Heading[] = [];
     let fence: string | null = null;
     let comment = false;
+    // A Setext heading is the paragraph above its underline, so a list, a quote or a table holds none.
+    let paragraph: number | null = null;
+    let block = false;
+    let list = false;
     // The front matter of a file may hold `# comment` lines.
     let start = 0;
     if (lines[0]?.trim() === "---") {
@@ -37,17 +51,57 @@ const headingsOf = (lines: string[]): Heading[] => {
 
         if (comment || /^ {0,3}<!--/.test(line)) {
             comment = !line.includes("-->");
+            paragraph = null;
             continue;
         }
 
         if (mark !== undefined) {
             fence = mark;
+            paragraph = null;
+            continue;
+        }
+
+        if (line.trim() === "") {
+            paragraph = null;
+            block = false;
+            continue;
+        }
+
+        const underline = UNDERLINE.exec(line)?.[1];
+        if (underline !== undefined && paragraph !== null) {
+            const title = lines.slice(paragraph, index).map((one) => one.trim());
+            headings.push({ line: paragraph, end: index, level: underline[0] === "=" ? 1 : 2, title: title.join(" ") });
+            paragraph = null;
             continue;
         }
 
         const found = /^ {0,3}(#{1,6})(?:[ \t]+(.*?)(?:[ \t]+#+)?)?[ \t]*\r?$/.exec(line);
         if (found !== null) {
-            headings.push({ line: index, level: found[1].length, title: (found[2] ?? "").trim() });
+            headings.push({ line: index, end: index, level: found[1].length, title: (found[2] ?? "").trim() });
+        }
+
+        if (found !== null || RULE.test(line)) {
+            paragraph = null;
+            block = false;
+            list = false;
+            continue;
+        }
+
+        // The indented lines under a list are its own, also after an empty line.
+        if (LIST.test(line) && paragraph === null) {
+            list = true;
+            block = true;
+        } else if (list && /^[ \t]{2}/.test(line)) {
+            block = true;
+        } else if (!block) {
+            list = false;
+        }
+
+        if (INTERRUPTS.test(line) || TABLE_RULE.test(line) || (paragraph === null && /^ {0,3}(?:>|<)/.test(line))) {
+            paragraph = null;
+            block = true;
+        } else if (!block && (paragraph !== null || !/^(?: {4}|\t)/.test(line))) {
+            paragraph ??= index;
         }
     }
 
@@ -122,11 +176,11 @@ export const findSection = (text: string, address: string): FoundPlace => {
     }
 
     let last = (next?.line ?? lines.length) - 1;
-    while (last > heading.line && lines[last].trim() === "") {
+    while (last > heading.end && lines[last].trim() === "") {
         last -= 1;
     }
 
-    let first = heading.line + 1;
+    let first = heading.end + 1;
     while (first <= last && lines[first].trim() === "") {
         first += 1;
     }
@@ -142,7 +196,7 @@ export const findSection = (text: string, address: string): FoundPlace => {
             whole: { from: offsets[heading.line], to: endOf(last), indent: "" },
             body:
                 first > last
-                    ? { from: endOf(heading.line), to: endOf(heading.line), indent: "", empty: "\n\n" }
+                    ? { from: endOf(heading.end), to: endOf(heading.end), indent: "", empty: "\n\n" }
                     : { from: offsets[first], to: endOf(last), indent: "" },
         },
     };

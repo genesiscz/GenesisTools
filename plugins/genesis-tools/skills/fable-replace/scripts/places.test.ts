@@ -485,4 +485,67 @@ describe("text that is no code", () => {
             " * keeps in /tmp against the cleaner of macOS and\n * ends here.\n */\nif (a) {\n    b();\n}"
         );
     });
+
+    test("a backslash before a line end continues a string, also before CR LF", () => {
+        const text = "const a = 'one \\\r\ntwo words';\r\n// note\r\n";
+        expect(codeMask(text, "/repo/a.ts")).not.toContain("two");
+        expect(scanComments(text, undefined, { apostrophes: true }).map((one) => one.line)).toEqual([3]);
+        expect(scanComments(text.replaceAll("\r", "")).map((one) => one.line)).toEqual([3]);
+    });
+
+    test("a generator in front of a template is code, and code behind the end of a comment is read", () => {
+        const generator = "* lines() {\n  yield `a\n      b`;\n}";
+        expect(reindent(generator, "", "    ", "/repo/a.ts")).toBe("    * lines() {\n      yield `a\n      b`;\n    }");
+        const tail = "  * ends here. */ const t = `a\n  b`;";
+        expect(reindent(tail, "  ", "", "/repo/a.ts")).toBe("* ends here. */ const t = `a\n  b`;");
+    });
+});
+
+describe("a Setext heading", () => {
+    const edit = (op: Omit<PlaceOp, "kind">, content: string) => put(content, op, "/repo/a.md");
+
+    test("it ends the section above it, and it is a section itself", () => {
+        const text = "# A\none\n\nB\nmore of B\n===\ntwo\n\nC\n---\nthree\n";
+        expect(swapped(text, { heading: "A", part: "body", replace: "new" }, "/repo/a.md")).toBe(
+            text.replace("one", "new")
+        );
+        expect(swapped(text, { heading: "# B more of B", part: "body", replace: "new" }, "/repo/a.md")).toBe(
+            "# A\none\n\nB\nmore of B\n===\nnew\n"
+        );
+        expect(edit({ heading: "## C", append: "four" }, text).content).toContain("C\n---\nthree\n\nfour\n");
+    });
+
+    test("a rule, a list, a quote, a table and front matter are no heading", () => {
+        const text = [
+            "---",
+            "title: x",
+            "---",
+            "# A",
+            "",
+            "---",
+            "- item",
+            "lazy",
+            "---",
+            "- item",
+            "",
+            "  more",
+            "  ---",
+            "> quote",
+            "---",
+            "| a |",
+            "| - |",
+            "---",
+            "a | b",
+            "--- | ---",
+            "1 | 2",
+            "---",
+            "",
+            "    code",
+            "---",
+            "",
+        ].join("\n");
+        const { result } = edit({ heading: "nothing", append: "x" }, text);
+        expect(result.reason).toContain("the file has # A");
+        expect(result.reason).not.toContain("##");
+    });
 });
