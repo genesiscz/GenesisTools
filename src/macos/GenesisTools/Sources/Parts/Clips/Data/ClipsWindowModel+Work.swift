@@ -129,15 +129,18 @@ extension ClipsWindowModel {
         }
     }
 
-    func publish(platform: String, address: String?) {
-        guard let id = clipID, let channel = checkChannel else { return }
-        Task {
+    @discardableResult
+    func publish(platform: String, address: String?) -> Task<Bool, Never> {
+        guard let id = clipID, let channel = checkChannel else { return Task { false } }
+        return Task {
             do {
                 _ = try await backend.call(ClipsAPI.AddPublication.self, .init(clipId: id, channelId: channel, platform: platform, url: address))
                 notice = Notice(text: "Saved as published on \(ClipsWords.site(platform)).")
                 await loadOverview()
+                return true
             } catch {
                 fail(error, "publication.add")
+                return false
             }
         }
     }

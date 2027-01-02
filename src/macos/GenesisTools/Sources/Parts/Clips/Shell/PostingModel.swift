@@ -212,16 +212,24 @@ final class PostingModel {
     }
 
     /// The link of a post that is out; nil is "not now".
-    func give(link: String?, to row: ClipsPlanRow) {
-        guard let link else { return linkless.removeAll { $0.id == row.id } }
-        Task {
+    @discardableResult
+    func give(link: String?, to row: ClipsPlanRow) -> Task<Bool, Never> {
+        guard let link else {
+            linkless.removeAll { $0.id == row.id }
+            return Task { true }
+        }
+        return Task {
+            var isSaved = false
             do {
                 _ = try await backend.call(ClipsAPI.FinishPost.self, .init(clipId: row.clipId, platform: row.platform, url: link))
                 linkless.removeAll { $0.id == row.id }
+                isSaved = true
             } catch {
                 tell(ClipsService.failure(error, of: ClipsAPI.FinishPost.name))
             }
             await read()
+            await readWalked()
+            return isSaved
         }
     }
 
