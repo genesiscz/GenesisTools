@@ -263,6 +263,8 @@ struct FixtureVoicesClient: VoicesClient {
 @MainActor
 private func aloneWindow(_ sheet: some View, like window: NSWindow) -> NSWindow {
     let hosting = NSHostingView(rootView: sheet)
+    // Without this the title bar that nobody sees leaves an empty strip over the sheet.
+    hosting.safeAreaRegions = []
     let alone = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
     alone.titleVisibility = .hidden
     alone.titlebarAppearsTransparent = true

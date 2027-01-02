@@ -221,7 +221,7 @@ struct RentedGpuCard: View {
 
     @ViewBuilder private func content(_ card: RentedGpuState) -> some View {
         NativeSettingsRow("Company", detail: "\(card.title) at \(card.company) (\(card.site))") {
-            Text(verbatim: card.isSetUp ? "Set up" : "Not set up").font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(verbatim: card.isSetUp ? "Ready" : "Not set up").font(.system(size: 12)).foregroundStyle(.secondary)
         }
         Text(verbatim: card.isSetUp ? card.words : card.budget)
             .font(.system(size: 12)).foregroundStyle(card.isSetUp ? .primary : .secondary).fixedSize(horizontal: false, vertical: true)

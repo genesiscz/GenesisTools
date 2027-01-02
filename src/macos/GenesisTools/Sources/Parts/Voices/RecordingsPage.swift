@@ -82,7 +82,8 @@ private struct RecordingEntry: View {
     fileprivate static func day(_ written: String) -> String {
         let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         guard let date = try? format.parse(written) else { return written }
-        return date.formatted(date: .abbreviated, time: .shortened)
+        // The app speaks English: the day of a Czech Mac gave "30. 12. 2026 at 17:18".
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "en_GB")))
     }
 }
 
