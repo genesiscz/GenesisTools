@@ -11,6 +11,7 @@ import {
     sampleCpuBusyPercent,
     type VmPageCounts,
 } from "@genesiscz/utils/macos/host-stats";
+import { readBatterySignal } from "@genesiscz/utils/macos/power";
 import { listProcessesWithUsage, readListedName } from "@genesiscz/utils/process/processes";
 import { friendlyProcessName } from "./processes";
 import type { PulseSnapshot, TopProcess } from "./types";
@@ -63,22 +64,6 @@ export function parseVmStat(vmStatOut: string, pageSize: number): { usedBytes: n
     const wired = pages("Pages wired down:");
     const compressed = pages("Pages occupied by compressor:");
     return { usedBytes: (active + wired + compressed) * pageSize };
-}
-
-export function parseBattery(pmsetOut: string): { pct: number | null; state: string | null } {
-    const m = pmsetOut.match(/(\d+)%;\s*([a-z ]+?)(?:;|\s+present)/i);
-
-    if (!m) {
-        return { pct: null, state: null };
-    }
-
-    const pct = Number.parseInt(m[1], 10);
-
-    if (Number.isNaN(pct)) {
-        return { pct: null, state: null };
-    }
-
-    return { pct, state: m[2].trim() };
 }
 
 export function parseDfRoot(dfOut: string): { freeBytes: number | null; totalBytes: number | null } {
@@ -253,13 +238,9 @@ export async function collectHostMetrics(sources: HostSources = HOST_SOURCES): P
 }
 
 async function collectBattery(): Promise<{ pct: number | null; state: string | null }> {
-    const out = await runShell(["pmset", "-g", "batt"]);
-
-    if (out === null) {
-        return { pct: null, state: null };
-    }
-
-    return parseBattery(out);
+    const read = await readBatterySignal();
+    const battery = read.ok ? read.value.battery : null;
+    return { pct: battery?.percent ?? null, state: battery?.state.replace("-", " ") ?? null };
 }
 
 /** The root volume, from `statfs` (the same numbers `df -k /` prints); `df` only when `statfs` fails. */

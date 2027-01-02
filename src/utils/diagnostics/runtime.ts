@@ -1,5 +1,6 @@
-import { cpus, freemem, loadavg, release, totalmem } from "node:os";
+import { freemem, release, totalmem } from "node:os";
 import { listProcessesWithUsage } from "@genesiscz/utils/process/processes";
+import { readLoad } from "@genesiscz/utils/system/load";
 import { z } from "zod";
 
 const GB = 1024 ** 3;
@@ -36,8 +37,8 @@ export type RuntimeFacts = z.infer<typeof runtimeFactsSchema>;
 
 /** The shared hardware readers used by live triage and failure-time capture. */
 export function runtimeLoad() {
-    const [one, five, fifteen] = loadavg();
-    return { one, five, fifteen, cores: cpus().length };
+    const { one, five, fifteen, cores } = readLoad();
+    return { one, five, fifteen, cores };
 }
 
 export function runtimeMemory() {

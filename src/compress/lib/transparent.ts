@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
 import { existsSync, lstatSync } from "node:fs";
-import { loadavg } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 // lint-rules-ignore: compress intentionally reuses du's native read-only metadata walker instead of implementing a second filesystem scan.
 import { listCompressionFiles, listCompressionListing } from "@app/du/lib/engine";
@@ -21,6 +20,7 @@ import { requireDuration } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { getCloneId, getPrivateSize } from "@genesiscz/utils/macos/apfs";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
+import { readLoad as machineLoad } from "@genesiscz/utils/system/load";
 
 export interface TransparentOptions {
     root: string[];
@@ -130,7 +130,7 @@ export async function runTransparentPaths({
     options,
     apply,
     writer,
-    readLoad = () => loadavg()[0],
+    readLoad = () => machineLoad().one,
 }: {
     paths: string[];
     options: TransparentOptions;

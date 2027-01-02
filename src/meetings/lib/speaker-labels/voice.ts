@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { availableParallelism, loadavg } from "node:os";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { sha256FileAsync } from "@genesiscz/utils/fs/hash";
 import { logger } from "@genesiscz/utils/logger";
@@ -38,6 +38,7 @@ import {
 } from "@genesiscz/utils/meetings/voice-library";
 import { backgroundPrefix } from "@genesiscz/utils/process/priority";
 import { profiler } from "@genesiscz/utils/profile";
+import { readLoad } from "@genesiscz/utils/system/load";
 import { sameName } from "@genesiscz/utils/transcribe/speakers";
 import type { embedVoiceWindows, VoiceWindowEncoder, WindowEmbedding } from "../engine/embedding/encode";
 import type { LearningSupport } from "../engine/learning/profile-view";
@@ -117,7 +118,7 @@ async function freeCores(): Promise<VoiceFreeCores> {
     const busy = await measureCpuBusyPercent();
     return {
         performanceCores: readPerformanceCores() ?? Math.max(1, Math.floor(cores / 2)),
-        idleCores: busy === null ? Math.max(0, cores - (loadavg()[0] ?? 0)) : (cores * (100 - busy)) / 100,
+        idleCores: busy === null ? Math.max(0, cores - readLoad().one) : (cores * (100 - busy)) / 100,
     };
 }
 

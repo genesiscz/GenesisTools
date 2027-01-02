@@ -6,7 +6,6 @@ import * as os from "@genesiscz/utils/process/os";
 import {
     collectHostMetrics,
     type HostSources,
-    parseBattery,
     parseCpuIdlePct,
     parseDfRoot,
     parseMemoryFreePct,
@@ -29,12 +28,6 @@ Pages throttled:                              0.
 Pages wired down:                        781045.
 Pages purgeable:                          24103.
 Pages occupied by compressor:            2818240.`;
-
-const PMSET_BATTERY = `Now drawing from 'Battery Power'
- -InternalBattery-0 (id=22151267)\t93%; discharging; 1:42 remaining present: true`;
-
-const PMSET_NO_BATTERY = `Now drawing from 'AC Power'
- No batteries available`;
 
 const DF_OUT = `Filesystem     1024-blocks      Used Available Capacity iused     ifree %iused  Mounted on
 /dev/disk3s1s1   971350180  12165836  22515576    36%  455008 225155760    0%   /`;
@@ -67,16 +60,6 @@ describe("parseVmStat", () => {
     test("sums active + wired + compressed times page size", () => {
         const expected = (2287697 + 781045 + 2818240) * 16384;
         expect(parseVmStat(VMSTAT_OUT, 16384)).toEqual({ usedBytes: expected });
-    });
-});
-
-describe("parseBattery", () => {
-    test("parses percent and state for laptop", () => {
-        expect(parseBattery(PMSET_BATTERY)).toEqual({ pct: 93, state: "discharging" });
-    });
-
-    test("returns nulls when no battery", () => {
-        expect(parseBattery(PMSET_NO_BATTERY)).toEqual({ pct: null, state: null });
     });
 });
 

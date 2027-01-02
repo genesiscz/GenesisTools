@@ -4,13 +4,13 @@
 // daemon does not know: whether somebody sits at the Mac, how busy it is, and how old the last snapshot is.
 
 import { existsSync } from "node:fs";
-import { availableParallelism, loadavg } from "node:os";
 import { logger, out } from "@genesiscz/utils/logger";
 import { awayFromDesk, readDeskPresence } from "@genesiscz/utils/macos/desk-presence";
+import { readLoad } from "@genesiscz/utils/system/load";
 import { statePathFor } from "../index/build";
 import { getMeta, openIndexDbForRead } from "../index/db";
 import { refreshRoots } from "./growth";
-import { combinedAges, decideQuietRun, planRefresh, type RootAges } from "./quiet";
+import { combinedAges, decideQuietRun, planRefresh, quietLoad, type RootAges } from "./quiet";
 import { type GrowthRoot, growthRoots } from "./roots";
 
 const log = logger.child({ component: "du:growth:daemon" });
@@ -40,7 +40,7 @@ async function main(): Promise<void> {
     const ages = roots.map((root) => rootAges(root, now));
     const input = {
         away: awayFromDesk(await readDeskPresence(), IDLE_MINUTES, { unknown: "here" }),
-        loadPerCore: loadavg()[1] / availableParallelism(),
+        loadPerCore: quietLoad(readLoad()),
         ...combinedAges(ages),
     };
     const decision = decideQuietRun(input);
