@@ -278,8 +278,13 @@ describe("tools git worktree share --everywhere, one global hook", () => {
     test("--check tells an edit, a sparse checkout and a hidden change apart", async () => {
         const target = join(dirname(repo.dir), "share-check-worktree");
         const run = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: target, env: process.env });
+        // Files of its own: the test before this one, which adds a second file, runs on macOS only.
+        const [first, second] = ["check-first.txt", "check-second.txt"];
+        writeFileSync(join(repo.dir, first), "one\n");
+        writeFileSync(join(repo.dir, second), "two\n");
+        git("add", first, second);
+        git("commit", "-q", "-m", "two files");
         git("worktree", "add", "-q", "--detach", target);
-        const [first, second] = git("ls-files").split("\n");
         const clean = { edited: [], hidden: [], unmerged: [], sparse: 0, unchecked: [] };
         expect(await checkSharedSource(target, repo.dir)).toMatchObject(clean);
 
