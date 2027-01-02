@@ -391,7 +391,10 @@ extension EditorModel {
         layerFilesLook = Task { [weak self] in
             let gone = await Task.detached(priority: .utility) { Set(files.filter { !FileManager.default.fileExists(atPath: $0.value) }.keys) }.value
             guard let self, !Task.isCancelled, gone != lostLayers else { return }
+            let isBack = lostLayers.contains { files[$0] != nil && !gone.contains($0) }
             lostLayers = gone
+            // The movie was built without the file that is back.
+            if isBack { rebuild() }
         }
     }
 

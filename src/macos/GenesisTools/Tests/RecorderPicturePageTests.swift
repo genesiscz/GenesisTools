@@ -33,8 +33,10 @@ final class RecorderPicturePageTests: XCTestCase {
         XCTAssertEqual(desk.lost.map(\.id), ["gone"])
         XCTAssertEqual(desk.lost.first?.name, "gone.png")
         try Data().write(to: folder.appendingPathComponent("gone.png"))
+        let built = model.renderID
         desk.lookForFiles()
         try await until("the file that is back") { desk.lost.isEmpty }
+        XCTAssertNotEqual(model.renderID, built, "the movie is built again, now with the file")
     }
 
     // MARK: Places
