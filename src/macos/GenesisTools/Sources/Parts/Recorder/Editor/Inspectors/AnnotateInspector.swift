@@ -289,7 +289,8 @@ struct ShapeValues: View {
     @Bindable var model: EditorModel
     let shape: EditProject.Shape
     let name: String
-    private static let colors = [("#FF3B30", "Red"), ("#FFCC00", "Yellow"), ("#34C759", "Green"), ("#0A84FF", "Blue"), ("#FFFFFF", "White")]
+    static let colors = [("#FF3B30", "Red"), ("#FFCC00", "Yellow"), ("#34C759", "Green"), ("#0A84FF", "Blue"), ("#FFFFFF", "White")]
+    static let ways: [GenSegmentedTabs<EditProject.ShapeAppear>.Item] = [.init(.draw, "Draws on"), .init(.fade, "Fades in"), .init(.none, "At once")]
 
     /// "Box 2": a kind with more than one gets numbers in time order.
     static func name(_ shape: EditProject.Shape, number: Int?) -> String { shape.kind.rawValue.capitalized + (number.map { " \($0)" } ?? "") }
@@ -319,8 +320,7 @@ struct ShapeValues: View {
         // The kit's segmented control, as every other choice in the inspector: the native one drew grey in a
         // window that is not key and looked unlike its neighbours.
         GenSegmentedTabs("How the \(name.lowercased()) appears",
-                         items: [.init(EditProject.ShapeAppear.draw, "Draws on"), .init(EditProject.ShapeAppear.fade, "Fades in"),
-                                 .init(EditProject.ShapeAppear.none, "At once")],
+                         items: Self.ways,
                          selection: Binding(get: { shape.appear ?? .draw }, set: { value in
                              model.updateShape(shape.id) { $0.appear = value == .draw ? nil : value }
                          }),

@@ -133,10 +133,11 @@ public struct InspectorSlider: View {
 
     public var body: some View {
         let _ = RenderProbe.hit("kit.inspectorSlider")
-        if skin.look == .cutout, title.count <= 17, aside == nil {
+        if skin.look == .cutout, title.count <= (aside == nil ? 17 : 12) {
             HStack(spacing: 10) {
                 name.frame(minWidth: 86, alignment: .leading)
                 helped
+                if let aside { other(aside) }
                 field
             }
             .frame(minHeight: 29)
@@ -146,7 +147,7 @@ public struct InspectorSlider: View {
                 HStack(spacing: 8) {
                     if skin.look == .cutout { name } else { InspectorLabel(text: title) }
                     Spacer(minLength: 0)
-                    if let aside { Text(verbatim: aside).font(.system(size: 12, design: skin.letters).monospacedDigit()).foregroundStyle(skin.colors.dim).lineLimit(1) }
+                    if let aside { other(aside) }
                     field
                 }
                 helped
@@ -155,6 +156,10 @@ public struct InspectorSlider: View {
     }
 
     private var name: some View { Text(verbatim: title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(skin.colors.dim).lineLimit(1) }
+
+    private func other(_ aside: String) -> some View {
+        Text(verbatim: aside).font(.system(size: 12, design: skin.letters).monospacedDigit()).foregroundStyle(skin.colors.dim).lineLimit(1).fixedSize()
+    }
 
     private var field: some View {
         InspectorNumberField(spoken ?? title, number).fontWeight(.bold).fontDesign(skin.letters).foregroundStyle(skin.colors.text).disabled(isOff)

@@ -108,7 +108,7 @@ struct PrivateDataSection: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Hide a text everywhere")
             HStack(spacing: 6) {
-                PageField("Words on the screen", text: $phrase, identifier: "recorder.hide.textField") { hideText() }
+                PageField("Words on the screen", text: $phrase, identifier: "recorder.hide.textField", onSubmit: { hideText() })
                 PageKey("Hide", tooltip: "Finds every place the words show (OCR on this Mac) and blurs each one while it shows; the blur follows a scroll",
                         identifier: "recorder.hide.textButton") { hideText() }
                     .disabled(busy || phrase.trimmingCharacters(in: .whitespaces).isEmpty)

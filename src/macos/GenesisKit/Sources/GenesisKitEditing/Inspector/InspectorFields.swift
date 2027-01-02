@@ -143,6 +143,7 @@ public struct InspectorColors: View {
     let settle: (String) -> Void
     @State private var own = Color.white
     @State private var hand = ColorHand()
+    @Environment(\.editorSkin) private var skin
 
     /// Each option's id is its colour, "#FFD60A".
     public init(value: String?, colors: [InspectorRow.Choice.Option], move: @escaping (String) -> Void = { _ in },
@@ -155,6 +156,32 @@ public struct InspectorColors: View {
 
     public var body: some View {
         let _ = RenderProbe.hit("kit.inspectorColors")
+        Group { if skin.look == .cutout { squares } else { circles } }
+            .onDisappear { hand.pause.now() }
+    }
+
+    /// The colours as on the page of a text: squares, and at the end the way to every other one.
+    private var squares: some View {
+        let value = value?.uppercased(), isOwn = value.map { value in !colors.contains { $0.id.uppercased() == value } } ?? false
+        return HStack(spacing: 5) {
+            ForEach(colors) { color in
+                let isPicked = value == color.id.uppercased()
+                Button { hand.clicked(color.id, settle: settle) } label: { LookSwatch(color: color.id, isOn: isPicked) }
+                    .buttonStyle(.genHoverPlain()).instantTooltip(color.title).accessibilityLabel(color.title).accessibilityAddTraits(isPicked ? .isSelected : [])
+            }
+            if isOwn { LookSwatch(color: value, isOn: true).accessibilityLabel("Your colour") }
+            Button {
+                LookColorPanel.shared.open(value) { hex in
+                    move(hex)
+                    hand.stepped(hex, settle: settle)
+                }
+            } label: { LookRainbow() }
+                .buttonStyle(.genHoverPlain()).instantTooltip("Another colour").accessibilityLabel("Another colour")
+        }
+        .frame(height: 28)
+    }
+
+    private var circles: some View {
         HStack(spacing: 6) {
             ForEach(colors) { color in
                 let isPicked = value?.uppercased() == color.id.uppercased()
@@ -176,7 +203,6 @@ public struct InspectorColors: View {
                 .labelsHidden()
                 .instantTooltip("Another colour")
         }
-        .onDisappear { hand.pause.now() }
     }
 
     /// The colour panel sends every step of the hand; the last one counts.
