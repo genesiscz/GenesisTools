@@ -6,9 +6,11 @@ import { heavyTurn } from "@genesiscz/utils/process/heavy-turn";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
 import { brokenStretch, brokenWords } from "./caption-broken";
+import { mendedWords } from "./caption-mend";
 import type { Clip } from "./clip";
 import { transcribeArgs } from "./clip-words";
-import { cleanTranscript, isHeard } from "./heard-words";
+import { hearSkipped, skippedParts } from "./hear-skipped";
+import { cleanTranscript, isHeard, type SpokenLine } from "./heard-words";
 import { readJsonFile } from "./json-file";
 import { transcriptPathFor } from "./paths";
 import { plainLength } from "./plain-length";
@@ -52,7 +54,7 @@ export function heldBack({
 }): HeldBack | null {
     const stretch = brokenStretch(words);
 
-    if (!stretch || isHeard(movie)) {
+    if (!stretch || isHeard(movie) || existsSync(sitePathOf(movie))) {
         return null;
     }
 
@@ -92,7 +94,7 @@ export function wordsState({
         return null;
     }
 
-    const heard = isHeard(movie) || existsSync(heardPathOf(movie));
+    const heard = isHeard(movie) || [heardPathOf(movie), sitePathOf(movie)].some((file) => existsSync(file));
     const site = source ? SITE_NAMES[source.site] : "the site";
     return {
         ...stretch,
@@ -104,8 +106,30 @@ export function wordsState({
 }
 
 const textsSchema = z.object({
-    segments: z.array(z.object({ text: z.string(), words: z.array(z.object({ word: z.string() })).optional() })),
+    segments: z.array(
+        z.object({
+            text: z.string(),
+            start: z.number(),
+            words: z.array(z.object({ word: z.string(), start: z.number() })).optional(),
+        })
+    ),
 });
+const linesSchema = z.object({
+    segments: z.array(z.object({ text: z.string(), start: z.number(), end: z.number() })),
+});
+
+const linesIn = (path: string): SpokenLine[] => readJsonFile(path, linesSchema)?.segments ?? [];
+
+/** When each word starts. A line without times for its words counts from its own start. */
+const wordStartsIn = (path: string): number[] =>
+    (readJsonFile(path, textsSchema)?.segments ?? []).flatMap(
+        ({ text, start, words }) =>
+            words?.map((word) => word.start) ??
+            text
+                .split(/\s+/u)
+                .filter(Boolean)
+                .map(() => start)
+    );
 
 function wordsIn(path: string): string[] {
     return (readJsonFile(path, textsSchema)?.segments ?? [])
@@ -125,16 +149,19 @@ export const sitePathOf = (movie: string) => transcriptPathFor(movie).replace(/\
 export const heardPathOf = (movie: string) => transcriptPathFor(movie).replace(/\.json$/u, ".heard.json");
 
 export interface HeardAgain {
-    /** Which words the captions have now. */
-    taken: "heard" | "site";
+    /** Which words the captions have now. Mended: the ones of the site, and the broken ones as the model heard them. */
+    taken: "mended" | "heard" | "site";
     siteBroken: number;
     heardBroken: number;
+    /** How many words of the site were repaired or taken out. */
+    mended: number;
     /** Where the words that were not taken are kept. */
     keptAt: string;
 }
 
 /**
- * Transcribes the movie into a file of its own. Only a person's yes starts it, which the caller asks for.
+ * Transcribes the movie into a file of its own, and a part that the model skipped once more alone. Only a person's yes
+ * starts it, which the caller asks for.
  * `run` is the transcription, which a test replaces.
  */
 export async function hearAgain({
@@ -143,24 +170,103 @@ export async function hearAgain({
     language,
     load,
     run = (args) => heavyTurn("Clips hears a clip again", () => execToolInteractive(args)),
+    cut,
 }: {
     movie: string;
     durationSec: number;
     language: string | null;
     load?: Parameters<typeof transcribeArgs>[2];
     run?: (args: string[]) => Promise<{ success: boolean }>;
+    cut?: Parameters<typeof hearSkipped>[0]["cut"];
 }): Promise<HeardAgain> {
     const own = transcriptPathFor(movie);
     const heard = heardPathOf(movie);
-    const args = transcribeArgs(movie, language, load).map((arg) => (arg === own ? heard : arg));
-    const result = await run(args);
+    const transcribe = async (sound: string, soundSec: number, to: string) => {
+        const args = transcribeArgs(movie, language, load).map((arg) =>
+            arg === own ? to : arg === movie ? sound : arg
+        );
+        const result = await run(args);
 
-    if (!result.success || !existsSync(heard)) {
-        throw new Error("The transcription failed; the captions are as they were");
+        if (!result.success || !existsSync(to)) {
+            throw new Error("The transcription failed; the captions are as they were");
+        }
+
+        cleanTranscript(movie, soundSec, to);
+        return linesIn(to);
+    };
+    const lines = await transcribe(movie, durationSec, heard);
+    const site = existsSync(sitePathOf(movie)) ? sitePathOf(movie) : own;
+    const parts = skippedParts({ siteStarts: wordStartsIn(site), heard: lines, durationSec });
+
+    if (parts.length > 0) {
+        const partPath = heard.replace(/\.json$/u, ".part.json");
+        const whole = await hearSkipped({
+            movie,
+            parts,
+            lines,
+            soundPath: heard.replace(/\.json$/u, ".part.wav"),
+            hear: (sound, soundSec) => transcribe(sound, soundSec, partPath),
+            cut,
+        });
+        rmSync(partPath, { force: true });
+        atomicWriteFileSync(
+            heard,
+            `${SafeJSON.stringify({ heard: true, text: whole.map(({ text }) => text).join(" "), segments: whole }, null, 2)}\n`
+        );
     }
 
-    cleanTranscript(movie, durationSec, heard);
     return takeBetter(movie);
+}
+
+const siteFileSchema = z
+    .object({
+        segments: z.array(
+            z
+                .object({
+                    text: z.string(),
+                    words: z.array(z.object({ word: z.string(), end: z.number() }).passthrough()).optional(),
+                })
+                .passthrough()
+        ),
+    })
+    .passthrough();
+
+/** The transcript of the site with its words repaired. The time of a word that is taken out goes to the one before it. */
+function writeMended(site: string, own: string, mended: readonly (string | null)[]): void {
+    const file = readJsonFile(site, siteFileSchema);
+
+    if (!file) {
+        return;
+    }
+
+    let at = 0;
+    const segments = file.segments.map(({ text, words, ...line }) => {
+        if (!words) {
+            const said = text
+                .split(/\s+/u)
+                .filter(Boolean)
+                .flatMap(() => mended[at++] ?? []);
+            return { ...line, text: said.join(" ") };
+        }
+
+        const kept: typeof words = [];
+
+        for (const word of words) {
+            const now = mended[at++];
+            const last = kept.at(-1);
+
+            if (now) {
+                kept.push({ ...word, word: now });
+            } else if (last) {
+                last.end = word.end;
+            }
+        }
+
+        return { ...line, text: kept.map(({ word }) => word).join(" "), words: kept };
+    });
+    const said = segments.filter(({ text }) => text !== "");
+    const whole = { ...file, text: said.map(({ text }) => text).join(" "), segments: said };
+    atomicWriteFileSync(own, `${SafeJSON.stringify(whole, null, 2)}\n`);
 }
 
 /** Puts the better of the two into the transcript of the movie, and keeps the other one beside it. */
@@ -169,16 +275,30 @@ export function takeBetter(movie: string): HeardAgain {
     const heard = heardPathOf(movie);
     const site = existsSync(sitePathOf(movie)) ? sitePathOf(movie) : own;
     const [siteWords, heardWords] = [wordsIn(site), wordsIn(heard)];
-    const counts = { siteBroken: brokenWords(siteWords).length, heardBroken: brokenWords(heardWords).length };
+    const counts = {
+        siteBroken: brokenWords(siteWords).length,
+        heardBroken: brokenWords(heardWords).length,
+        mended: 0,
+    };
+    const keepSite = () => {
+        if (!existsSync(sitePathOf(movie))) {
+            copyFileSync(own, sitePathOf(movie));
+        }
+    };
+    const mended = mendedWords(siteWords, heardWords);
+    const repaired = mended ? siteWords.filter((word, index) => mended[index] !== word).length : 0;
+
+    if (mended && repaired > 0) {
+        keepSite();
+        writeMended(site, own, mended);
+        return { taken: "mended", ...counts, mended: repaired, keptAt: sitePathOf(movie) };
+    }
 
     if (!heardIsBetter(siteWords, heardWords)) {
         return { taken: "site", ...counts, keptAt: heard };
     }
 
-    if (!existsSync(sitePathOf(movie))) {
-        copyFileSync(own, sitePathOf(movie));
-    }
-
+    keepSite();
     const text = readJsonFile(heard, z.object({}).passthrough());
     atomicWriteFileSync(own, `${SafeJSON.stringify({ ...text, heard: true }, null, 2)}\n`);
     rmSync(heard, { force: true });

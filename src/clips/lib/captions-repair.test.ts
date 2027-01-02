@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { brokenStretch, brokenWords } from "./caption-broken";
 import { groupWords } from "./caption-cards";
-import { heardIsBetter } from "./caption-hear";
+import { hearAgain, heardIsBetter } from "./caption-hear";
+import { mendedWords } from "./caption-mend";
 import { glueNumbers, HARD_SPACE } from "./caption-numbers";
 import { captionsReplaced } from "./captions-standing";
 import { propose } from "./director";
+import { skippedParts, withPart } from "./hear-skipped";
+import { transcriptPathFor } from "./paths";
 import { takenBy } from "./place-text";
 import { contextWith, factsWith, heads, of, speech } from "./test-facts";
 
@@ -94,4 +101,72 @@ test("heard words are taken when they say as much and break less", () => {
     const site = words("č se stalo j ho ky obraňoval");
     expect(heardIsBetter(site, words("co se stalo já ho taky obraňoval"))).toBe(true);
     expect(heardIsBetter(site, words("co se"))).toBe(false);
+});
+
+test("only the broken words of the site come from the model, and its invented ones do not", () => {
+    const site = words(
+        "Já js zelený policajt a právě taz nechápem č se stalo, aby si nedal k a ky obraňoval pasce. Já jsem byl"
+    );
+    const heard = words(
+        "Já jsem zelený policáď a právě teraz nechám čo se stalo aby si nedal kvip a obráňoval pástce Já jsem byl"
+    );
+    expect(
+        mendedWords(site, heard)
+            ?.map((word) => word ?? "-")
+            .join(" ")
+    ).toBe(
+        "Já jsem zelený policajt a právě teraz nechápem čo se stalo, aby si nedal - a - obraňoval pasce. Já jsem byl"
+    );
+    expect(mendedWords(words("Js tady, že?"), words("jo jsem tady že jsem"))).toEqual(["Jsem", "tady,", "že?"]);
+    expect(mendedWords(site, words("úplně jiná řeč o něčem jiném než tamto všechno"))).toBeNull();
+});
+
+test("a part is skipped only where the site has words, and it replaces less than it says", () => {
+    const everySecond = Array.from({ length: 50 }, (_, index) => index);
+    const late = [{ text: "a hej", start: 24, end: 26 }];
+    expect(skippedParts({ siteStarts: everySecond, heard: late, durationSec: 28 })).toEqual([{ from: 0, to: 26 }]);
+    expect(skippedParts({ siteStarts: everySecond, heard: late, durationSec: 40 })).toEqual([
+        { from: 0, to: 26 },
+        { from: 26, to: 40 },
+    ]);
+    expect(skippedParts({ siteStarts: [25, 26, 27, 28], heard: late, durationSec: 28 })).toEqual([]);
+
+    const part = { from: 10, to: 20 };
+    const said = [{ text: "jedna dva tři", start: 1, end: 30 }];
+    expect(withPart([{ text: "jedna", start: 12, end: 14 }], part, said)).toEqual([{ ...said[0], start: 11, end: 20 }]);
+    expect(withPart([{ text: "jedna dva tři", start: 12, end: 14 }], part, said)[0]?.start).toBe(12);
+});
+
+test("a clip that is heard again hears the skipped start alone, and nothing of the work stays behind", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "clips-hear-"));
+    const movie = join(folder, "movie.mp4");
+    const line = (text: string, start: number, end: number) => ({ text, start, end });
+    const save = (path: string, segments: unknown[]) => writeFileSync(path, SafeJSON.stringify({ segments }));
+    save(transcriptPathFor(movie), [line("já js j č h ky ten zelený policajt", 0, 20), line("hej to je js", 24, 28)]);
+    const asked: string[] = [];
+    const cuts: unknown[] = [];
+
+    const heard = await hearAgain({
+        movie,
+        durationSec: 28,
+        language: "cs",
+        cut: async (_movie, part) => cuts.push(part),
+        run: async (args) => {
+            asked.push(args[1]);
+            const isWhole = args[1] === movie;
+            const lines = isWhole
+                ? [line("Hej, to je ono.", 24, 28)]
+                : [line("Já jsem ten zelený policajt.", 0, 20), line("Hej, to je ono.", 24, 40)];
+            save(args[args.indexOf("--output") + 1], lines);
+            return { success: true };
+        },
+    });
+
+    expect(heard).toMatchObject({ taken: "mended", siteBroken: 6, mended: 6 });
+    expect(cuts).toEqual([{ from: 0, to: 28 }]);
+    expect(asked).toHaveLength(2);
+    const now = SafeJSON.parse(readFileSync(transcriptPathFor(movie), "utf8"), { strict: true });
+    expect(now.text).toBe("Já jsem ten zelený policajt. Hej, to je ono.");
+    expect(now.segments.at(-1)).toEqual(line("Hej, to je ono.", 24, 28));
+    expect(asked.slice(1).some((sound) => existsSync(sound))).toBe(false);
 });

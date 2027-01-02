@@ -93,10 +93,11 @@ async function hear(id: string, { yes, json }: { yes?: boolean; json?: boolean }
         return;
     }
 
-    const took =
-        heard.taken === "heard"
-            ? "The captions have the words that this Mac heard now. Read them, then accept the captions again."
-            : "The words of the site are better, so the captions keep them.";
+    const took = {
+        mended: `${heard.mended} broken words of the captions are repaired. Read them, then accept the captions again.`,
+        heard: "The captions have the words that this Mac heard now. Read them, then accept the captions again.",
+        site: "The words of the site are better, so the captions keep them.",
+    }[heard.taken];
     out.println(
         `${took}\nBroken words: ${heard.siteBroken} from the site, ${heard.heardBroken} heard. The other words are at ${heard.keptAt}`
     );
