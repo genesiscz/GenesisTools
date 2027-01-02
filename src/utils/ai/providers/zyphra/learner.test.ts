@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -220,6 +220,8 @@ describe("speaking with ZONOS3-Small", () => {
         expect(requests).toMatchObject([{ model: "zyphra/ZONOS3-Small", characters: 2 }]);
         expect(requests[0]?.failed).toBeUndefined();
         expect(sent()).toMatchObject({ text_norm: "en_us" });
+        await speaker.synthesize("Hi", { language: "en", textNormalization: false });
+        expect(sent()).toMatchObject({ text_norm: null });
     });
 
     test("every request has a deadline, and one whose time ran out is not sent again", async () => {
@@ -229,6 +231,30 @@ describe("speaking with ZONOS3-Small", () => {
         await expect(speaker.synthesize("Ahoj")).rejects.toThrow("timed out");
         expect(lines()).toEqual([SPEAK]);
         expect(asked[0]?.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    test("a request whose time ran out while its refusal was read is not sent again", async () => {
+        const deadline = new AbortController();
+        const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+        answers[SPEAK] = () =>
+            new Response(
+                new ReadableStream({
+                    pull(body) {
+                        const reason = new DOMException("The operation timed out.", "TimeoutError");
+                        deadline.abort(reason);
+                        body.error(reason);
+                    },
+                }),
+                { status: 500 }
+            );
+
+        try {
+            await expect(speaker.synthesize("Ahoj")).rejects.toThrow("timed out");
+        } finally {
+            timeout.mockRestore();
+        }
+
+        expect(lines()).toEqual([SPEAK]);
     });
 
     test.each([
