@@ -71,11 +71,13 @@ import {
     addMediaLayer,
     CAMERA_LAYER_ID,
     editMediaLayer,
+    LAYER_FILE_KINDS,
     layerOrderOf,
     layerStackSchema,
     layersForSave,
     mediaLayerSchema,
     moveLayer,
+    withPieces,
 } from "./layers";
 import {
     applyCard,
@@ -1286,15 +1288,20 @@ function withoutJoinSound<T extends { joinSound?: "cut" }>(clip: T): T {
 
 /** Splits every clip that holds `sourceUs` strictly inside it; a point near a clip edge changes nothing. */
 export function splitAt(project: EditProject, sourceUs: number): EditProject {
-    const clips = project.clips.flatMap((clip) =>
-        sourceUs - clip.fromUs >= MINIMUM_CLIP_US && clip.toUs - sourceUs >= MINIMUM_CLIP_US
-            ? [
-                  { ...clip, toUs: sourceUs },
-                  { ...withoutJoinSound(clip), id: newId("c"), fromUs: sourceUs },
-              ]
-            : [clip]
-    );
-    return { ...project, clips };
+    const from = new Map<string, string>();
+    const clips = project.clips.flatMap((clip) => {
+        if (sourceUs - clip.fromUs < MINIMUM_CLIP_US || clip.toUs - sourceUs < MINIMUM_CLIP_US) {
+            return [clip];
+        }
+
+        const id = newId("c");
+        from.set(id, clip.id);
+        return [
+            { ...clip, toUs: sourceUs },
+            { ...withoutJoinSound(clip), id, fromUs: sourceUs },
+        ];
+    });
+    return withPieces({ ...project, clips }, from);
 }
 
 /**
@@ -1313,6 +1320,7 @@ export function cutRange(
     const startsAtOnce = (clip: EditClip): EditClip => (words ? { ...clip, joinSound: "cut" } : clip);
     // The cut took the end of what played before, so the next piece starts right after it.
     let tookTheEnd = false;
+    const from = new Map<string, string>();
     const clips = project.clips.flatMap((clip) => {
         if (clip.toUs <= fromUs || clip.fromUs >= toUs) {
             const next = tookTheEnd ? startsAtOnce(clip) : clip;
@@ -1330,8 +1338,12 @@ export function cutRange(
             pieces.push(tookTheEnd ? startsAtOnce(before) : before);
         }
 
-        if (keepsAfter) {
-            pieces.push(startsAtOnce(keepsBefore ? { ...withoutJoinSound(after), id: newId("c") } : after));
+        if (keepsAfter && keepsBefore) {
+            const id = newId("c");
+            from.set(id, clip.id);
+            pieces.push(startsAtOnce({ ...withoutJoinSound(after), id }));
+        } else if (keepsAfter) {
+            pieces.push(startsAtOnce(after));
         }
 
         tookTheEnd = !keepsAfter;
@@ -1342,7 +1354,7 @@ export function cutRange(
         throw new RangeError("that cut removes the whole movie; keep at least one part");
     }
 
-    return { ...project, clips };
+    return withPieces({ ...project, clips }, from);
 }
 
 /** Keeps only a source range (a trim of both ends). */
@@ -2539,6 +2551,7 @@ const REDACT_STYLE_OPTIONS = [
 /** The keys of a zoom as an op names them: `at` in source seconds. */
 const zoomTrackOp = z.array(zoomKeySchema.extend({ at: sourceTimeSchema }).strict()).max(ZOOM_TRACK_MAX);
 const layerFields = mediaLayerSchema.shape;
+const layerFileKind = z.enum(LAYER_FILE_KINDS);
 const layerPlacement = {
     startUs: layerFields.startUs.optional(),
     endUs: layerFields.endUs.optional(),
@@ -3379,7 +3392,7 @@ export const editOpSchema = z.discriminatedUnion("op", [
     z
         .object({
             op: z.literal("layerAdd"),
-            kind: layerFields.kind,
+            kind: layerFileKind,
             file: layerFields.file.optional(),
             source: layerFields.source,
             crop: layerFields.crop,
@@ -3405,7 +3418,7 @@ export const editOpSchema = z.discriminatedUnion("op", [
             /** Replace File: the layer's new source (a bare name is beside the source movie); it keeps its id and place. */
             file: layerFields.file.optional(),
             /** The new source's kind, when Replace File changes an image to a video or back. */
-            kind: layerFields.kind.optional(),
+            kind: layerFileKind.optional(),
             ...layerPlacement,
             // The camera width is measured against the canvas, so a small bubble on a wide canvas can be below 0.05.
             width: z.number().positive().max(1).optional(),

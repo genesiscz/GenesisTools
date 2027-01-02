@@ -3,7 +3,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
 
-/// The person of the edit's movie, as `tools clips scan --matte` cut them out (Parts/Clips/Sensors/MatteSensor.swift):
+/// The person of the edit's movie, as `tools clips scan --matte` cut them out (GenesisKitVideo/MatteSensor.swift):
 /// a grey movie beside the clip, white where the person is, and a JSON that says which part of the picture each stretch
 /// of it shows. The renderer only composes it, so the preview and the export show the same and no model runs here.
 final class PersonMatte: Sendable {

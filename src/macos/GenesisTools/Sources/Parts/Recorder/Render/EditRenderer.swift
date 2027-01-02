@@ -170,6 +170,8 @@ final class ZoomState: @unchecked Sendable {
         /// How fast the part plays that this frame is in.
         var speed = 1.0
         var layers: [EditProject.LayerRef] = []
+        /// How much of the clip that plays is over, and how long it plays.
+        var clip: (share: Double, seconds: Double)?
         var camera: EditProject.Camera?
         var outUs: Int64 = 0
         // R4 10 progress bar
@@ -263,7 +265,9 @@ final class ZoomState: @unchecked Sendable {
         // R4 overlays (fx-overlay)
         look.sourceUs = sourceUs
         look.speed = Self.speed(atSourceUs: sourceUs, placed: TimelineMap.placed(project))
-        look.layers = layers
+        let playing = TimelineMap.clip(atOutput: outUs, in: project)
+        look.layers = EditProject.layers(layers, inClip: playing?.clip.id)
+        look.clip = playing.map { (min(1, Double(outUs - $0.outStartUs) / Double(max(1, $0.clip.outputDurationUs))), Double($0.clip.outputDurationUs) / 1_000_000) }
         look.camera = project.camera
         look.outUs = outUs
         look.progress = project.progress.flatMap { ProgressMark.at(outUs: outUs, project: project, recorded: recordedMarkers, settings: $0) }
@@ -1312,6 +1316,11 @@ struct EditRenderer {
             }
             // What stands behind the person, then the layers under the texts. The person is cut out of the finished canvas,
             // so the mask takes the same way there as the picture. In a crossfade it is the mask of the live side.
+            let onCanvas = look.layers.contains { if case let .media(layer) = $0 { layer.on == .picture } else { false } }
+                ? Looks.sourceToCanvas(view: view, frame: pictureFrame, picture: picture, canvas: size, coverFocus: look.coverFocus, kept: look.kept,
+                                       tilt: look.tilt, canvasView: look.canvasView)
+                : nil
+            let moment = DrawnLayer.Moment(clip: look.clip, onCanvas: onCanvas.map { map in { map.point($0) } })
             let depth = { (wanted: EditProject.MediaLayer.Depth) in
                 look.layers.compactMap { layer -> EditProject.MediaLayer? in
                     guard case let .media(layer) = layer, layer.behind == wanted, !layer.hidden, layer.opacity > 0,
@@ -1354,7 +1363,7 @@ struct EditRenderer {
                 let front = result.cropped(to: bounds)
                 var drawn = front
                 for layer in behindLayers where layer.source != .movie {
-                    drawn = media.draw(layer, at: look.sourceUs, on: drawn, canvas: size)
+                    drawn = media.draw(layer, at: look.sourceUs, on: drawn, canvas: size, moment: moment)
                 }
                 for text in behindTexts {
                     drawn = (text.card.map { Looks.drawCard(text.note, scene: $0, ink: zoom.cardInk, on: drawn, size: size) }
@@ -1364,7 +1373,7 @@ struct EditRenderer {
                 result = person.map { MatteLook.inFront(of: drawn, picture: front, person: $0) } ?? drawn
             }
             for layer in depth(.texts) where layer.source != .movie {
-                result = media.draw(layer, at: look.sourceUs, on: result, canvas: size)
+                result = media.draw(layer, at: look.sourceUs, on: result, canvas: size, moment: moment)
             }
             var captionUsed: CGFloat = 0
             if let caption = look.caption {
@@ -1409,7 +1418,7 @@ struct EditRenderer {
                 case let .media(layer) where layer.source == .movie || layer.behind != nil:
                     continue
                 case let .media(layer):
-                    result = media.draw(layer, at: look.sourceUs, on: result, canvas: size)
+                    result = media.draw(layer, at: look.sourceUs, on: result, canvas: size, moment: moment)
                 }
             }
             if let cursor {

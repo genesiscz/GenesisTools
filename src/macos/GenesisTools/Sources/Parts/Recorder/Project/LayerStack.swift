@@ -5,7 +5,11 @@ extension EditProject {
     static let cameraLayerID = "camera"
 
     struct MediaLayer: Codable, Equatable, Identifiable {
-        enum Kind: String, Codable { case image, video }
+        /// `.drawing`: curves, outlines and texts with values over time (GenesisKitEditing/Drawing), which the tool that
+        /// measured them wrote. No operation makes one.
+        enum Kind: String, Codable { case image, video, drawing }
+        /// `.picture`: the outlines of a drawing are places of the movie's picture and go with its zoom, frame and crop.
+        enum Ground: String, Codable { case picture }
         /// `.movie`: the edit's own movie at the frame that plays; `file` then only names it.
         enum Source: String, Codable { case movie }
         /// `.texts`: under the captions and the texts. `.person`: there too, and the person of the movie stands in front
@@ -73,6 +77,10 @@ extension EditProject {
         var soft: Double?
         /// 0...1: how dark the soft shadow under it is, in the shape of what is seen.
         var shadow: Double?
+        /// Only with kind `.drawing`; nil is the canvas.
+        var on: Ground?
+        /// The ids of the clips that it shows in, for a part of the movie that plays twice; nil shows it in every clip.
+        var clips: [String]?
         /// Its places over time, in time order; it wins over the place, the width and the crop, and over the opacity and the
         /// turn where its keys say them.
         var track: [Key]?
@@ -104,6 +112,14 @@ extension EditProject {
             case .camera: "Camera"
             case let .media(layer): layer.displayName
             }
+        }
+    }
+
+    /// The layers of one clip, from the back to the front.
+    static func layers(_ order: [LayerRef], inClip clip: String?) -> [LayerRef] {
+        order.filter { layer in
+            guard case let .media(media) = layer, let only = media.clips else { return true }
+            return clip.map(only.contains) ?? false
         }
     }
 
@@ -217,6 +233,8 @@ extension EditProject.MediaLayer {
         corner = try c.decodeIfPresent(Double.self, forKey: .corner)
         soft = try c.decodeIfPresent(Double.self, forKey: .soft)
         shadow = try c.decodeIfPresent(Double.self, forKey: .shadow)
+        on = try c.decodeIfPresent(Ground.self, forKey: .on)
+        clips = try c.decodeIfPresent([String].self, forKey: .clips)
         track = try c.decodeIfPresent([Key].self, forKey: .track)
     }
 }

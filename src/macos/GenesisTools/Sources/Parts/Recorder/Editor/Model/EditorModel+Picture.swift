@@ -19,7 +19,7 @@ extension EditorModel {
     }
 
     func readShape(of layer: EditProject.MediaLayer) async {
-        guard layer.source != .movie, fileShapes[layer.file] == nil else { return }
+        guard layer.source != .movie, layer.kind != .drawing, fileShapes[layer.file] == nil else { return }
         let url = URL(fileURLWithPath: layer.file, relativeTo: URL(fileURLWithPath: project.source.video).deletingLastPathComponent())
         let span = HubPerf.begin("recorder.editor.layerShape", "\(layer.kind.rawValue) \(layer.id)")
         defer { span.end() }
@@ -40,6 +40,9 @@ extension EditorModel {
                   let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
             let size = EditRenderer.displaySize(natural, transform: transform)
             return size.width > 0 && size.height > 0 ? size.width / size.height : nil
+        case .drawing:
+            // It covers the canvas, so as a thing to click it would take every click from what lies under it.
+            return nil
         }
     }
 

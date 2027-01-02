@@ -32,6 +32,19 @@ final class RecorderLayersTests: XCTestCase {
         }
     }
 
+    func testALayerOfSingleClipsHasItsBlockOnlyThere() throws {
+        var edit = try project(oldEdit())
+        edit.clips = [.init(id: "plays", fromUs: 0, toUs: 500_000), .init(id: "again", fromUs: 0, toUs: 500_000)]
+        var card = EditProject.MediaLayer(id: "card", kind: .drawing, file: "card.drawing.json", startUs: 0, endUs: 500_000)
+        let spans = { (layer: EditProject.MediaLayer) in
+            edit.layers = .init(media: [layer])
+            return EditorLayerRow.rows(in: edit, clips: TimelineMap.placed(edit)).first { $0.id == "card" }?.spans
+        }
+        XCTAssertEqual(spans(card), [0..<500_000, 500_000..<1_000_000], "a layer of every clip")
+        card.clips = ["again"]
+        XCTAssertEqual(spans(card), [500_000..<1_000_000])
+    }
+
     func testStackOrderAndMovesMatchEverySharedCase() throws {
         struct Row: Decodable {
             struct Ref: Decodable { let id: String; let kind: String }
