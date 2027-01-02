@@ -128,6 +128,8 @@ struct EffectLaneView: View {
                 .contentShape(Rectangle())
                 .gesture(addGesture)
                 .contextMenu { laneMenu() }
+                // The ground of a lane with items says nothing, and the name of the lane has the same menu.
+                .accessibilityHidden(!lane.items.isEmpty)
                 .offset(x: scale.inset)
             if let dragStart, let dragNow {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -368,8 +370,10 @@ struct EffectSegment: View {
         if size.width > 24 {
             if let zoom {
                 KeyedDots(model: model, thing: zoom, id: id, scale: scale, from: from, size: size, choose: { model.selectEffect(item, seek: false) }) { change in model.updateZoom(id, change) }
+                    .contextMenu { menu() }
             } else if item.kind == .text, let note = model.project.texts?.first(where: { $0.id == id }) {
                 KeyedDots(model: model, thing: note, id: id, scale: scale, from: from, size: size, choose: { model.selectEffect(item, seek: false) }) { change in model.updateText(id, change) }
+                    .contextMenu { menu() }
             }
         }
     }
@@ -401,8 +405,9 @@ struct EffectSegment: View {
                 // A tap gesture alone gives the element no AXPress, so VoiceOver and agents could not select it.
                 .accessibilityAction { model.selectEffect(item) }
                 .accessibilityAction(named: "Delete") { model.deleteEffect(item) }
-                // Outside the element above, which hides its children: each key stays a button of its own.
-                .overlay(alignment: .topLeading) { dots(look, from: scale.x(first.fromUs)).contextMenu { menu() } }
+                // Outside the element above, which hides its children: each key stays a button of its own. Its menu stands on the
+                // keys only: a menu on nothing is an element without a name and a place.
+                .overlay(alignment: .topLeading) { dots(look, from: scale.x(first.fromUs)) }
                 .liveRow(selected: selected)
                 // Last: the segment and its hit area move together (see EffectLaneView).
                 .offset(x: scale.x(first.fromUs))
