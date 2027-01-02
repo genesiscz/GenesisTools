@@ -3,10 +3,12 @@
  * command gives a yes.
  */
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
+import { readConsent } from "@genesiscz/utils/ai/consent/store";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { gt } from "@genesiscz/utils/genesis-tools";
 import type { ActionOutcome } from "@genesiscz/utils/genesis-tools/actions/define";
 import type { ConsentList } from "@genesiscz/utils/genesis-tools/areas/ai-use";
+import { createRequestJournal } from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
@@ -26,6 +28,20 @@ function until(iso: string | null): string {
     return iso ? new Date(iso).toLocaleString() : "no end";
 }
 
+/** A late answer lies in the journal until a run of the tool reads it. A list only says so, and saves nothing. */
+function askedWord(tool: string, use: string): string {
+    const open = readConsent().tools[tool]?.uses[use]?.open;
+    const view = open ? createRequestJournal().get(open.request) : null;
+
+    if (view?.outcome.status === "pending") {
+        return "asked, not answered yet";
+    }
+
+    return view?.outcome.status === "done"
+        ? "answered, and no run has used the answer yet"
+        : "asked, and the question ended without a yes";
+}
+
 function render(list: ConsentList): void {
     out.println(`Told after: ${list.notice.after}`);
     if (list.tools.length === 0) {
@@ -43,7 +59,7 @@ function render(list: ConsentList): void {
                     : use.state === "no"
                       ? `not now, until ${until(use.until)} (for agents and the background)`
                       : use.state === "open"
-                        ? "asked, not answered yet"
+                        ? askedWord(tool.tool, use.use)
                         : use.state === "over"
                           ? "the yes is over"
                           : "never asked";

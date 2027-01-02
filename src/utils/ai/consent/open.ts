@@ -4,6 +4,8 @@
  * before the yes: until then only what is already written on this Mac is used.
  */
 import { randomBytes } from "node:crypto";
+import { catalogKeysFor } from "@genesiscz/utils/ai/catalog/keys";
+import { byProvider } from "@genesiscz/utils/ai/catalog/static";
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
 import type { AccountEntry } from "@genesiscz/utils/ai/config/schema";
 import { type AutoCandidate, runWithAutoAccount } from "@genesiscz/utils/ai/core/auto-account";
@@ -26,11 +28,15 @@ import type { RequestOutcome } from "@genesiscz/utils/genesis-tools/areas/person
 import { logger } from "@genesiscz/utils/logger";
 import type { NotificationEvent } from "@genesiscz/utils/notifications/types";
 import { APICallError, RetryError } from "ai";
+import { usageTagOf } from "./facts";
 import { guessTokens } from "./guess";
 import { unusableAccounts } from "./health";
+import { currentChatModels } from "./models";
 import { clockTime, providerWord } from "./notice";
+import { sendsKeyOf, sweepSendsFiles, writeSendsFile } from "./sends-file";
 import {
     endYes,
+    isFor,
     QuestionGone,
     readConsent,
     saveAnswer,
@@ -50,6 +56,7 @@ import {
     HOW_LONG,
     type HowLong,
     type ModelChoice,
+    type StartedBy,
     type StoppedAccount,
     type TokenGuess,
 } from "./types";
@@ -98,7 +105,9 @@ export interface AiUseDeps {
     /** A fresh read from the provider. It can open a saved token, so only for an account a yes holds. */
     snapshots(accounts: readonly AccountEntry[]): Promise<readonly AccountUsageSnapshot[]>;
     ask(request: ConsentRequest, asker: Asker, signal?: AbortSignal): Promise<RequestOutcome>;
-    journal(): Pick<RequestJournal, "get" | "wait" | "withdraw">;
+    journal(): Pick<RequestJournal, "get" | "wait" | "withdraw" | "pending">;
+    /** The current chat models of a provider, offered after the ones a use recommends. */
+    otherModels(provider: string): readonly ModelChoice[];
     notify(event: NotificationEvent): Promise<unknown>;
     now(): Date;
 }
@@ -145,6 +154,7 @@ function liveDeps(): AiUseDeps {
                   };
         },
         journal: () => createRequestJournal(),
+        otherModels: currentChatModels,
         notify: async (event) => {
             const { dispatchNotification } = await import("@genesiscz/utils/notifications");
             return dispatchNotification(event);
@@ -207,6 +217,23 @@ function windowWord(window: LimitWindow): string {
     return WINDOW_WORDS[window.kind] ?? window.label;
 }
 
+/** Who may be asked: a person now, an agent while it goes on, nobody who waits for a task or cannot wait. */
+function askerOf(startedBy: StartedBy, wait: false | undefined): Asker {
+    if (wait === false || startedBy.kind === "schedule") {
+        return "background";
+    }
+
+    return startedBy.kind === "agent" ? "agent" : "person";
+}
+
+/** The catalog id of a model a use names by its family ("sonnet"), so the menu does not list one model twice. */
+function catalogIdOf(provider: string, model: string): string {
+    const found = catalogKeysFor(provider)
+        .flatMap(byProvider)
+        .find((entry) => entry.id === model || entry.aliases?.includes(model));
+    return found?.id ?? model;
+}
+
 function howLongOf(remember: string): HowLong {
     return HOW_LONG.find((entry) => entry === remember) ?? "once";
 }
@@ -238,10 +265,20 @@ export async function openAiUse(
     } = {}
 ): Promise<AiUseSession> {
     const deps: AiUseDeps = { ...liveDeps(), ...options.deps };
-    const { use, asker } = ask;
+    const { use } = ask;
+    const asker = askerOf(ask.startedBy, ask.wait);
     const run = randomBytes(6).toString("hex");
     const startedAt = deps.now();
-    const tag: UsageTag = { use: use.use, run, about: ask.about };
+    const tag: UsageTag = usageTagOf(ask, run);
+    const sends = sendsKeyOf(ask);
+    sweepSendsFiles({
+        open: new Set(
+            deps
+                .journal()
+                .pending()
+                .flatMap((view) => (view.request.textFile ? [view.request.textFile.file] : []))
+        ),
+    });
     const guess: TokenGuess | null = guessTokens({
         // A caller without types can leave it out; that is the same as "not counted".
         counted: ask.counted ?? null,
@@ -257,8 +294,18 @@ export async function openAiUse(
     const configured = await deps.accounts();
     for (const account of configured) {
         const models: OfferedModel[] = [];
-        for (const offer of use.offers) {
-            if (offer.provider !== account.provider || models.some((model) => model.id === offer.model)) {
+        const recommended = use.offers.filter((offer) => offer.provider === account.provider);
+        const named = new Set(recommended.map((offer) => catalogIdOf(account.provider, offer.model)));
+        // A provider that the use does not offer gets nothing from the catalog either.
+        const extras = recommended.length
+            ? deps.otherModels(account.provider).filter((model) => !named.has(model.id))
+            : [];
+        const offers = [
+            ...recommended,
+            ...extras.map(({ id, title }) => ({ provider: account.provider, model: id, modelTitle: title })),
+        ];
+        for (const offer of offers) {
+            if (models.some((model) => model.id === offer.model)) {
                 continue;
             }
 
@@ -370,12 +417,13 @@ export async function openAiUse(
             const limits = shown[0].limits;
             // An account with one model says its limit in the row itself.
             const titleOf = ({ model, limits: own }: (typeof shown)[number]) => {
-                if (shown.length < 2 || !own.full) {
+                if (shown.length < 2) {
                     return model.title;
                 }
 
+                const title = model === entry.models[0] ? `${model.title}, recommended` : model.title;
                 const until = own.until ? ` until ${clockTime(own.until, now)}` : "";
-                return `${model.title}, at its limit${until}`.slice(0, 100);
+                return (own.full ? `${title}, at its limit${until}` : title).slice(0, 100);
             };
             // The highest estimate of its models, so a pick never costs more than the row said.
             const usd = entry.models.flatMap((model) => (model.usd ? [model.usd] : []));
@@ -408,10 +456,17 @@ export async function openAiUse(
         const wanted = [...(ask.prefer ?? []), ...pool].filter((id) => usable.some((account) => account.id === id));
         const ticked = [...new Set(wanted.length ? wanted : usable.slice(0, 1).map((account) => account.id))];
 
+        const id = `ai-use:${use.tool}:${use.use}:${randomBytes(6).toString("hex")}`;
+        const { sources, text } = ask.sends;
+        const { offers: _offers, ...asked } = use;
+
         return {
-            id: `ai-use:${use.tool}:${use.use}:${randomBytes(6).toString("hex")}`,
-            use: { tool: use.tool, toolTitle: use.toolTitle, use: use.use, title: use.title },
-            about: ask.about,
+            id,
+            use: { ...asked, notCovered: [...use.notCovered] },
+            purpose: ask.purpose,
+            startedBy: ask.startedBy,
+            // The text holds mails and notes, so it travels as a file and never through the journal.
+            sends: { sources, text: typeof text === "string" ? writeSendsFile(id, text) : text },
             guess,
             why,
             accounts: accounts.map(({ used: _used, ...account }) => account),
@@ -540,7 +595,7 @@ export async function openAiUse(
 
             // Another run that waited for the same question can have written its yes already. Only an answer that
             // allows an account looks for it; every other one ends below with its own words.
-            const state = stateOf(readConsent(), use.tool, use.use, deps.now());
+            const state = stateOf(readConsent(), use.tool, use.use, deps.now(), sends);
             if (outcome.status === "done" && chosenIn(outcome, ticked).length > 0) {
                 if (state.kind === "yes") {
                     return state.yes;
@@ -570,7 +625,7 @@ export async function openAiUse(
     async function question(why: AskWhy): Promise<Yes> {
         questions += 1;
         const request = await buildRequest(why);
-        await saveOpen(use, request.id);
+        await saveOpen(use, request.id, sends);
         if (asker === "person") {
             options.onWait?.(`Waiting for your answer: may ${use.toolTitle} use your AI account?`);
         }
@@ -578,9 +633,9 @@ export async function openAiUse(
         return answered(await deps.ask(request, asker, options.signal), request.ticked, request.id);
     }
 
-    /** A "once" goes to one run only. */
+    /** A "once" goes to one run only, and only for what its question showed. */
     async function take(yes: Yes): Promise<boolean> {
-        return yes.howLong !== "once" || (await takeOnce(yes.id, run));
+        return yes.howLong !== "once" || (isFor(yes, sends) && (await takeOnce(yes.id, run)));
     }
 
     async function fresh(why: AskWhy): Promise<Yes> {
@@ -617,7 +672,7 @@ export async function openAiUse(
     async function findYes(): Promise<Yes> {
         await takeLateAnswer();
         const now = deps.now();
-        const state = stateOf(readConsent(), use.tool, use.use, now);
+        const state = stateOf(readConsent(), use.tool, use.use, now, sends);
         if (state.kind === "yes") {
             refuseNamed(state.yes);
             const held = known(state.yes.accounts);
@@ -737,7 +792,7 @@ export async function openAiUse(
                 limitEvent({
                     use,
                     word: providerWord(offered.map((entry) => entry.account)),
-                    about: ask.about,
+                    about: ask.purpose,
                     stopped: reasons.map((entry) => ({
                         ...entry,
                         name: byId(entry.id)?.account.name ?? entry.id,
@@ -831,7 +886,7 @@ export async function openAiUse(
             usedEvent({
                 use,
                 word: providerWord(offered.filter((entry) => names.includes(entry.account.name)).map((e) => e.account)),
-                about: ask.about,
+                about: ask.purpose,
                 run: { accountNames: names, tokens: own?.tokens ?? null, usd: paid ? (own?.costUsd ?? null) : null },
                 today: { runs: today.data.runs.length, tokens: today.data.total.tokens },
             })

@@ -97,6 +97,11 @@ export function aiConfigSecretRotateCommand(): string {
     return toolCommand("ai config secret rotate");
 }
 
+/** Takes back a yes to the use of an AI account. */
+export function aiConsentRevokeCommand(): string {
+    return toolCommand("ai consent revoke");
+}
+
 /** Lists the subscription accounts and the credentials each one holds. */
 export function aiAccountsListCommand(): string {
     return toolCommand("ai accounts list");

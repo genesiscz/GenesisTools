@@ -3,6 +3,28 @@ import Combine
 import Foundation
 import Darwin
 
+/// The one folder a request may name a text file in (`src/utils/ai/consent/sends-file.ts` writes there). The journal
+/// names the path, and a request must not make the window show another file of the person.
+enum SendsFile {
+    /// "about 20 words" for a short text, "4 kB, about 700 words" from 1 kB on: a person thinks in words.
+    static func size(bytes: Int, words: Int) -> String {
+        let step = words < 100 ? 10 : Int(pow(10, floor(log10(Double(words))) - 1))
+        let rough = (words + step / 2) / step * step
+        let said = words < 10
+            ? "\(words) \(words == 1 ? "word" : "words")"
+            : "about \(rough.formatted(.number.locale(Locale(identifier: "en_US")))) words"
+        return bytes < 1000 ? said : "\(ByteFormat.file(Int64(bytes))), \(said)"
+    }
+
+    static func read(_ path: String, home: String = GenesisToolsHome.home()) -> String? {
+        let folder = GenesisToolsHome.url("ai/sends", isDirectory: true, in: home).resolvingSymlinksInPath()
+        // With every link resolved, a link in the folder that leads out of it is outside.
+        let file = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        guard file.deletingLastPathComponent().path == folder.path else { return nil }
+        return try? String(contentsOf: file, encoding: .utf8)
+    }
+}
+
 @MainActor
 enum RequestWindowContent {
     /// The footnote of a request that declares neither buttons nor actions: it is a plain notice.
@@ -33,6 +55,11 @@ enum RequestWindowContent {
             checks: checks)
         // A row that says `ticked: false` starts empty; one that says nothing starts ticked.
         model.selected = Set((params.rows ?? []).filter { $0.ticked != false && $0.selectable != false }.map(\.id))
+        model.text = params.textFile.map { file in
+            ApprovalText(title: file.title, size: SendsFile.size(bytes: file.bytes, words: file.words)) {
+                SendsFile.read(file.file)
+            }
+        }
         model.picture = params.picture
         model.pictureAccent = params.pictureAccent
         return model
