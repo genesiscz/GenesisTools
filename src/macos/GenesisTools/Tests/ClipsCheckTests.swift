@@ -340,6 +340,10 @@ final class ClipsCheckTests: ClipsWindowCase {
         for typed in ["", "five", "-1", "1e9", "1001", "5 5"] { XCTAssertNil(WhoModel.dollars(typed), typed) }
         let disk = try await shell.backend.call(ClipsAPI.DiskGet.self, .init())
         XCTAssertEqual(ClipsDisk.size(disk.streamers[0].bytes), "4.5 GB")
+        func says(_ on: Bool, _ count: Int) -> String { ClipsDisk.OldMovies(on: on, count: count, bytes: 1.8e9, dropDays: 7, outDays: 14).says }
+        XCTAssertTrue(says(false, 12).hasSuffix("12 movies would go now and free 1.8 GB."), says(false, 12))
+        XCTAssertTrue(says(true, 12).hasSuffix("12 movies go in the next run and free 1.8 GB."), says(true, 12))
+        XCTAssertTrue(says(true, 1).hasSuffix("1 movie goes in the next run and frees 1.8 GB."), says(true, 1))
     }
 
     func testOneIsNotCalledPeaks() {

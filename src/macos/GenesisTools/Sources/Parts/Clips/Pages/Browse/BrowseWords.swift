@@ -15,7 +15,7 @@ enum BrowseWords {
     }
 
     static func count(_ number: Int) -> String {
-        number >= 1_000_000 ? String(format: "%.1f M", Double(number) / 1_000_000) : number >= 10_000 ? "\(number / 1000) k" : "\(number)"
+        number >= 1_000_000 ? String(format: "%.1f M", Double(number) / 1_000_000) : number >= 10_000 ? "\(number / 1000) k" : ClipsNumbers.whole(number)
     }
 
     static func head(_ head: BrowseHead) -> String {
