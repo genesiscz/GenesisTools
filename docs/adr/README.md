@@ -202,6 +202,7 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0172 | [A routine is a row that a person edits, and its telling is a row before it is sent](0172-a-routine-is-a-row-that-a-person-edits.md) | Accepted | 2026-12-31 | The owner wants short lists at fixed moments, and to change them without a build |
 | 0177 | [Heavy commands of agents take turns behind a shim on PATH, nobody waits for cores, and every fault runs the command](0177-heavy-commands-of-agents-take-turns.md) | Accepted | 2026-12-31 | `tools pool`, one Mac for many agents and its user |
 | 0189 | [Single sessions try the pool on the owner's words, and a watcher sees how a job ends](0189-single-sessions-try-the-pool-on-the-owners-words.md) | Accepted | 2027-01-02 | `tools pool trial`, `tools pool times`: two sessions first, and how long each build and test takes |
+| 0190 | [App builds and tests of two checkouts run side by side when the pool is on](0190-app-builds-of-two-checkouts-run-side-by-side.md) | Accepted | 2027-01-02 | `tools macos permissions build`, `test`, `line` |
 
 ## Live computer use
 

@@ -22,6 +22,8 @@ The decisions and what was rejected: `docs/adr/0177-heavy-commands-of-agents-tak
   write on its stdout. A line for the agent goes to stderr.
 - **Nobody waits for cores**, only for a key. A key is a lock that the tool takes by itself.
 - **`withTurn` first, the lock second** (`withAppBuildSlot`). The other order would hold the lock while it waits.
+- **A key of a folder names one tree.** The shim's front (`folderOf`) and the code's `withTurn` must name the same folder
+  for a command, or a build and a test of one checkout get two turns.
 - **Code that saves the path of a program for later uses `bunProgram()` or `programOnPath()`**, never `Bun.which` or
   `process.execPath`: inside an agent's shell the first gives a shim, inside `tools` the second gives a copy of bun.
 - A test never runs `installPool` without a home of its own, and passes the folder of its stand-in programs.

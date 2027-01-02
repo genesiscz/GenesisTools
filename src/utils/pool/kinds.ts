@@ -32,8 +32,8 @@ export interface KindRow {
 export type KindTable = Readonly<Record<string, KindRow>>;
 
 const swiftFolder = { name: "swift", of: "folder" } as const;
-/** All that takes the app build slot (`withAppBuildSlot`), so nobody waits inside the slot. */
-const appSlot = { name: "app", of: "mac" } as const;
+/** All that takes the lock of a Swift tree (`withAppBuildSlot`), so nobody waits inside it. One key for each tree. */
+const appTree = { name: "app", of: "folder" } as const;
 const swiftJobs = { flag: "--jobs", own: ["--jobs", "-j"] } as const;
 /** npm, pnpm and yarn arrive as `node <their file> run test`, and what they start arrives as `node <the tool>`. */
 const bin = (...tools: string[]): string[] => tools.map((tool) => `node *bin/${tool}`);
@@ -48,7 +48,7 @@ export const POOL_KINDS = {
         title: "app build",
         cores: 4,
         class: "utility",
-        key: appSlot,
+        key: appTree,
         workers: { flag: null, own: ["--jobs", "-j"] },
         starts: [
             "bun *src/macos/index.ts permissions build",
@@ -61,7 +61,7 @@ export const POOL_KINDS = {
         title: "app tests",
         cores: 4,
         class: "normal",
-        key: appSlot,
+        key: appTree,
         workers: { flag: null, own: ["--jobs", "-j"] },
         starts: [
             "bun *src/macos/index.ts permissions test",

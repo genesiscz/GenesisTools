@@ -30,7 +30,7 @@ import {
     retiredBundlesSummary,
     testApp,
 } from "../../lib/permissions/app";
-import { appBuildLineText } from "../../lib/permissions/build-line";
+import { APP_BUILD_SLOT_FREE, appBuildLineText } from "../../lib/permissions/build-line";
 import { isPermissionKind, PERMISSION_KINDS, permissionStatusLabel } from "../../lib/permissions/kinds";
 import { type BuildLinkCheck, describeLinkRoute, linkRouteProblem } from "../../lib/permissions/links";
 import {
@@ -394,7 +394,7 @@ export function registerPermissionsCommand(program: Command): void {
 
     permissions
         .command("line")
-        .description("Who has the app build slot and who waits for it, in the order of service")
+        .description("Who has the app build slot or a Swift tree and who waits, in the order of service")
         .option("--next <pid>", "let this waiting process go next; the one that has the slot keeps it")
         .option("--json", "the line as JSON")
         .action((options: { next?: string; json?: boolean }) => {
@@ -411,13 +411,12 @@ export function registerPermissionsCommand(program: Command): void {
                 return;
             }
 
-            if (line.holder === null && line.callers.length === 0) {
-                ui.info("The app build slot is free.");
-                return;
-            }
-
             for (const row of appBuildLineText(line, Date.now())) {
-                ui.raw(row);
+                if (row === APP_BUILD_SLOT_FREE) {
+                    ui.info(row);
+                } else {
+                    ui.raw(row);
+                }
             }
         });
 

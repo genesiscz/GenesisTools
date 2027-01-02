@@ -8,6 +8,7 @@ import {
     readdirSync,
     readFileSync,
     readlinkSync,
+    realpathSync,
     renameSync,
     rmSync,
     statSync,
@@ -17,11 +18,13 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { getGenesisToolsConfigPath } from "@genesiscz/utils/GenesisTools/config";
 import { SafeJSON } from "@genesiscz/utils/json";
 import * as apfs from "@genesiscz/utils/macos/apfs";
 import { getCloneId } from "@genesiscz/utils/macos/apfs";
 import * as genesisApp from "@genesiscz/utils/macos/genesis-app";
 import { appNeedFixture } from "@genesiscz/utils/macos/testing/app-need";
+import { agentVariables, sessionVariables } from "@genesiscz/utils/pool/agent";
 import * as commands from "@genesiscz/utils/process/bounded-command";
 import * as processes from "@genesiscz/utils/process/processes";
 import * as prompts from "@genesiscz/utils/prompts/p";
@@ -29,7 +32,7 @@ import { CANCEL_ANSWER, makeTestBackend } from "@genesiscz/utils/prompts/p/__tes
 import { getBackend, setBackend } from "@genesiscz/utils/prompts/p/backend";
 import { withFileLock } from "@genesiscz/utils/storage";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
-import { skip } from "@genesiscz/utils/test/skip";
+import { isMac, skip } from "@genesiscz/utils/test/skip";
 import { ClickyLibraryUnavailableError, ensureClickyLibrary, unpackClickyLibrary } from "../clicky-library";
 import {
     appBuildLine,
@@ -55,6 +58,9 @@ import {
     sourceHash,
     sourceRootsFor,
     stampAppToolsPath,
+    swapWouldDropParts,
+    sweepAbandonedStaging,
+    swiftJobArgs,
     waitForSwift,
     withAppBuildSlot,
 } from "./app";
@@ -1699,6 +1705,154 @@ describe.skipIf(skip.unlessMac)("shareBundleResources", () => {
     });
 });
 
+describe("slots of builds of several trees", () => {
+    /** An agent's shell with the pool in `state`, on an app home of the test's own. */
+    async function asAgent(state: "on" | "off", run: (lock: string, root: string) => Promise<void>): Promise<void> {
+        const root = mkdtempSync(join(tmpdir(), "gt-app-trees-"));
+        const before = env.testing.snapshot();
+        const [session = ""] = sessionVariables();
+
+        try {
+            for (const name of [...agentVariables(), "GT_POOL", "GT_POOL_CORES"]) {
+                env.testing.unset(name);
+            }
+
+            env.testing.set(session, "session-trees");
+            // What a shim leaves: the turn was taken, so only the locks of the app decide here.
+            env.testing.set("GT_POOL_JOB", `${process.pid}.session-trees`);
+            env.testing.set("GENESIS_TOOLS_APP_HOME", root);
+            const config = getGenesisToolsConfigPath();
+            mkdirSync(dirname(config), { recursive: true });
+            writeFileSync(config, SafeJSON.stringify({ pool: { state } }));
+            mkdirSync(join(root, "one"));
+            mkdirSync(join(root, "two"));
+            await run(genesisToolsDirIn(root, "app", "build.lock"), root);
+        } finally {
+            env.testing.restore(before);
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+
+    /** Starts a run that holds its locks until `end`. */
+    function held(folder: string) {
+        const { promise: isHeld, resolve: started } = Promise.withResolvers<void>();
+        const { promise: isOver, resolve: end } = Promise.withResolvers<void>();
+        const done = withAppBuildSlot(
+            async () => {
+                started();
+                await isOver;
+            },
+            "app-test",
+            { folder }
+        );
+
+        return { isHeld, end, done };
+    }
+
+    it.skipIf(!isMac)("with the pool on, another tree runs beside, and only the swap takes the slot", async () => {
+        await asAgent("on", async (lock, root) => {
+            const first = held(join(root, "one"));
+
+            try {
+                await first.isHeld;
+                const other = await withAppBuildSlot(
+                    async (atSwap) => [existsSync(lock), await atSwap(async () => existsSync(lock))],
+                    "app-build",
+                    { folder: join(root, "two") }
+                );
+                expect(other).toEqual([false, true]);
+                expect(appBuildLine().trees.map(({ tree }) => tree)).toEqual([realpathSync(join(root, "one"))]);
+            } finally {
+                first.end();
+                await first.done;
+            }
+        });
+    });
+
+    it.skipIf(!isMac).each(["on", "off"] as const)("with the pool %s, one tree never has two runs", async (state) => {
+        await asAgent(state, async (_lock, root) => {
+            const first = held(join(root, "one"));
+            let hasStarted = false;
+            await first.isHeld;
+            const second = withAppBuildSlot(
+                async () => {
+                    hasStarted = true;
+                },
+                "app-build",
+                { folder: join(root, "one") }
+            );
+
+            try {
+                await Bun.sleep(300);
+                expect(hasStarted).toBe(false);
+            } finally {
+                first.end();
+                await Promise.all([first.done, second]);
+            }
+
+            expect(hasStarted).toBe(true);
+        });
+    });
+
+    it.skipIf(!isMac)("with the pool off, two trees take turns on the slot", async () => {
+        await asAgent("off", async (lock, root) => {
+            const first = held(join(root, "one"));
+            let hasStarted = false;
+            await first.isHeld;
+            expect(existsSync(lock)).toBe(true);
+            const second = withAppBuildSlot(
+                async () => {
+                    hasStarted = true;
+                },
+                "app-test",
+                { folder: join(root, "two") }
+            );
+
+            try {
+                await Bun.sleep(300);
+                expect(hasStarted).toBe(false);
+            } finally {
+                first.end();
+                await Promise.all([first.done, second]);
+            }
+        });
+    });
+
+    it("gives Swift the workers that the pool gave to the job", () => {
+        const before = env.testing.snapshot();
+
+        try {
+            env.testing.set("GT_POOL_CORES", "2");
+            expect(swiftJobArgs([])).toEqual(["--jobs", "2"]);
+        } finally {
+            env.testing.restore(before);
+        }
+    });
+
+    it("sees a part that another build installed, unless the caller named the parts", () => {
+        expect(swapWouldDropParts({ building: ["a"], installed: ["a", "b"] })).toBe(true);
+        expect(swapWouldDropParts({ building: ["a", "b"], installed: ["a"] })).toBe(false);
+        expect(swapWouldDropParts({ building: ["a"], installed: ["a", "b"], exactly: ["a"] })).toBe(false);
+    });
+
+    it("removes the staging of builds that are gone, and leaves the one of a build that runs", () => {
+        const dir = mkdtempSync(join(tmpdir(), "gt-app-staging-"));
+        const gone = Bun.spawnSync(["/usr/bin/true"], { env: env.getProcessEnv() }).pid;
+        const names = [`.building-${gone}`, `.staging-${gone}`, `.building-${process.pid}`, "retired.noindex"];
+
+        try {
+            for (const name of names) {
+                mkdirSync(join(dir, name));
+            }
+
+            sweepAbandonedStaging(dir);
+            expect(readdirSync(dir).sort()).toEqual([`.building-${process.pid}`, "retired.noindex"].sort());
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
 describe.skipIf(skip.unlessMac)("retiredBundlesSummary", () => {
     it("with apply, packs the idle retired bundles past the ones it keeps", async () => {
         const retiredRoot = retiredRootFor(genesisApp.genesisAppDir());
@@ -1850,7 +2004,7 @@ describe("a GENESIS_TOOLS_HOME sandbox and the installed app", () => {
                 }
 
                 expect(order).toEqual([0, 1, 2, 3]);
-                expect(appBuildLine()).toEqual({ holder: null, callers: [] });
+                expect(appBuildLine()).toEqual({ holder: null, callers: [], trees: [] });
             });
         } finally {
             rmSync(appHome, { recursive: true, force: true });
@@ -1883,14 +2037,21 @@ describe("a GENESIS_TOOLS_HOME sandbox and the installed app", () => {
             { ...caller, pid: 9, cwd: undefined },
         ];
 
-        expect(appBuildLineText({ holder: { pid: 5, command: "bun run app:test" }, callers }, now)).toEqual([
+        expect(appBuildLineText({ holder: { pid: 5, command: "bun run app:test" }, callers, trees: [] }, now)).toEqual([
             "Has the slot: process 5 in /shop: bun run app:test",
             "1. process 7 (put in front), waits 2m 0s in /shop: bun run app:test",
             "2. process 9, waits 2m 0s: bun run app:test",
         ]);
         // A run of older code has the slot without a place in the line.
-        expect(appBuildLineText({ holder: { pid: 4, command: "bun run app" }, callers: [] }, now)).toEqual([
+        const alone = { holder: { pid: 4, command: "bun run app" }, callers: [] };
+        expect(appBuildLineText({ ...alone, trees: [{ tree: "/shop/app", ...alone }] }, now)).toEqual([
             "Has the slot: process 4: bun run app",
+        ]);
+        // With the pool on a tree is held while the slot of the Mac is free.
+        const test = { tree: "/shop/app", holder: { pid: 8, command: "bun run app:test" }, callers: [] };
+        expect(appBuildLineText({ holder: null, callers: [], trees: [test] }, now)).toEqual([
+            "The app build slot is free.",
+            "Builds or tests /shop/app: process 8: bun run app:test",
         ]);
     });
 

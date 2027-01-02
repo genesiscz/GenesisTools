@@ -1,4 +1,4 @@
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 const SAFE_WORD = /^[\w./:@=+-]+$/;
 /** These run a script: the script's name says more than its path. */
@@ -50,10 +50,46 @@ export const packageOf = (args: readonly string[], cwd: string): string =>
     resolve(cwd, flagValue(args, "--package-path") ?? ".");
 
 /**
+ * The package whose tree an app command of ours builds or tests, as its code names it to `withTurn`, or null for any
+ * other command. Build and tests of one checkout get one key, wherever they are started from.
+ */
+function appTreeOf(args: readonly string[], cwd: string): string | null {
+    const scriptAt = (end: string): string | undefined => args.find((arg) => `/${arg}`.endsWith(`/${end}`));
+
+    if (scriptAt("scripts/native/swift-package.ts")) {
+        return packageOf(args, cwd);
+    }
+
+    const catalog = scriptAt("scripts/native/kit-catalog.ts");
+
+    if (catalog) {
+        return resolve(cwd, dirname(catalog), "../../src/macos/GenesisKit");
+    }
+
+    const index = scriptAt("src/macos/index.ts");
+
+    if (index && args.includes("permissions")) {
+        return resolve(cwd, dirname(index), "GenesisTools");
+    }
+
+    const tools = scriptAt("tools");
+
+    if (tools && args[args.indexOf("macos") + 1] === "permissions") {
+        return resolve(cwd, dirname(tools), "src/macos/GenesisTools");
+    }
+
+    return null;
+}
+
+/**
  * The folder that a key of a folder stands for: the scratch folder of SwiftPM, because two trees of one package may
- * build side by side, else the folder in which the command runs.
+ * build side by side, for our app commands their package, else the folder in which the command runs.
  */
 export function folderOf(program: string, args: readonly string[], cwd: string): string {
+    if (program === "bun") {
+        return appTreeOf(args, cwd) ?? cwd;
+    }
+
     if (program !== "swift") {
         return cwd;
     }

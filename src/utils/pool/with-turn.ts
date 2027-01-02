@@ -30,6 +30,17 @@ export function turnCores(): number | null {
     return inside.getStore()?.cores ?? env.pool.getCores();
 }
 
+/** What the pool is for the work of this process: `off` also where nobody here is an agent. */
+export function sessionPoolState(): PoolState {
+    const session = poolSession();
+
+    if (!isPoolSupported() || env.pool.isForcedOff() || !isAgentShell() || isSwitchedOff(session)) {
+        return "off";
+    }
+
+    return stateFor(session, readPoolConfig());
+}
+
 /** The turn of this work, or null: the pool is off for this session, or nobody here is an agent. */
 async function turnFor(turn: TurnWork, place: JobPlace): Promise<{ grant: Grant | null; state: PoolState }> {
     const session = poolSession();

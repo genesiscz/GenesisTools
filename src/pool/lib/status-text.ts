@@ -46,7 +46,8 @@ function headline({ config, isOff, room, line, trials }: StatusInput): string {
         : `Pool yields: builds step back, and one key goes to one job. No job gets a number yet. ${mode} ${counts}`;
 }
 
-const folderOf = (job: Ticket): string => basename(job.folder.replace(/\/\.build$/, ""));
+const folderOf = (job: Ticket): string =>
+    basename(job.folder.replace(/\/(\.build|src\/macos\/Genesis(Tools|Kit))$/, ""));
 
 function runs(line: Line, now: number): string {
     const rows = line.running.map((job) => [

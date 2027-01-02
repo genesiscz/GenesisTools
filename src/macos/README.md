@@ -32,7 +32,7 @@ The top level registers thirteen commands. The sections below group them by job.
 | `permissions [status] [--json]` | This process's TCC identity and the app's grants; exits 1 while one is missing |
 | `permissions build` | Build, sign and install `~/Applications/GenesisTools.app` (needs the Swift toolchain) |
 | `permissions test [-- <swift test args>]` | Run the app's Swift tests in the build's own scratch tree |
-| `permissions line [--next <pid>] [--json]` | Who has the app build slot and who waits, in the order of service |
+| `permissions line [--next <pid>] [--json]` | Who has the app build slot or a Swift tree and who waits, in the order of service. With the pool off one build or test runs at a time; with it on, checkouts run side by side and the slot covers only the swap |
 | `permissions codesign-trust` | One time: let `codesign` sign without the keychain password dialog |
 | `permissions retired [--apply] [--json]` | Old app bundles kept for processes that still run them |
 | `permissions request [kind] [--reason <text>]` | Show the GenesisTools dialog for one grant, then macOS's own prompt |

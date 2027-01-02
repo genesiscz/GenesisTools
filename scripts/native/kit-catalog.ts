@@ -33,15 +33,19 @@ const buildArgs = [
     "genesis-kit-catalog",
     ...(scratch ? ["--scratch-path", scratch] : []),
 ];
-const [buildOut, buildErr, buildCode] = await withAppBuildSlot(async () => {
-    const cmd = ["swift", ...buildArgs, ...swiftJobArgs(buildArgs)];
-    const build = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe" });
-    return await Promise.all([
-        new Response(build.stdout).text(),
-        new Response(build.stderr).text(),
-        waitForSwift(build, cmd),
-    ]);
-}, "app-build");
+const [buildOut, buildErr, buildCode] = await withAppBuildSlot(
+    async () => {
+        const cmd = ["swift", ...buildArgs, ...swiftJobArgs(buildArgs)];
+        const build = Bun.spawn(cmd, { stdout: "pipe", stderr: "pipe" });
+        return await Promise.all([
+            new Response(build.stdout).text(),
+            new Response(build.stderr).text(),
+            waitForSwift(build, cmd),
+        ]);
+    },
+    "app-build",
+    { folder: kit }
+);
 if (buildCode !== 0) {
     process.stderr.write(buildOut + buildErr);
     process.exit(buildCode);

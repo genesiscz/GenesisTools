@@ -16,7 +16,7 @@ may be made to wait for, and what the pool may never do.
    becomes the program (`exec`), so exit code, signals, input and terminal stay the program's own. A person's shell never
    has the folder on PATH.
 2. **Nobody waits for cores.** A job gets the workers that are free, and at least 2. It waits only for a key, the lock that
-   its tool takes anyway: one Swift build in one scratch folder, one app build on this Mac.
+   its tool takes anyway: one Swift build in one scratch folder, one app build or test in one checkout (ADR 0190).
 3. **A build steps back by the class of macOS, not by a number.** `utility` for work without a time limit of its own,
    `normal` for tests, which have one. `nice` had no effect in three probes.
 4. **A turn is one file, and its owner is the process with its start time.** A killed job holds nothing, a second process

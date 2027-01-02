@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -253,6 +262,19 @@ describe("what the lists show", () => {
         expect(folderOf("swift", ["build", "--scratch-path=/tmp/x"], "/a")).toBe("/tmp/x");
         expect(folderOf("xcodebuild", ["build"], "/a")).toBe("/a");
     });
+
+    test("a build and a test of the app of one checkout share a key, however they are started", () => {
+        const app = "/repo/src/macos/GenesisTools";
+        const starts = [
+            ["/repo/src/macos/index.ts", "permissions", "build"],
+            ["run", "/repo/tools", "macos", "permissions", "test"],
+            ["scripts/native/swift-package.ts", "test", "--package-path", "src/macos/GenesisTools"],
+        ];
+
+        expect(starts.map((args) => folderOf("bun", args, "/repo"))).toEqual([app, app, app]);
+        expect(folderOf("bun", ["scripts/native/kit-catalog.ts"], "/repo")).toBe("/repo/src/macos/GenesisKit");
+        expect(folderOf("bun", ["test"], "/repo")).toBe("/repo");
+    });
 });
 
 test("a look waits for the one that is writing, and adds to what it wrote", async () => {
@@ -460,7 +482,7 @@ test.skipIf(!isMac)(
             wanted: 4,
             sized: true,
             felt: false,
-            key: '"app" of this Mac',
+            key: `"app" in ${realpathSync(dirname(dirname(box.home)))}`,
             askedAt: 0,
             waitedMs: 0,
             owner: ownerRecord(holder.pid),

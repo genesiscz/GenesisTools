@@ -45,7 +45,7 @@ export async function front(argv: readonly string[]): Promise<string> {
             callers: row.workers ? callersWorkers(row.workers, args, cpus().length) : null,
             ownerPid: Number(pid),
             folder: folderOf(program, args, folder),
-            place: placeOf(packageOf(args, folder)),
+            place: placeOf(program === "swift" ? packageOf(args, folder) : folderOf(program, args, folder)),
             session,
             shown: shownCommand(program, args),
         },

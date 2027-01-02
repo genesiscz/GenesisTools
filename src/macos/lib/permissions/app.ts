@@ -7,6 +7,7 @@ import {
     mkdtempSync,
     readdirSync,
     readFileSync,
+    realpathSync,
     renameSync,
     rmSync,
     statSync,
@@ -41,7 +42,7 @@ import {
 import { readStagingMarker } from "@genesiscz/utils/macos/native-inbox";
 import { type AppBuildSdk, genesisAppBuildHint, resolveAppBuildSdk } from "@genesiscz/utils/macos/xcode";
 import { dispatchNotification } from "@genesiscz/utils/notifications";
-import { turnCores, withTurn } from "@genesiscz/utils/pool/with-turn";
+import { sessionPoolState, turnCores, withTurn } from "@genesiscz/utils/pool/with-turn";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
 import { clearPidFile, inspectPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
 import { utilityPrefix } from "@genesiscz/utils/process/priority";
@@ -506,10 +507,18 @@ export function readSignature(bundlePath = genesisAppBundlePath()): SignatureInf
     return parseCodesignInfo(`${result.stdout}\n${result.stderr}`);
 }
 
-/** Remove `.staging-*` directories left by a crashed build. Only call while holding the build lock. */
-function sweepAbandonedStaging(dir = genesisAppDir()): void {
+/**
+ * A build's staging folder. Not `.staging-`: a checkout with older code removes every folder of that name when it takes
+ * the build slot, also while a build of another checkout compiles beside it.
+ */
+const STAGING_PREFIX = ".building-";
+
+/** Removes the staging folders of builds whose process is gone. Builds of several checkouts stage side by side. */
+export function sweepAbandonedStaging(dir = genesisAppDir()): void {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isDirectory() && entry.name.startsWith(".staging-")) {
+        const pid = /^\.(?:staging|building)-(\d+)$/.exec(entry.name)?.[1];
+
+        if (entry.isDirectory() && pid && !isProcessAlive(Number(pid))) {
             logger.debug({ staging: entry.name }, "removing abandoned GenesisTools.app staging directory");
             rmSync(join(dir, entry.name), { recursive: true, force: true });
         }
@@ -616,27 +625,72 @@ function appBuildLockPath(): string {
     return join(genesisAppInstallDir(), "build.lock");
 }
 
-export interface AppBuildLine {
+/** The locks of the Swift trees, one for each checkout or package, all in one folder so that the line can list them. */
+function treeLocksDir(): string {
+    return join(genesisAppInstallDir(), "tree-locks");
+}
+
+/** The lock of one scratch tree. A `.tree` file beside it says which folder it stands for. */
+function treeLockPath(folder: string): string {
+    const tree = existsSync(folder) ? realpathSync(folder) : resolve(folder);
+    const name = createHash("sha256").update(tree).digest("hex").slice(0, 16);
+    mkdirSync(treeLocksDir(), { recursive: true });
+    writeFileSync(join(treeLocksDir(), `${name}.tree`), tree);
+
+    return join(treeLocksDir(), `${name}.lock`);
+}
+
+/** Every tree that a build or a test ever locked here. */
+function knownTrees(): { tree: string; lockPath: string }[] {
+    const dir = treeLocksDir();
+
+    if (!existsSync(dir)) {
+        return [];
+    }
+
+    return readdirSync(dir)
+        .filter((name) => name.endsWith(".tree"))
+        .map((name) => ({
+            tree: readFileSync(join(dir, name), "utf8"),
+            lockPath: join(dir, `${name.slice(0, -".tree".length)}.lock`),
+        }));
+}
+
+export interface SlotLine {
     /** Who has the slot. A caller of older code stands in no line, so it can be missing in `callers`. */
     holder: { pid: number; command: string | null } | null;
     callers: QueuedCaller[];
 }
 
-/** Who has the app build slot and who waits for it, in the order of service. It changes nothing. */
-export function appBuildLine(): AppBuildLine {
+export interface AppBuildLine extends SlotLine {
+    /** The trees that somebody has or waits for. Builds of different trees run side by side while the pool is on. */
+    trees: (SlotLine & { tree: string })[];
+}
+
+function slotLine(lockPath: string): SlotLine {
     // A build that was killed leaves its record behind: only a process that lives, and is still that one, has the slot.
-    const lock = inspectPidFile(appBuildLockPath());
+    const lock = inspectPidFile(lockPath);
     const record = lock.status === "live" || lock.status === "unverified" ? lock.record : null;
 
     return {
         holder: record && { pid: record.pid, command: record.command ?? null },
-        callers: queuedCallers(appBuildLockPath()),
+        callers: queuedCallers(lockPath),
     };
 }
 
-/** Lets a waiting process have the app build slot next. False when it does not wait. */
+/** Who has the app build slot and who waits for it, in the order of service. It changes nothing. */
+export function appBuildLine(): AppBuildLine {
+    const trees = knownTrees()
+        .map(({ tree, lockPath }) => ({ tree, ...slotLine(lockPath) }))
+        .filter(({ holder, callers }) => holder !== null || callers.length > 0);
+
+    return { ...slotLine(appBuildLockPath()), trees };
+}
+
+/** Lets a waiting process have its slot next, the Mac's or its tree's. False when it does not wait. */
 export function putNextInAppBuildLine(pid: number): boolean {
-    const isNext = putNext(appBuildLockPath(), pid);
+    const locks = [appBuildLockPath(), ...knownTrees().map(({ lockPath }) => lockPath)];
+    const isNext = locks.filter((lockPath) => putNext(lockPath, pid)).length > 0;
     logger.info({ pid, isNext }, "app build slot: a process was put in front of the line");
 
     return isNext;
@@ -662,31 +716,52 @@ export function appBuildSlotWait(report: (line: string) => void = (line) => p.lo
     };
 }
 
+/** Runs `work` with the one slot of the Mac: what swaps the installed bundle is never run by two at once. */
+export type AtSwap = <T>(work: () => Promise<T>) => Promise<T>;
+
 /**
- * With a `kind`, an agent's process first takes its turn in the pool (`tools pool`), then the slot: the pool keeps the
- * line and says who is in front, the lock keeps the files safe also while the pool is off. Without one only the lock.
+ * With a `kind`, an agent's process first takes its turn in the pool (`tools pool`), then the lock of its Swift tree:
+ * the pool keeps the line and says who is in front, the lock keeps the files safe. While the pool is on or yields for
+ * this session, builds and tests of different trees run side by side, the pool shares out the cores, and only the swap
+ * of the installed bundle (`atSwap`) takes the one slot of the Mac. Without the pool nothing else limits the load, so
+ * the whole run has the slot, as every run of older code does. The order is always tree first, slot second, or two runs
+ * of one checkout could wait for each other. Without a `kind`: only the slot.
  */
 export function withAppBuildSlot<T>(
-    run: () => Promise<T>,
+    run: (atSwap: AtSwap) => Promise<T>,
     kind?: "app-build" | "app-test",
     /**
-     * `folder`: the package, for the metrics (default: the folder in which this runs). `args`: those of SwiftPM, so that
-     * the pool counts the workers that the caller asked for.
+     * `folder`: the package whose tree the work uses. `args`: those of SwiftPM, so that the pool counts the workers
+     * that the caller asked for.
      */
-    { folder, args }: { folder?: string; args?: readonly string[] } = {}
+    {
+        folder = APP_SOURCE_DIR,
+        args,
+        say = (line: string) => p.log.info(line),
+    }: { folder?: string; args?: readonly string[]; say?: (line: string) => void } = {}
 ): Promise<T> {
+    const atSwap: AtSwap = (work) => withQueuedFileLock(appBuildLockPath(), work, appBuildSlotWait(say));
+    const inSlot: AtSwap = (work) => work();
+
+    if (!kind) {
+        return atSwap(() => run(inSlot));
+    }
+
     const locked = (begin: () => void) =>
         withQueuedFileLock(
-            appBuildLockPath(),
+            treeLockPath(folder),
             () => {
-                begin();
-                return run();
+                const start = (swap: AtSwap) => () => {
+                    begin();
+                    return run(swap);
+                };
+
+                return sessionPoolState() === "off" ? atSwap(start(inSlot)) : start(atSwap)();
             },
-            appBuildSlotWait()
+            appBuildSlotWait(say)
         );
-    return kind
-        ? withTurn({ kind, shown: shownAppJob(kind), folder, args, say: (line) => p.log.info(line) }, locked)
-        : locked(() => {});
+
+    return withTurn({ kind, shown: shownAppJob(kind), folder, args, say }, locked);
 }
 
 const shownAppJob = (kind: "app-build" | "app-test"): string =>
@@ -723,34 +798,53 @@ export async function buildApp(options?: BuildAppOptions): Promise<BuildResult> 
     }
 
     mkdirSync(genesisAppDir(), { recursive: true });
-    const lockPath = appBuildLockPath();
     const requestedAt = Date.now();
     const caller = process.argv.slice(1).join(" ");
     const say = options?.onProgress ?? options?.onStep ?? ((line: string) => p.log.info(line));
-    const build = (begin: () => void) =>
-        withQueuedFileLock(
-            lockPath,
-            async () => {
-                begin();
-                const acquiredAt = Date.now();
-                logger.info({ lockPath, waitedMs: acquiredAt - requestedAt, caller }, "app build lock acquired");
-                let ok = false;
+    const build = async (atSwap: AtSwap) => {
+        const acquiredAt = Date.now();
+        logger.info({ waitedMs: acquiredAt - requestedAt, caller }, "app build lock acquired");
+        let ok = false;
 
-                try {
-                    // Holding the lock means no other build owns a staging directory, so anything left
-                    // here is debris from a crashed run and is safe to drop.
-                    sweepAbandonedStaging();
-                    const result = await buildAppLocked(options);
-                    ok = true;
-                    return result;
-                } finally {
-                    logger.info({ lockPath, heldMs: Date.now() - acquiredAt, ok, caller }, "app build lock released");
-                }
-            },
-            appBuildSlotWait(say)
-        );
+        try {
+            sweepAbandonedStaging();
+            let result = await buildAppLocked(atSwap, options);
 
-    return withTurn({ kind: "app-build", shown: shownAppJob("app-build"), say }, build);
+            if (result === PARTS_ADDED) {
+                // Another checkout installed more parts while this one compiled: build again, with them.
+                result = await buildAppLocked(atSwap, options);
+            }
+
+            if (result === PARTS_ADDED) {
+                throw new Error("Other builds keep adding parts to the installed app. Run the build again.");
+            }
+
+            ok = true;
+            return result;
+        } finally {
+            logger.info({ heldMs: Date.now() - acquiredAt, ok, caller }, "app build lock released");
+        }
+    };
+
+    return withAppBuildSlot(build, "app-build", { say });
+}
+
+const PARTS_ADDED = "parts-added";
+
+/**
+ * Whether the swap would take a part off the installed app that was not there when this build chose its parts: another
+ * checkout installed it meanwhile. A caller who named the exact set of parts means it.
+ */
+export function swapWouldDropParts({
+    building,
+    installed,
+    exactly,
+}: {
+    building: readonly string[];
+    installed: readonly string[];
+    exactly?: readonly string[];
+}): boolean {
+    return !exactly && installed.some((id) => !building.includes(id));
 }
 
 /** The manual retry for an already installed app whose sources changed or whose rebuild failed. */
@@ -806,10 +900,10 @@ export function timedSteps(report: (message: string) => void, now: () => number 
     };
 }
 
-async function buildAppLocked(options?: BuildAppOptions): Promise<BuildResult> {
+async function buildAppLocked(atSwap: AtSwap, options?: BuildAppOptions): Promise<BuildResult | typeof PARTS_ADDED> {
     const timer = timedSteps(options?.onStep ?? (() => {}));
     try {
-        return await buildAppSteps(timer.step, options?.relaunch !== false, options);
+        return await buildAppSteps(timer.step, options?.relaunch !== false, atSwap, options);
     } finally {
         const summary = timer.summary();
         logger.info({ summary }, "GenesisTools.app build timings");
@@ -941,8 +1035,9 @@ export async function waitForSwift(
 async function buildAppSteps(
     step: (message: string) => void,
     relaunch: boolean,
+    atSwap: AtSwap,
     options?: BuildAppOptions
-): Promise<BuildResult> {
+): Promise<BuildResult | typeof PARTS_ADDED> {
     if (process.platform !== "darwin") {
         throw new Error("GenesisTools.app can only be built on macOS.");
     }
@@ -1026,7 +1121,7 @@ async function buildAppSteps(
 
     const appDir = genesisAppDir();
     const bundlePath = genesisAppBundlePath();
-    const staging = join(appDir, `.staging-${process.pid}`);
+    const staging = join(appDir, `${STAGING_PREFIX}${process.pid}`);
     const contents = join(staging, `${GENESIS_APP_NAME}.app`, "Contents");
     mkdirSync(join(contents, "MacOS"), { recursive: true });
 
@@ -1042,6 +1137,8 @@ async function buildAppSteps(
             step,
             relaunch,
             parts,
+            atSwap,
+            exactly: options?.parts?.exactly,
         });
     } finally {
         // Every failure between here and the swap (codesign, verify, rename) used to leave a
@@ -1602,10 +1699,14 @@ interface StageAndInstallOptions {
     relaunch: boolean;
     /** The optional parts the binary links (parts.ts); their bundle steps run, the others are skipped. */
     parts: readonly string[];
+    atSwap: AtSwap;
+    /** The set of parts that the caller named, if it did. */
+    exactly?: readonly string[];
 }
 
-async function stageAndInstall(options: StageAndInstallOptions): Promise<BuildResult> {
+async function stageAndInstall(options: StageAndInstallOptions): Promise<BuildResult | typeof PARTS_ADDED> {
     const { appDir, bundlePath, staging, contents, builtBinary, plist, iconPath, step, relaunch, parts } = options;
+    const { atSwap, exactly } = options;
     await Bun.write(join(contents, "MacOS", GENESIS_APP_NAME), Bun.file(builtBinary));
     run({ cmd: ["chmod", "755", join(contents, "MacOS", GENESIS_APP_NAME)] });
     await Bun.write(join(contents, "PkgInfo"), "APPL????");
@@ -1684,75 +1785,88 @@ async function stageAndInstall(options: StageAndInstallOptions): Promise<BuildRe
     };
     await Bun.write(join(staging, "manifest.json"), `${SafeJSON.stringify(manifest, null, 2)}\n`);
 
-    step("install bundle");
-    withInstallMarker(() => {
-        // Builds before 2026-09-03 20:10 installed under ~/.genesis-tools/app; the bundle moved to
-        // ~/Applications so the Full Disk Access picker shows it. Drop the old copy: same identity,
-        // TCC rows are keyed by signature, and two copies would confuse the picker.
-        const legacy = join(appDir, `${GENESIS_APP_NAME}.app`);
+    // From here to the restart of the faces and the daemon only one build of this Mac at a time.
+    const links = await atSwap(async () => {
+        const installedNow = installedParts(readManifest());
 
-        if (legacy !== bundlePath && existsSync(legacy)) {
-            rmSync(legacy, { recursive: true, force: true });
+        if (swapWouldDropParts({ building: parts, installed: installedNow, exactly })) {
+            return PARTS_ADDED;
         }
 
-        const previous = `${bundlePath}.previous`;
-        rmSync(previous, { recursive: true, force: true });
+        step("install bundle");
+        withInstallMarker(() => {
+            // Builds before 2026-09-03 20:10 installed under ~/.genesis-tools/app; the bundle moved to
+            // ~/Applications so the Full Disk Access picker shows it. Drop the old copy: same identity,
+            // TCC rows are keyed by signature, and two copies would confuse the picker.
+            const legacy = join(appDir, `${GENESIS_APP_NAME}.app`);
 
-        if (existsSync(bundlePath)) {
-            renameSync(bundlePath, previous);
-        }
-
-        mkdirSync(dirname(bundlePath), { recursive: true });
-
-        try {
-            renameSync(stagedBundle, bundlePath);
-            renameSync(join(staging, "manifest.json"), join(appDir, "manifest.json"));
-        } catch (error) {
-            // Put the old bundle back so the launcher path keeps working, then surface the failure.
-            rmSync(bundlePath, { recursive: true, force: true });
-
-            if (existsSync(previous)) {
-                renameSync(previous, bundlePath);
+            if (legacy !== bundlePath && existsSync(legacy)) {
+                rmSync(legacy, { recursive: true, force: true });
             }
 
-            logger.error({ error, bundlePath }, "GenesisTools.app install failed; previous bundle restored");
-            throw error;
-        }
+            const previous = `${bundlePath}.previous`;
+            rmSync(previous, { recursive: true, force: true });
 
-        retirePreviousBundle(previous, appDir);
+            if (existsSync(bundlePath)) {
+                renameSync(bundlePath, previous);
+            }
 
-        // Launch Services must know the bundle, or every permission dialog falls back to the file
-        // name and says "GenesisTools.app" instead of the CFBundleDisplayName "GenesisTools".
-        step("register with Launch Services");
-        unregisterStaleCopies(bundlePath);
-        const lsregister = run({ cmd: [LSREGISTER, "-f", bundlePath] });
+            mkdirSync(dirname(bundlePath), { recursive: true });
 
-        if (lsregister.code !== 0) {
-            logger.warn(
-                { code: lsregister.code, stderr: lsregister.stderr },
-                "lsregister failed; dialogs may show the file name"
-            );
-        }
+            try {
+                renameSync(stagedBundle, bundlePath);
+                renameSync(join(staging, "manifest.json"), join(appDir, "manifest.json"));
+            } catch (error) {
+                // Put the old bundle back so the launcher path keeps working, then surface the failure.
+                rmSync(bundlePath, { recursive: true, force: true });
+
+                if (existsSync(previous)) {
+                    renameSync(previous, bundlePath);
+                }
+
+                logger.error({ error, bundlePath }, "GenesisTools.app install failed; previous bundle restored");
+                throw error;
+            }
+
+            retirePreviousBundle(previous, appDir);
+
+            // Launch Services must know the bundle, or every permission dialog falls back to the file
+            // name and says "GenesisTools.app" instead of the CFBundleDisplayName "GenesisTools".
+            step("register with Launch Services");
+            unregisterStaleCopies(bundlePath);
+            const lsregister = run({ cmd: [LSREGISTER, "-f", bundlePath] });
+
+            if (lsregister.code !== 0) {
+                logger.warn(
+                    { code: lsregister.code, stderr: lsregister.stderr },
+                    "lsregister failed; dialogs may show the file name"
+                );
+            }
+        });
+
+        step("pack and share retired bundles (in the background)");
+        startRetiredSharing();
+
+        step("reap stale app-face processes");
+        await reapStaleAppFaces({ step, relaunch, parts });
+
+        // The daemon runs under the launcher too, but the reap never touches a launcher process: it is restarted on the
+        // new bundle instead, or its tasks keep asking macOS for grants as the retired copy.
+        step("restart the daemon on the new bundle");
+        const daemon = await restartDaemonOnNewApp().catch((err: unknown) => {
+            logger.warn({ err }, "the daemon could not be restarted on the new bundle");
+            return "failed" as const;
+        });
+        logger.info({ daemon }, "daemon after the bundle swap");
+
+        // On every build path (the build command, `tools update`, the build offer, a part build), not only the command.
+        step("check that a launcher run never checks in with Launch Services");
+        return await checkBuildLinks(bundlePath);
     });
 
-    step("pack and share retired bundles (in the background)");
-    startRetiredSharing();
-
-    step("reap stale app-face processes");
-    await reapStaleAppFaces({ step, relaunch, parts });
-
-    // The daemon runs under the launcher too, but the reap never touches a launcher process: it is restarted on the
-    // new bundle instead, or its tasks keep asking macOS for grants as the retired copy.
-    step("restart the daemon on the new bundle");
-    const daemon = await restartDaemonOnNewApp().catch((err: unknown) => {
-        logger.warn({ err }, "the daemon could not be restarted on the new bundle");
-        return "failed" as const;
-    });
-    logger.info({ daemon }, "daemon after the bundle swap");
-
-    // On every build path (the build command, `tools update`, the build offer, a part build), not only the command.
-    step("check that a launcher run never checks in with Launch Services");
-    const links = await checkBuildLinks(bundlePath);
+    if (links === PARTS_ADDED) {
+        return PARTS_ADDED;
+    }
 
     logger.info({ bundlePath, signedWith: signature.authority }, "GenesisTools.app built");
 

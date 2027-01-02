@@ -73,8 +73,9 @@ shim becomes the command: exit code, signals, input and terminal are the command
 start time, so a killed job holds nothing.
 
 - Nobody waits for cores. Beside a full Mac a job gets 2 workers and starts now.
-- A job waits only for a key, the lock that its tool takes anyway: one Swift build in one scratch folder, one app build
-  on this Mac. It says after 2 seconds whom it waits for, and starts by itself.
+- A job waits only for a key, the lock that its tool takes anyway: one Swift build in one scratch folder, one build or
+  test of the app in one checkout. It says after 2 seconds whom it waits for, and starts by itself. App tests and builds
+  of different checkouts run side by side; only the swap of the installed app is one at a time.
 - What a job starts needs no turn of its own. A server or a watcher runs outside the pool, with all that it starts.
 
 **The state.**

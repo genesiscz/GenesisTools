@@ -438,9 +438,20 @@ describe("tickets and waiting", () => {
         expect(readdirSync(dir)).toEqual([]);
     });
 
+    test("app tests of two trees run side by side with fewer workers each, and one tree takes turns", async () => {
+        const dir = freshDir();
+        const appTest = (folder: string) =>
+            request(sleeper().pid, { kind: "app-test", row: POOL_KINDS["app-test"], folder });
+
+        expect(await waitForTurn(appTest("/one"), deps(dir, "on"))).toMatchObject({ cores: 4 });
+        expect(await waitForTurn(appTest("/two"), deps(dir, "on"))).toMatchObject({ cores: 2 });
+        const signal = AbortSignal.timeout(1_300);
+        await expect(waitForTurn(appTest("/one"), { ...deps(dir, "on"), signal })).rejects.toThrow();
+    });
+
     test("what a job starts needs no turn of its own", async () => {
         const dir = freshDir();
-        writeTicket(ticket({ key: '"app" of this Mac' }), dir);
+        writeTicket(ticket({ key: '"app" in /work' }), dir);
         const grant = await waitForTurn(request(sleeper().pid), deps(dir, "on"));
         expect(grant).toMatchObject({ class: "utility", cores: null, waitedMs: 0 });
         expect(readdirSync(dir)).toHaveLength(1);
@@ -449,7 +460,7 @@ describe("tickets and waiting", () => {
     test("a ticket whose pid belongs to another process now, and a file that is none, hold nobody back", async () => {
         const dir = freshDir();
         const holder = sleeper();
-        const key = '"app" of this Mac';
+        const key = '"app" in /work';
         const reused = { ...ownerRecord(holder.pid), startedAt: 1_000 };
         writeTicket(ticket({ key, owner: reused }), dir);
         writeFileSync(join(dir, "broken.json"), "{");
