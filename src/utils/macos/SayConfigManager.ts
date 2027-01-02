@@ -4,10 +4,23 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { atomicWriteFileSync, Storage } from "@genesiscz/utils/storage/storage.ts";
 
 /** "zonos3" speaks with a voice that was learned on this Mac. */
-export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs" | "zonos3";
+export type SayProvider = "macos" | "xai" | "openai" | "elevenlabs" | "zonos3" | "zyphra";
 
 /** They speak on this Mac: no key, no price. */
 export const LOCAL_PROVIDERS: ReadonlySet<SayProvider> = new Set(["macos", "zonos3"]);
+
+/** What a person can pick for any text. A voice of ZONOS3-Mini is picked by its own name. A new service is one row. */
+export const PICKED_PROVIDERS = {
+    macos: { title: "macOS", about: "on this Mac, free" },
+    xai: { title: "xAI", about: "cloud, needs an account or XAI_API_KEY" },
+    openai: { title: "OpenAI", about: "cloud, needs an account or OPENAI_API_KEY" },
+    elevenlabs: { title: "ElevenLabs", about: "cloud, needs an account or ELEVENLABS_API_KEY" },
+    zyphra: { title: "Zyphra", about: "cloud, needs an account or ZYPHRA_API_KEY" },
+} as const satisfies Record<Exclude<SayProvider, "zonos3">, { title: string; about: string }>;
+
+export type PickedProvider = keyof typeof PICKED_PROVIDERS;
+
+export const pickedProviders = (): PickedProvider[] => Object.keys(PICKED_PROVIDERS) as PickedProvider[];
 
 export interface SayAppConfig {
     name: string;

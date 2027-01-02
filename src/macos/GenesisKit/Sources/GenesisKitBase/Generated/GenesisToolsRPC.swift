@@ -44456,6 +44456,7 @@ public enum VoicesStateResultOption0Status: String, Codable, Sendable {
 public enum VoicesStateResultOption0ValueVoicesItemProvider: String, Codable, Sendable {
     case value0 = "zonos3"
     case value1 = "elevenlabs"
+    case value2 = "zyphra"
 }
 
 public enum VoicesStateResultOption0ValueVoicesItemLanguageCode: String, Codable, Sendable {
@@ -44528,6 +44529,7 @@ public enum VoicesStateResultOption0ValueWaysItemId: String, Codable, Sendable {
     case value0 = "fingerprint"
     case value1 = "codes"
     case value2 = "elevenlabs"
+    case value3 = "zyphra"
 }
 
 public struct VoicesStateResultOption0ValueWaysItemMissing: Codable, Sendable {
@@ -44757,6 +44759,7 @@ public struct VoicesStateResultOption0ValueModelsItem: Codable, Sendable {
 public enum VoicesStateResultOption0ValueServicesItemProvider: String, Codable, Sendable {
     case value0 = "zonos3"
     case value1 = "elevenlabs"
+    case value2 = "zyphra"
 }
 
 public enum VoicesStateResultOption0ValueServicesItemUnread: Codable, Sendable {
@@ -45173,6 +45176,7 @@ public enum VoicesLearnParamsWaysItemId: String, Codable, Sendable {
     case value0 = "fingerprint"
     case value1 = "codes"
     case value2 = "elevenlabs"
+    case value3 = "zyphra"
 }
 
 public struct VoicesLearnParamsWaysItem: Codable, Sendable {
@@ -45264,6 +45268,7 @@ public enum VoicesLearnResultOption0ValueFailedItemWay: String, Codable, Sendabl
     case value0 = "fingerprint"
     case value1 = "codes"
     case value2 = "elevenlabs"
+    case value3 = "zyphra"
 }
 
 public struct VoicesLearnResultOption0ValueFailedItem: Codable, Sendable {
@@ -47182,6 +47187,7 @@ public enum VoicesUsePartResult: Codable, Sendable {
 public enum VoicesSetServiceParamsProvider: String, Codable, Sendable {
     case value0 = "zonos3"
     case value1 = "elevenlabs"
+    case value2 = "zyphra"
 }
 
 public struct VoicesSetServiceParams: Codable, Sendable {

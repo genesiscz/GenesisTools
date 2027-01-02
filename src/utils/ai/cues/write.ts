@@ -1,4 +1,4 @@
-import type { SoundCue } from "./catalog";
+import type { HeldCue, SoundCue } from "./catalog";
 import type { CuedText, Manner } from "./read";
 
 /** How an engine writes each part of a text in its own marks. An empty answer leaves the part out. */
@@ -34,4 +34,27 @@ export function writeMarks({ pieces }: CuedText, marks: MarkWriter): string {
         })
         .filter(Boolean)
         .join(" ");
+}
+
+/** How an engine that reads a direction in square brackets names each cue, and what it writes for the rest. */
+export interface BracketTags extends Pick<MarkWriter, "pause" | "stress"> {
+    tags: Readonly<Record<HeldCue | SoundCue, string>>;
+}
+
+export function writeBracketTags(script: CuedText, { tags, pause, stress }: BracketTags): string {
+    let last = "";
+    return writeMarks(script, {
+        pause,
+        stress,
+        sound: (cue) => `[${tags[cue]}]`,
+        speech: (text, manner) => {
+            // A tag holds until the delivery changes, so it is written only where it does. Nothing ends one but another.
+            const held = Object.values(manner)
+                .map(({ cue, strength }) => `[${strength === "plain" ? "" : `${strength} `}${tags[cue]}]`)
+                .join(" ");
+            const changes = held !== last;
+            last = held;
+            return [changes ? held || "[normal]" : "", text].filter(Boolean).join(" ");
+        },
+    });
 }

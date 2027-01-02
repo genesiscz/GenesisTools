@@ -12,6 +12,7 @@ import { higgsfieldCliPlugin } from "./plugins/higgsfield-cli";
 import { huggingFacePlugin } from "./plugins/huggingface";
 import { openAiSubPlugin } from "./plugins/openai-sub";
 import { openRouterPlugin } from "./plugins/openrouter";
+import { zyphraPlugin } from "./plugins/zyphra";
 import { registerPlugin } from "./registry";
 
 /**
@@ -36,6 +37,7 @@ export function registerBuiltInPlugins(): void {
     registerPlugin(aiProxyPlugin);
     registerPlugin(huggingFacePlugin);
     registerPlugin(elevenLabsPlugin);
+    registerPlugin(zyphraPlugin);
     registerPlugin(higgsfieldPlugin);
     registerPlugin(higgsfieldCliPlugin);
     registerPlugin(byteplusPlugin);

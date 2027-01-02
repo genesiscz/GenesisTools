@@ -42,10 +42,10 @@ manager (the same as `tools say config`). Outside a terminal it exits 1 with `[s
 | `--volume <n>` | `0.0` to `1.0`, or a percent: `50` and `50%` both mean `0.5`. `--volume 2` is 2%, not loud |
 | `--voice [name]` | Voice id of the provider. With no value it lists the voices |
 | `--rate <n>` | Speed, `0..2` or `0..200` (percent). `1` is the default cadence. `--rate 3` is 3%, the slowest |
-| `--provider <name>` | `macos`, `xai`, `openai` or `elevenlabs`. Default: the profile, else `macos`. `--help` and the config pick lists show only the first three |
+| `--provider <name>` | `macos`, `xai`, `openai`, `elevenlabs` or `zyphra`. Default: the profile, else `macos`. |
 | `--account <id\|name>` | The AI account whose key speaks. Picks the provider when `--provider` is not given |
 | `--model <id>` | OpenAI only. Accepted, stored, part of the cache key and logged, but synthesis ignores it today: OpenAI always speaks with `tts-1` |
-| `--language <bcp47>` | xAI only. Default `auto` |
+| `--language <bcp47>` | xAI, and ZONOS3-Small, which spells out numbers only for English. Default `auto` |
 | `--format <codec>` | `mp3` or `wav`, for a cloud provider |
 | `--app <name>` | The profile to load, and the target of `--save` |
 | `--save` | Persist the flags typed on this run to the `--app` profile |
@@ -165,7 +165,7 @@ profiles: use `global.mute` for one switch that silences everything.
 Some fields matter only to some providers. Storing them on a profile that does not use them is harmless:
 
 - `model`: OpenAI only. xAI and macOS ignore it, and synthesis ignores it today (OpenAI uses `tts-1`).
-- `language`: xAI only (a BCP-47 hint, default `auto`).
+- `language`: a BCP-47 hint, default `auto`. xAI takes it. ZONOS3-Small uses it only to spell out English numbers.
 - `format`: a cloud provider only. macOS always writes AIFF.
 
 ### Providers, keys and fallback
@@ -178,9 +178,11 @@ Some fields matter only to some providers. Storing them on a profile that does n
   `alloy` (OpenAI).
 - **ElevenLabs** works with `--provider elevenlabs`. Its key comes from an `elevenlabs` AI account, then
   `ELEVENLABS_API_KEY`. `tools say voices` lists its voices when a key exists.
+- **ZONOS3-Small** works with `--provider zyphra`, at the service of its maker. Its key comes from a `zyphra` AI account,
+  then `ZYPHRA_API_KEY`.
 - **`--account <id|name>`** picks one account from `tools ai config account list`. Its provider becomes the provider
   unless `--provider` is typed, and a typed `--provider` that does not match the account fails. The account may be an
-  xAI, OpenAI or ElevenLabs account. A disabled account, an unknown account or an account of a provider that cannot
+  xAI, OpenAI, ElevenLabs or Zyphra account. A disabled account, an unknown account or an account of a provider that cannot
   speak fails with `[say] --account: ...` and exit 1. A usable account whose key is missing prints
   `[say] account <name> has no usable key, falling back to macos.`. When the account moves the call to another
   provider than the profile's, the
@@ -208,7 +210,8 @@ tools say voice forget <id>                          # to the trash, so it can b
 tools say voice models                               # the model: what it is, how large, and what of it is on this Mac
 tools say voice models --load full-sound             # a part of it; it says how large it is and asks first
 tools say voice models --remove codes                # to the trash; your voices stay and speak
-tools say voice service elevenlabs --on              # a second place that can learn, off until you turn it on
+tools say voice service elevenlabs --on              # another place that can learn, off until you turn it on
+tools say voice service zyphra --on                  # the same for ZONOS3-Small, the larger model of the same maker
 ```
 
 - **Only a person can learn a voice**, and only their own or one with a written consent. An agent is refused.
@@ -226,6 +229,10 @@ tools say voice service elevenlabs --on              # a second place that can l
   profile its earlier voice back.
 - **ElevenLabs** sends the recording to elevenlabs.io once, after a question that names the site. The voice is kept there
   and takes a place of your plan, and each sentence is paid. `voice forget` deletes it there for good.
+- **ZONOS3-Small** is the larger model of the maker of ZONOS3-Mini. Its program needs a graphics card of 80 GB, so nothing
+  of it runs here: the recording goes to zyphra.com in the same way, and each sentence is paid there. A voice that
+  ZONOS3-Mini learned does not work with it, so the recording is learned once more. Its documents say that it reads a
+  cue in square brackets, so the cues below reach it as such tags. Nobody has heard the result yet.
 - The program that learns and speaks is built once on the Mac that uses it: `scripts/native/zonos3-build.sh`.
 
 ### Cues in the text
@@ -246,6 +253,8 @@ tools say "[excited] It worked! [pause 0.8s] [whisper] Do not tell anybody. [nor
 - `*word*` stresses a word, for the services that can do that.
 - What a voice cannot do is left out, and the command says so when it writes a file. A word in brackets that is no cue is
   read aloud.
+- ZONOS3-Small gets the cues as its own tags. It has no stress, no `[tight]`, no pause under 0.35 s, and a pause is
+  usually shorter than the number says.
 - A learned voice of this Mac needs one small file (205 KB) for the cues. It is loaded by itself at the first one.
 
 ### Text overrides
@@ -302,10 +311,10 @@ write is logged and the speech goes on.
 - `ffplay` (from ffmpeg) is optional. When it is on `PATH`, cloud audio plays through it, and
   a rate change keeps the pitch. A peak limiter guards the xAI loudness boost on the `--stream` path only. Without it,
   cloud audio plays through `afplay`, which ignores the rate.
-- xAI, OpenAI and ElevenLabs bill each synthesis to the key's account. The audio cache and text overrides cut that
-  cost. Each request that goes out adds a row to the usage log: the account, the model, the characters, the credits that
-  ElevenLabs names, the time, and the list price when one is known. A request that failed has its reason and no price,
-  and a cache hit adds no row. Read them with `tools ai usage calls --tool say`.
+- xAI, OpenAI, ElevenLabs and Zyphra bill each synthesis to the key's account. The audio cache and text overrides cut
+  that cost. Each request that goes out adds a row to the usage log: the account, the model, the characters, the credits
+  that ElevenLabs names, the time, and the list price when one is known. A request that failed has its reason and no
+  price, and a cache hit adds no row. Read them with `tools ai usage calls --tool say`.
 - Fire-and-forget playback, macOS speech, the call log and the cache are local and free.
 
 ## Configuration

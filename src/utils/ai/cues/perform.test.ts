@@ -4,6 +4,7 @@ import { pcm16, readWav, wavOfPcm16 } from "@genesiscz/utils/audio/wav";
 import { elevenLabsCues } from "../providers/elevenlabs/cues";
 import { MACOS_CUES } from "../providers/macos-cues";
 import { XAI_CUES } from "../providers/xai/cues";
+import { ZYPHRA_CUES } from "../providers/zyphra/cues";
 import type { AITextToSpeechProvider, TTSOptions, TTSResult } from "../types";
 import { cuesOf, withCues } from "./perform";
 import type { CuePerformer } from "./types";
@@ -174,6 +175,12 @@ describe("the marks of each engine", () => {
         return asked.map(({ text }) => text).join("|");
     };
 
+    it("writes no pause shorter than ZONOS3-Small reads", async () => {
+        const { asked, voice } = engine(ZYPHRA_CUES);
+        await voice.synthesize("One. [pause 0.2s] Two.");
+        expect(asked.map(({ text }) => text)).toEqual(["One. [pause:0.35] Two."]);
+    });
+
     it("writes them as its documents say", async () => {
         expect(await written(XAI_CUES)).toBe(
             "<slow>It was <emphasis>late</emphasis>.</slow> [long-pause] [laugh] Go! <whisper>Now. [sarcastic] Yes.</whisper>"
@@ -183,6 +190,9 @@ describe("the marks of each engine", () => {
         );
         expect(await written(elevenLabsCues("eleven_multilingual_v2"))).toBe(
             'It was LATE. <break time="1s" /> Go! Now. [sarcastic] Yes.'
+        );
+        expect(await written(ZYPHRA_CUES)).toBe(
+            "[slowly] [sad] It was late. [pause:1] [laughs] [normal] Go! [very whispering] Now. [sarcastic] Yes."
         );
         expect(await written(MACOS_CUES)).toBe(
             "[[rate -45]]It was late.[[rate +45]] [[slnc 1000]] Go! Now. [sarcastic] Yes."

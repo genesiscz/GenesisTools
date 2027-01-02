@@ -160,6 +160,13 @@
             "site": "elevenlabs.io",
             "on": true,
             "why": null
+        },
+        {
+            "provider": "zyphra",
+            "title": "ZONOS3-Small",
+            "site": "zyphra.com",
+            "on": false,
+            "why": null
         }
     ],
     "profiles": [

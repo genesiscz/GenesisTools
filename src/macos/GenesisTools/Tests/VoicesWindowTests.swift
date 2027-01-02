@@ -5,6 +5,10 @@ import GenesisKit
 import XCTest
 
 /// The Voices window without a microphone, a sound or a service: the source of the recording and the client are fakes.
+private extension VoicesState.Way {
+    static let fingerprint = Self(rawValue: "fingerprint"), codes = Self(rawValue: "codes"), elevenlabs = Self(rawValue: "elevenlabs")
+}
+
 @MainActor
 final class VoicesWindowTests: XCTestCase {
     private static let answer = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -213,14 +217,14 @@ final class VoicesWindowTests: XCTestCase {
 
     func testThePageNamesWhoLearnsAVoiceAlsoAServiceThatIsOff() async throws {
         let (on, _, _) = try await opened()
-        XCTAssertEqual(on.state?.learners.map(\.title), ["ZONOS3-Mini", "ElevenLabs"])
-        XCTAssertEqual(on.state?.learners.map(\.ways.count), [2, 1])
+        XCTAssertEqual(on.state?.learners.map(\.title), ["ZONOS3-Mini", "ElevenLabs", "ZONOS3-Small"])
+        XCTAssertEqual(on.state?.learners.map(\.ways.count), [2, 1, 0])
         let (off, client, _) = try await opened(Self.serviceOff)
-        XCTAssertEqual(off.state?.learners.map(\.ways.count), [2, 0])
-        XCTAssertEqual(off.state?.learners.map(\.site), [nil, "elevenlabs.io"])
+        XCTAssertEqual(off.state?.learners.map(\.ways.count), [2, 0, 0])
+        XCTAssertEqual(off.state?.learners.map(\.site), [nil, "elevenlabs.io", "zyphra.com"])
         off.go(.new)
         await off.set(try XCTUnwrap(off.state?.learners.last?.service), on: true)
-        XCTAssertEqual(client.calls, ["elevenlabs true"])
+        XCTAssertEqual(client.calls, ["zyphra true"])
         XCTAssertEqual(off.ways, [.fingerprint], "a service that is turned on is not chosen by that")
     }
 

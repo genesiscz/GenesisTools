@@ -13,7 +13,8 @@ struct VoicesState: Decodable, Equatable {
         }
     }
 
-    enum Way: String, Decodable { case fingerprint, codes, elevenlabs }
+    /// The service names its ways, so a new one shows in this window without a new app.
+    struct Way: RawRepresentable, Hashable, Decodable { let rawValue: String }
 
     struct Voice: Decodable, Equatable, Identifiable {
         let id: String
