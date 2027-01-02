@@ -1,8 +1,9 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, spyOn } from "bun:test";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { logger } from "@genesiscz/utils/logger";
 import { FileIdentityCache, fileIdentity } from "./identity-cache";
 
 const dir = mkdtempSync(join(tmpdir(), "identity-cache-"));
@@ -35,6 +36,21 @@ describe("FileIdentityCache", () => {
 
         expect(cache.get(file, fileIdentity(file))).toBeUndefined();
         expect(cache.get(join(dir, "never-written"), fileIdentity(join(dir, "never-written")))).toBeUndefined();
+    });
+
+    it("answers null for a file that is not there, without a line in the log", () => {
+        const debug = spyOn(logger, "debug");
+
+        try {
+            expect(fileIdentity(join(dir, "never-written"))).toBeNull();
+            expect(debug).not.toHaveBeenCalled();
+            // A name below a file is a real surprise, and that one is logged.
+            writeFileSync(join(dir, "a-file"), "text");
+            expect(fileIdentity(join(dir, "a-file", "below", "\0"))).toBeNull();
+            expect(debug).toHaveBeenCalledTimes(1);
+        } finally {
+            debug.mockRestore();
+        }
     });
 
     it("evicts the least recently used entry, so an entry read again stays", () => {
