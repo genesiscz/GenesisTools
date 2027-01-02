@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { LastRead } from "@genesiscz/utils/work/integrations/shapes";
-import { guessProject, namesToChoose, routineWords, untouchedReads, withScope, withUntouched } from "./outside-model";
+import {
+    guessProject,
+    integrationWords,
+    namesToChoose,
+    routineWords,
+    untouchedReads,
+    withScope,
+    withUntouched,
+} from "./outside-model";
 
 const lastRead = (unnamed: string[]): LastRead => ({ at: "", read: 0, made: 0, known: 0, counts: {}, unnamed });
 const scopes = {
@@ -9,6 +17,12 @@ const scopes = {
 };
 
 describe("the names an integration may read", () => {
+    test("one that is on with no name says that it reads nothing, not that it is not set up", () => {
+        const row = { scopes: {}, problem: null, lastRead: null };
+        expect(integrationWords({ ...row, enabled: true })).toBe("It is on and reads nothing: no name has a project.");
+        expect(integrationWords({ ...row, enabled: false })).toStartWith("Not set up.");
+    });
+
     test("the chosen ones come first, and a name that a look and the last read both met stands once", () => {
         const row = { scopes, lastRead: lastRead(["acme/docs", "acme/web"]) };
         expect(namesToChoose(row, ["acme/docs", "acme/app"])).toEqual([

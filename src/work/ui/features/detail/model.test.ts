@@ -46,6 +46,7 @@ import {
     changeLine,
     childMove,
     childTypes,
+    describeChange,
     dialogReadingMax,
     drawerBounds,
     drawerWidth,
@@ -111,6 +112,19 @@ function ref(from: string, kind: Reference["kind"], to: string): Reference {
 }
 
 describe("item detail model", () => {
+    test("an added file reads by its name, with no folder of this Mac; a place in a repository stays whole", () => {
+        const pointed = (kind: string, target: string) => {
+            const { title, meta } = describeChange({ kind: "pointed", payload: { pointer: { kind, target } } });
+            return [title, meta];
+        };
+        expect(pointed("file", "/home/alice/files/w_a/coupon.txt")).toEqual(["added a file", "coupon.txt"]);
+        expect(pointed("file", "src/shop/cart.ts:42")).toEqual(["added a file", "src/shop/cart.ts:42"]);
+        expect(pointed("attachment", "https://example.com/a.png")).toEqual([
+            "added an attachment",
+            "https://example.com/a.png",
+        ]);
+    });
+
     test("the verbs follow the store's transitions", () => {
         expect(allowedVerbs("spotted")).toEqual(["accept", "finish", "drop"]);
         expect(allowedVerbs("open")).toEqual(["claim", "finish", "drop"]);
