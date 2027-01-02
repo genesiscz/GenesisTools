@@ -390,7 +390,7 @@ struct EffectSegment: View {
                           moveFrom = nil
                           model.endSnap()
                       }))
-                .overlay { if RecorderSkin.isCutout, let zoom { ZoomLaneCurve(zoom: zoom) } }
+                .overlay { if let zoom, hasCurve(look) { ZoomLaneCurve(zoom: zoom) } }
                 .contextMenu { menu() }
                 .instantTooltip(movable ? "\(item.label): click to edit, drag to move, drag an edge to trim, right-click for more"
                                         : "\(item.label): this clip plays at another speed; click to edit it")
@@ -427,14 +427,22 @@ struct EffectSegment: View {
         Button(item.kind == .speed ? "Play at Normal Speed" : "Delete", role: .destructive) { model.deleteEffect(item) }
     }
 
+    /// The curve of a zoom is drawn where its words have a place beside it. With keys of its own it is drawn behind them.
+    private func hasCurve(_ look: LaneBlock.Look) -> Bool {
+        RecorderSkin.isCutout && (look.wordsRoom != nil || zoom?.track != nil && ZoomLaneCurve.fits(CGSize(width: look.width, height: look.height)))
+    }
+
     private func look(width: CGFloat, selected: Bool) -> LaneBlock.Look {
         let isCutout = RecorderSkin.isCutout, label = isCutout ? item.plainLabel : item.label, isNote = isCutout && item.kind == .text && model.isNote(item.id)
         var look = LaneBlock.Look(width: width, height: height, kind: isNote ? .note : item.kind.skinKind, label: label,
                                   shortLabel: item.kind == .zoom ? label.replacingOccurrences(of: "Zoom ", with: "") : nil,
                                   isSelected: selected, rampIn: isCutout ? 0 : scale.width(Int64(item.easeInMs) * 1000),
                                   rampOut: isCutout ? 0 : scale.width(Int64(item.easeOutMs) * 1000))
+        if isCutout, let zoom, zoom.track == nil {
+            look.wordsRoom = ZoomLaneCurve.words(zoom, length: LaneBlock.length(look.shortLabel ?? label, size: look.letters), on: CGSize(width: width, height: height))
+        }
         // The curve of a zoom says what it is, and the sign would stand on the line.
-        look.symbol = isNote ? ToolNames[.notes].symbol : isCutout && zoom != nil && width > 46 ? nil : item.kind.symbol
+        look.symbol = isNote ? ToolNames[.notes].symbol : hasCurve(look) ? nil : item.kind.symbol
         look.hasKeys = zoom?.track != nil || item.kind == .text && model.project.texts?.first { $0.id == item.id }?.track != nil
         return look
     }

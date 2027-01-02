@@ -31,6 +31,10 @@ public struct LaneBlock: View {
         public var rampOut: CGFloat = 0
         /// Keys stand on its lower part (KeyDots), so its name makes room for them.
         public var hasKeys = false
+        /// Where its words may stand, when a drawing over the block takes the rest (nil: on the whole block).
+        public var wordsRoom: ClosedRange<CGFloat>?
+        /// The size of its words.
+        public var letters: CGFloat { height > 30 ? 13 : 11 }
 
         public init(width: CGFloat, height: CGFloat, kind: EditorSkin.BlockKind, label: String, shortLabel: String? = nil,
                     isSelected: Bool, rampIn: CGFloat = 0, rampOut: CGFloat = 0) {
@@ -142,24 +146,29 @@ public struct LaneBlock: View {
 
     /// The sign and the words start at the left, as on a label, and stand over the foot.
     private func name(_ ink: Color) -> some View {
-        let words = look.width > 70 ? look.label : look.shortLabel ?? look.label, size: CGFloat = look.height > 30 ? 13 : 11
+        let size = look.letters, own = look.wordsRoom
+        let isWhole = own.map { Self.length(look.label, size: size) <= $0.upperBound - $0.lowerBound } ?? (look.width > 70)
+        let words = isWhole ? look.label : look.shortLabel ?? look.label
         let room = Self.room(words: words, size: size, width: look.width)
         return HStack(spacing: 7) {
-            if let symbol = look.symbol, room.sign { Image(systemName: symbol).font(.system(size: size - 2, weight: .bold)) }
+            if let symbol = look.symbol, room.sign, own == nil { Image(systemName: symbol).font(.system(size: size - 2, weight: .bold)) }
             Text(verbatim: words).font(.system(size: size, weight: .bold, design: skin.letters)).lineLimit(1)
         }
         .foregroundStyle(ink)
-        .padding(.leading, room.lead)
-        .padding(.trailing, 5)
+        .padding(.leading, own?.lowerBound ?? room.lead)
+        .padding(.trailing, own.map { look.width - $0.upperBound } ?? 5)
         .padding(.bottom, skin.shapes.edge + (look.hasKeys ? KeyDotRow.lift(look.height) : 0))
         .frame(width: look.width, alignment: .leading)
         .allowsHitTesting(false)
     }
 
+    /// How long words are on a block. A lane has hundreds of blocks, so it is taken from their count.
+    public nonisolated static func length(_ words: String, size: CGFloat) -> CGFloat { CGFloat(words.count) * size * 0.6 }
+
     /// The words come first: they are whole before the block keeps its distance from the edge, and the sign stands only beside
-    /// whole words. A lane has hundreds of blocks, so the length of the words is taken from their count.
+    /// whole words.
     nonisolated static func room(words: String, size: CGFloat, width: CGFloat) -> (lead: CGFloat, sign: Bool) {
-        let free = width - 5 - CGFloat(words.count) * size * 0.6
+        let free = width - 5 - length(words, size: size)
         return (min(12, max(5, free)), free >= 12 + size + 7)
     }
 

@@ -25,6 +25,28 @@ final class RecorderLookTests: XCTestCase {
         XCTAssertEqual(label(.text, "100% sure"), "100% sure", "his own words stay as he wrote them")
     }
 
+    func testTheWordsOfAZoomStandBetweenTheKeysOfItsCurve() throws {
+        let zoom = EditProject.Zoom(id: "z", startUs: 0, endUs: 4_000_000, scale: 1.8), length = LaneBlock.length("1.8×", size: 11)
+        let room = try XCTUnwrap(ZoomLaneCurve.words(zoom, length: length, on: CGSize(width: 100, height: 24)))
+        // The ways in and out take 450 ms of 4 s each, on the 92 points of the curve.
+        XCTAssertEqual(room.lowerBound, 4 + 92 * 0.1125 + 5.5, accuracy: 0.1)
+        XCTAssertEqual(room.upperBound, 4 + 92 * 0.8875 - 5, accuracy: 0.1)
+        XCTAssertNil(ZoomLaneCurve.words(zoom, length: length, on: CGSize(width: 48, height: 24)), "they would lie on the keys, so the block has no curve")
+    }
+
+    func testAZoomWithKeysNamesTheClosestThatItGets() {
+        var project = EditProject(source: .init(video: "/m.mp4", durationUs: 8_000_000, width: 100, height: 100),
+                                  clips: [.init(id: "a", fromUs: 0, toUs: 8_000_000)])
+        var zoom = EditProject.Zoom(id: "z", startUs: 0, endUs: 4_000_000, scale: 1.5)
+        project.zooms = [zoom]
+        XCTAssertEqual(EffectLanes.items(project).first?.label, "Zoom 150%")
+        zoom.motion = MotionTrack([1.3, 2.2, 1.6].enumerated().map { index, size in
+            MotionKey(atUs: Int64(index + 1) * 1_000_000, place: MotionPlace(x: 0.5, y: 0.5, size: size))
+        })
+        project.zooms = [zoom]
+        XCTAssertEqual(EffectLanes.items(project).first?.label, "Zoom 220%")
+    }
+
     func testTheHillStandsOnTheWholePieceAndKeepsItsQuietParts() {
         let piece = WaveformBars.Piece(x: 20, width: 400)
         let hill = WaveformBars.hill(piece, index: 0, height: 50) { _, from, _ in .init(from < 0.5 ? 1 : 0.2, muted: from >= 0.75) }
