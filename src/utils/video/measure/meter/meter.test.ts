@@ -89,7 +89,7 @@ describe("the arithmetic of the meter", () => {
             state: "cannot-say",
             because: "small talk",
         });
-        const open = lean([sign("pitch", 3)], { answer: "unknown", because: "6 of 7 questions are open" });
+        const open = lean([sign("pitch", 3)], { answer: "unknown", because: "6 questions are open" });
         expect(open.state).toBe("open");
         expect(open).not.toHaveProperty("value");
         expect(meterRow(open)).toMatchObject({ value: null, low: 50, high: 72 });

@@ -6,7 +6,6 @@ import type { Draft } from "../reading";
 
 export const laugh = detector({
     id: "laugh",
-    title: "Laughter",
     version: 1,
     group: "heard",
     about: "sound",

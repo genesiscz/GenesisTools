@@ -6,7 +6,6 @@ import type { Draft } from "../reading";
 /** The pull on a thing in free flight: 9.81 on the Earth and 1.62 on the Moon. */
 export const fall = detector({
     id: "fall",
-    title: "Free flight",
     version: 1,
     group: "thing",
     about: "thing",
