@@ -55,6 +55,31 @@ final class RecorderHuntPreviewRebuildInputsTests: XCTestCase {
         return EditProject.whole(video: movie.path, durationUs: 2_000_000, width: 320, height: 200, cursor: cursor, recording: nil)
     }
 
+    // Regression test: a movie that reached its end kept the pause button, because no report came after the player stopped.
+    func testTheButtonFollowsAMovieThatReachesItsEnd() async throws {
+        let model = try await openModel(try await screenProject())
+        try await model.pictureSettled()
+        model.seek(1_700_000)
+        model.togglePlay()
+        XCTAssertTrue(model.isPlaying)
+        try await until("the movie reached its end", timeout: 10) { model.player.rate == 0 }
+        try await until("the button says play again") { !model.isPlaying }
+    }
+
+    // Regression test: each step of a trim makes the movie again. A new movie reports second 0 once, and the next step kept that.
+    func testThePlayheadStaysWhileATrimMakesTheMovieAgain() async throws {
+        let model = try await openModel(try await screenProject())
+        try await model.pictureSettled()
+        model.seek(500_000)
+        for _ in 0..<6 {
+            model.rebuild()
+            await model.renderTask?.value
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        try await model.pictureSettled()
+        XCTAssertEqual(model.clock.outUs, 500_000)
+    }
+
     func testACursorOffRecordingStartsHiddenAndKeepsItsClickTrack() async throws {
         let project = try await screenProject()
         try Data(#"{"settings":{"cursor":"none"}}"#.utf8).write(to: folder.appendingPathComponent("recording.json"))

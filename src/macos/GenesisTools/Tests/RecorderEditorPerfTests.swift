@@ -95,21 +95,6 @@ final class RecorderEditorPerfTests: XCTestCase {
         XCTAssertFalse(model.isPlaying)
     }
 
-    // Regression test: a movie that reached its end kept the pause button, because no tick came after the player stopped.
-    @MainActor
-    func testTheButtonFollowsAPlayerThatStopsByItself() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("stop-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let project = EditProject.whole(video: folder.appendingPathComponent("none.mp4").path, durationUs: 2_000_000,
-                                        width: 1920, height: 1080, cursor: nil, recording: nil)
-        let model = EditorModel(project: project, store: ProjectStore(url: folder.appendingPathComponent("edit.json")), link: { nil })
-        model.player.play()
-        try await until("it plays") { model.isPlaying }
-        model.player.pause()
-        try await until("it stands") { !model.isPlaying }
-    }
-
     private static func mainThreadCPU() -> Double {
         var info = thread_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info_data_t>.size / MemoryLayout<integer_t>.size)
