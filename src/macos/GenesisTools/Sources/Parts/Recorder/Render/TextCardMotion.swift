@@ -67,6 +67,18 @@ struct TextCardMotion {
         return word.sinceUs < word.lengthUs + 300_000 ? at : nil
     }
 
+    /// How long a card with this look takes to stand there whole. `text` counts the parts that come one after the other.
+    static func comesInUs(_ look: TextLook, text: String) -> Int64 {
+        let parts = switch look.come.by {
+        case .text: 1
+        case .line: text.split(whereSeparator: \.isNewline).count
+        case .word: text.split(whereSeparator: \.isWhitespace).count
+        case .letter: text.filter { !$0.isWhitespace }.count
+        }
+        let letters = (look.box?.come?.leadMs ?? 0) + (look.come.how == .none ? 0 : look.come.ms)
+        return Int64(max(letters, look.box?.come?.ms ?? 0) + max(0, parts - 1) * look.come.gapMs) * 1000
+    }
+
     // MARK: a box that comes and goes by itself
 
     private var gapUs: Double { Double(look.come.gapMs) * 1000 }

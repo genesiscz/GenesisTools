@@ -18,7 +18,7 @@ struct EditorCommand {
 @MainActor
 enum EditorMenu {
     static let file: [EditorCommand] = [
-        EditorCommand(title: "Export…", key: "e", modifiers: .command, label: "⌘E") { $0.tool = .export; $0.export() },
+        EditorCommand(title: "Export…", key: "e", modifiers: .command, label: "⌘E") { $0.openExportOrStart() },
         EditorCommand(title: "Save", key: "s", modifiers: .command, label: "⌘S") { $0.saveNow() },
         EditorCommand(title: "Save Frame as Picture…", key: "s", modifiers: [.command, .option], label: "⌥⌘S") { $0.saveFrame() },
     ]

@@ -308,7 +308,7 @@ struct ExportPartValues: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         let played = formatClock(fileLength, tenths: true)
-        SectionLabel(text: "Output", value: movie ? "\(Int(size.width)) × \(Int(size.height)) · \(played)" : played)
+        SectionLabel(text: "Output", value: movie ? "\(Int(size.width)) × \(Int(size.height)) · \(played)" : played).padding(.top, 6)
         if let cards {
             // On its own line: beside the size it broke the value in two.
             Text(verbatim: "With \(cards)").font(.system(size: 11)).foregroundStyle(RecorderPalette.dim).frame(maxWidth: .infinity, alignment: .trailing)

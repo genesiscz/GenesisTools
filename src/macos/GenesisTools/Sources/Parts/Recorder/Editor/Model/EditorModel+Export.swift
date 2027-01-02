@@ -79,6 +79,12 @@ extension EditorModel {
         return trimmed
     }
 
+    /// The key in the bar and ⌘E: the page first, because it says what to look at before, and what comes out. On the page
+    /// the export starts.
+    func openExportOrStart() {
+        if tool == .export { export() } else { tool = .export }
+    }
+
     func export() {
         guard exportProgress == nil, !exportWaiting else { return }
         HubMainBusy.measure("recorder.export.start")

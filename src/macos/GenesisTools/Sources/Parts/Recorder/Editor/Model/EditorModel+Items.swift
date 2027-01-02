@@ -58,21 +58,18 @@ extension EditorModel {
         ledSpan(project: project, atOutput: outUs, lengthUs: lengthUs, comesInUs: lead ? ZoomState.shapeDrawUs(lengthUs: lengthUs) : 0)
     }
 
-    private nonisolated static func ledSpan(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, comesInUs: Int64) -> (startUs: Int64, endUs: Int64) {
+    /// An item that is seen whole at `outUs`: it starts by `comesInUs` earlier.
+    nonisolated static func ledSpan(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, comesInUs: Int64) -> (startUs: Int64, endUs: Int64) {
         let at = TimelineMap.sourceTime(atOutput: outUs, in: project), span = TimelineMap.newSpan(atOutput: outUs, lengthUs: lengthUs, in: project)
         guard span.startUs == at, span.endUs == at + lengthUs else { return span }
         let start = ledStart(project: project, atOutput: outUs, comesInUs: comesInUs)
         return (start, start + lengthUs)
     }
 
-    /// Where a text added at output time `outUs` starts in source time. At the playhead (`lead`) it fades in from its
-    /// start (`ZoomState.texts`, in the movie as it plays), so it starts that much earlier in what plays and the paused
-    /// frame shows it whole in a sped-up part too; never before the clip that plays at the playhead, because the time
-    /// before it is cut. From a dragged range it starts where the range does, as every other kind the popover adds.
-    nonisolated static func textStart(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, lead: Bool) -> Int64 {
-        ledStart(project: project, atOutput: outUs, comesInUs: lead ? ZoomState.textFadeUs(lengthUs: lengthUs) : 0)
-    }
-
+    /// Where an item added at output time `outUs` starts in source time. At the playhead it takes `comesInUs` to come in
+    /// (`ZoomState.texts`, in the movie as it plays), so it starts that much earlier in what plays and the paused frame
+    /// shows it whole in a sped-up part too; never before the clip that plays at the playhead, because the time before it
+    /// is cut. From a dragged range it starts where the range does, as every other kind the popover adds.
     private nonisolated static func ledStart(project: EditProject, atOutput outUs: Int64, comesInUs: Int64) -> Int64 {
         let at = TimelineMap.sourceTime(atOutput: outUs, in: project)
         guard comesInUs > 0 else { return at }

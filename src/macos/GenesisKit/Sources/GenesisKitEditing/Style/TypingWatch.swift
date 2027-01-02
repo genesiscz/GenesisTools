@@ -46,7 +46,8 @@ private final class TypingWatchView: NSView {
             MainActor.assumeIsolated { self?.clicked(event) }
             return event
         }
-        if selectsAll { Task { [weak self] in await self?.selectAll() } }
+        // The click sets its own caret in a loop of its own when the button comes up, so the choice waits for the end of it.
+        if selectsAll { RunLoop.main.perform(inModes: [.default]) { [weak self] in MainActor.assumeIsolated { self?.selectAll() } } }
     }
 
     private func clicked(_ event: NSEvent) {
@@ -55,11 +56,8 @@ private final class TypingWatchView: NSView {
         window.makeFirstResponder(nil)
     }
 
-    /// The click sets its own caret when the button of the mouse comes up, so the choice waits for that.
-    private func selectAll() async {
-        let deadline = ContinuousClock.now + .seconds(1)
-        while NSEvent.pressedMouseButtons & 1 == 1, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
-        guard monitor != nil, NSEvent.pressedMouseButtons & 1 == 0, let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor,
+    private func selectAll() {
+        guard monitor != nil, let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor,
               editor.selectedRange().length == 0 else { return }
         editor.selectAll(nil)
     }

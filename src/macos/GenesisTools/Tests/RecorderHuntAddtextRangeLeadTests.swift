@@ -12,10 +12,10 @@ final class RecorderHuntAddtextRangeLeadTests: XCTestCase {
 
     func testAtThePlayheadAfterACutTheLeadStaysInTheClip() {
         let project = cutProject()
-        XCTAssertEqual(EditorModel.textStart(project: project, atOutput: 2_000_000, lengthUs: 3_000_000, lead: true), 6_000_000,
+        XCTAssertEqual(EditorModel.textSpan(project: project, atOutput: 2_000_000, lengthUs: 3_000_000, lead: true).startUs, 6_000_000,
                        "the first frame of clip b, not a time in the cut")
         let fade = ZoomState.textFadeUs(lengthUs: 3_000_000)
-        XCTAssertEqual(EditorModel.textStart(project: project, atOutput: 3_000_000, lengthUs: 3_000_000, lead: true),
+        XCTAssertEqual(EditorModel.textSpan(project: project, atOutput: 3_000_000, lengthUs: 3_000_000, lead: true).startUs,
                        7_000_000 - fade, "inside a clip the lead stays")
     }
 
@@ -37,7 +37,7 @@ final class RecorderHuntAddtextRangeLeadTests: XCTestCase {
 
     func testFromARangeTheTextStartsWhereTheRangeDoes() {
         let project = cutProject()
-        XCTAssertEqual(EditorModel.textStart(project: project, atOutput: 3_000_000, lengthUs: 1_000_000, lead: false), 7_000_000)
+        XCTAssertEqual(EditorModel.textSpan(project: project, atOutput: 3_000_000, lengthUs: 1_000_000, lead: false).startUs, 7_000_000)
     }
 
     // Regression test: a new arrow began to draw itself on at the playhead, so the paused picture showed only its tip.
@@ -49,6 +49,16 @@ final class RecorderHuntAddtextRangeLeadTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(ZoomState.shapes(atSourceUs: 7_000_000, project: project).first).drawn, 1, accuracy: 0.001)
         XCTAssertEqual(EditorModel.shapeSpan(project: project, atOutput: 3_000_000, lengthUs: 3_000_000, lead: false).startUs, 7_000_000)
         XCTAssertNil(EditorModel.look(into: span, from: 3_000_000, comesInUs: 300_000, in: project), "the playhead stays, the arrow is whole there")
+    }
+
+    // Regression test: a new note was seen half drawn, because its plate takes longer to open than a plain text to fade in.
+    func testANoteWithAPlateIsWholeAfterItsPlateAndEachOfItsLines() {
+        var look = TextLook()
+        XCTAssertEqual(TextCardMotion.comesInUs(look, text: "Title"), 140_000)
+        look.box = TextLook.Box(come: TextLook.PlateCome())
+        XCTAssertEqual(TextCardMotion.comesInUs(look, text: "Name\nWho it is"), 420_000, "the plate is the last that stands")
+        look.come = TextLook.Come(how: .rise, by: .line, ms: 300, gapMs: 90)
+        XCTAssertEqual(TextCardMotion.comesInUs(look, text: "Name\nWho it is"), 570_000, "the lead, the letters, and one line more")
     }
 
     // Regression test: at the first picture of a clip there is no time before the playhead, so a new arrow showed only its tip

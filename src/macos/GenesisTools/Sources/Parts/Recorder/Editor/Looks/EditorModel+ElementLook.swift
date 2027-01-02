@@ -79,17 +79,20 @@ extension EditorModel {
     /// A new text at the playhead in a style of the library; a note has a second line from the start.
     func addText(in style: LookStyle) {
         guard let look: TextLook = try? style.copyForAnEdit.decoded() else { return show("This look cannot be read.", error: true) }
-        let start = Self.textStart(project: project, atOutput: clock.outUs, lengthUs: 4_000_000, lead: true), id = lookID(for: look, nil)
-        var text = EditOp.Text(from: EditOpDiff.seconds(start), to: EditOpDiff.seconds(start + 4_000_000), text: "Title", look: id)
+        let words = look.rows == nil ? "Title" : "Name\nWho it is", id = lookID(for: look, nil)
+        let comesInUs = TextCardMotion.comesInUs(look, text: words)
+        let span = Self.ledSpan(project: project, atOutput: clock.outUs, lengthUs: 4_000_000, comesInUs: comesInUs)
+        var text = EditOp.Text(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), text: words, look: id)
         if look.rows != nil {
             // Low at the left, where noteAt of the frame formats puts a note (src/utils/recording-editor/formats/).
             let canvas = layerCanvasSize, isUpright = canvas.height > canvas.width, width = isUpright ? 0.8 : 0.6
-            (text.text, text.size, text.block) = ("Name\nWho it is", isUpright ? 0.06 : 0.05, EditProject.TextBlock(width: width, align: .left))
+            (text.size, text.block) = (isUpright ? 0.06 : 0.05, EditProject.TextBlock(width: width, align: .left))
             (text.x, text.y) = ((isUpright ? 0.07 : 0.06) + width / 2, isUpright ? 0.73 : 0.82)
         }
         edit([.look(EditOp.Look(id: id, look: look)), .text(text)]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { ($0.texts ?? []).map(\.id) }) else { return }
             self.selectedText = id
+            self.goInto(span, comesInUs: comesInUs)
         }
     }
 

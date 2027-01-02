@@ -164,6 +164,18 @@ final class RecorderTranscriptCutViewTests: XCTestCase {
         XCTAssertTrue(model.screenReads.isEmpty)
     }
 
+    func testTheExportKeyOpensThePageBeforeItExports() {
+        let project = EditProject.whole(video: folder.appendingPathComponent("talk.mp4").path, durationUs: 60_000_000,
+                                        width: 1920, height: 1080, cursor: nil, recording: nil)
+        let service = FakeServiceLink(project: project) { project, _ in project }
+        let model = EditorModel.on(service, store: ProjectStore(url: folder.appendingPathComponent("edit.json")))
+        model.tool = .cut
+        model.openExportOrStart()
+        XCTAssertEqual(model.tool, .export)
+        XCTAssertNil(model.exportProgress)
+        XCTAssertFalse(model.exportWaiting)
+    }
+
     func testAnAnswerThatComesTooLateSaysWhatBecameOfTheEdit() {
         XCTAssertEqual(EditorSession.reason(LiveRecordingRPCClient.Failure.timeout(method: "edit.apply")),
                        "Nothing changed: the recorder service did not answer in time. Try it again in a moment.")
