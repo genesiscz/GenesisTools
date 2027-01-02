@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a hub mode with a model of its own (PRs, Inbox, Activity, Agents, Usage) answers about itself. `HubModel` asks
+/// What a hub mode with a model of its own (PRs, Inbox, Activity, Agents, Usage, Work, Ask) answers about itself. `HubModel` asks
 /// the model of a mode through `owner(of:)`, the one table keyed by `HubMode`, so a new mode with its own model adopts
 /// this protocol and adds one row there.
 ///
@@ -42,6 +42,7 @@ extension HubModel {
         case .agents: return .model(agents)
         case .usage: return .model(usage)
         case .work: return .model(work)
+        case .ask: return .model(ask)
         }
     }
 }

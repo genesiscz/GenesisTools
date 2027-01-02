@@ -11,6 +11,7 @@ import { okReply } from "@genesiscz/utils/output/reply";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { workMethods } from "@genesiscz/utils/work/api";
 import { registerWorkDoor } from "@genesiscz/utils/work/door";
+import type { z } from "zod";
 
 function deps(events = createAreaEventBus(), inService?: { agent: boolean }): EngineDeps {
     const dir = makeTempDir("gt-work-area-");
@@ -51,6 +52,14 @@ describe("the work area (work-items P7)", () => {
         for (const action of Object.values(AREAS.work.actions)) {
             expect(action.fallback).toBeUndefined();
         }
+    });
+
+    test("each action keeps the arguments of its own method", () => {
+        const refs: z.input<typeof AREAS.work.actions.drop.args>["refs"] = ["w_a"];
+        // @ts-expect-error: `refs` of `drop` are texts, not numbers.
+        const other: typeof refs = [1];
+        expect(AREAS.work.actions.drop.args.safeParse({ refs: other, why: "done" }).success).toBe(false);
+        expect(AREAS.work.actions.drop.args.safeParse({ refs, why: "done" }).success).toBe(true);
     });
 
     test("a read calls the door with the params and the call options apart, and emits nothing", async () => {

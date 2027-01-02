@@ -145,6 +145,7 @@ struct WidgetAwaitingList: View {
                 Text(verbatim: [WorkWords.type(row.type), project == nil ? row.project : nil].compactMap { $0 }
                     .joined(separator: " · "))
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                if let origin = row.origin { WorkOriginLine(origin: origin) }
             }
             Spacer(minLength: 4)
             KitButton("Confirm", symbol: "checkmark.seal.fill", kind: .ghost, size: .small,

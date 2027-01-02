@@ -79,6 +79,10 @@ public struct NativeGlassShapeSurface<SurfaceShape: Shape>: ViewModifier {
                     NativeSettingsDusk.tint
                 }.clipShape(shape)
             }.overlay(shape.stroke(.white.opacity(0.08), lineWidth: 1))
+        case .ember:
+            content.foregroundStyle(NativeThemePalette.emberText)
+                .background(NativeThemePalette.emberCard, in: shape)
+                .overlay(shape.stroke(NativeThemePalette.emberHairline, lineWidth: 1))
         }
     }
 }
@@ -120,7 +124,7 @@ public struct NativeGlassControl: ViewModifier {
     /// its bar does.
     static func isOpaque(theme: NativeSettingsTheme, reduceTransparency: Bool) -> Bool {
         switch theme.effective(reduceTransparency: reduceTransparency, systemReduceTransparency: false) {
-        case .solid, .graphite, .midnight: return true
+        case .solid, .graphite, .midnight, .ember: return true
         case .dusk: return reduceTransparency
         case .glass, .gradient: return false
         }
@@ -173,6 +177,7 @@ public struct NativeSettingsBackdrop: View {
         case .graphite: NativeThemePalette.graphiteBase
         case .midnight: NativeThemePalette.midnightBase
         case .dusk: NativeSettingsDusk()
+        case .ember: NativeThemePalette.emberBase
         }
     }
 }
@@ -200,6 +205,12 @@ public enum NativeThemePalette {
     public static let duskBase = rgb(28, 22, 34)
     public static let duskRaised = rgb(34, 27, 41)
     public static let duskCard = rgb(40, 31, 48)
+    /// Ember: the web look's warm surfaces and cream text.
+    public static let emberBase = rgb(23, 17, 13)
+    public static let emberCard = rgb(30, 23, 18)
+    public static let emberRaised = rgb(39, 31, 24)
+    public static let emberHairline = rgb(55, 43, 33)
+    public static let emberText = rgb(244, 236, 223)
 }
 
 /// The Dusk backdrop: `NativeThemePalette.duskBase` under a stronger purple-to-pink tint than Gradient's.
@@ -264,6 +275,7 @@ public struct NativePaneFill: View {
                 }
             case .graphite: NativeThemePalette.graphiteRaised
             case .midnight: NativeThemePalette.midnightRaised
+            case .ember: NativeThemePalette.emberRaised
             case .dusk:
                 // Frosted but dark, so the backdrop's purple still comes through; opaque under Reduce transparency.
                 if requestedOpaque || systemOpaque {

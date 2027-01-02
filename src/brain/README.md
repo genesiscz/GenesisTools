@@ -56,5 +56,5 @@ start on a work item is told to read your notes, once you wrote some.
 
 ## Add a source
 
-One file in `lib/sources/` with a `BrainSource`, its id in `SOURCE_IDS` (`lib/types.ts`) and its row in
+One file in `lib/sources/` with a `BrainSource`, its id in `SOURCE_IDS` (`src/utils/brain/api.ts`) and its row in
 `lib/sources/index.ts`. A source with words of other people starts with `models: false`.

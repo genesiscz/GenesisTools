@@ -2,6 +2,7 @@
  * One question to every source at once. Fixed rules find and order the passages, and no model takes part: a source gives
  * what holds the words of the question, and the passages with the most of them come first.
  */
+import { PASSAGES } from "@genesiscz/utils/brain/api";
 import { logger } from "@genesiscz/utils/logger";
 import {
     heldTerms,
@@ -21,9 +22,10 @@ import {
     type SourceId,
 } from "./types";
 
+export { PASSAGES };
+
 const { log } = logger.scoped("brain");
 
-export const PASSAGES = { default: 12, max: 50 };
 /** A source that needs longer is told as late, and the others answer without it. */
 const PATIENCE_MS = 20_000;
 /** With more sources, one of them takes at most this part of the answer. */
@@ -144,20 +146,27 @@ function shortTitle(title: string): string {
     return `${line.slice(0, space > 0 ? space : TITLE).trimEnd()} …`;
 }
 
-export async function askSources(asked: Question, deps: AskDeps): Promise<Answers> {
+/** What every source that this reader may ask said, before the passages are ordered. */
+async function gather(asked: Question, deps: AskDeps) {
     const terms = questionTerms(asked.question);
 
     if (terms.length === 0) {
         throw new BrainRefusal("The question has no word to look for. Name a thing, a person or a project.");
     }
 
-    const now = (deps.now ?? new Date()).getTime();
     const wanted = SOURCE_IDS.filter((id) => asked.sources === undefined || asked.sources.includes(id));
     const closed = wanted.flatMap((id) => closedReport(id, deps, asked) ?? []);
     const open = wanted.filter(
         (id) => accessOf(deps.config, id, deps.sources[id]).on && !closed.some((report) => report.id === id)
     );
     const pages = await Promise.all(open.map(async (id) => ({ id, ...(await search(id, terms, asked, deps)) })));
+    return { terms, wanted, closed, pages };
+}
+
+type Gathered = Awaited<ReturnType<typeof gather>>;
+
+function rank(asked: Question, deps: AskDeps, { terms, closed, pages }: Omit<Gathered, "wanted">): Answers {
+    const now = (deps.now ?? new Date()).getTime();
     const seen = new Set<string>();
     const found = pages
         .flatMap(({ id, passages }) => passages.map((passage) => ({ ...passage, source: id })))
@@ -196,17 +205,16 @@ export async function askSources(asked: Question, deps: AskDeps): Promise<Answer
         })
         .sort((a, b) => b.score - a.score);
     const limit = Math.min(asked.limit ?? PASSAGES.default, PASSAGES.max);
-    const each = open.length > 1 ? Math.ceil(limit * SHARE) : limit;
+    const each = pages.length > 1 ? Math.ceil(limit * SHARE) : limit;
     const taken = new Map<SourceId, number>();
     const shown = new Set<string>();
     const passages: CitedPassage[] = [];
 
     for (const { passage } of ranked) {
         const count = taken.get(passage.source) ?? 0;
-        // A session that was continued in another one holds the same words again.
         const same = `${passage.source} ${passage.text}`;
 
-        if (passages.length >= limit || count >= each || shown.has(same)) {
+        if (passages.length >= limit || count >= each || (deps.sources[passage.source].repeats && shown.has(same))) {
             continue;
         }
 
@@ -223,4 +231,43 @@ export async function askSources(asked: Question, deps: AskDeps): Promise<Answer
         sources: SOURCE_IDS.flatMap((id) => reports.find((report) => report.id === id) ?? []),
         weak: passages.length > 0 && best < 0.5,
     };
+}
+
+export async function askSources(asked: Question, deps: AskDeps): Promise<Answers> {
+    return rank(asked, deps, await gather(asked, deps));
+}
+
+const sameAs = ({ source, title, text }: CitedPassage) => `${source} ${title} ${text}`;
+
+/**
+ * One search, two views: what the asker sees, and what a model may read of it. A passage has the same number in both,
+ * so a number that the model cites stands on the asker's page.
+ */
+export async function askForAnswer(asked: Question, deps: AskDeps): Promise<{ shown: Answers; read: Answers }> {
+    const gathered = await gather(asked, deps);
+    const shown = rank(asked, deps, gathered);
+
+    if (deps.reader === "model") {
+        return { shown, read: shown };
+    }
+
+    const model: AskDeps = { ...deps, reader: "model" };
+    const closed = gathered.wanted.flatMap((id) => closedReport(id, model, asked) ?? []);
+    const pages = gathered.pages.filter(({ id }) => !closed.some((report) => report.id === id));
+    const read = rank(asked, model, { terms: gathered.terms, closed, pages });
+    const numbers = new Map(shown.passages.map((passage) => [sameAs(passage), passage.n]));
+    const passages = read.passages.map((passage) => {
+        const known = numbers.get(sameAs(passage));
+
+        if (known !== undefined) {
+            return { ...passage, n: known };
+        }
+
+        // A closed source took its place on the asker's page; the model reads it, so the page gets it too.
+        const added = { ...passage, n: shown.passages.length + 1 };
+        shown.passages.push(added);
+        return added;
+    });
+
+    return { shown, read: { ...read, passages } };
 }

@@ -1,13 +1,14 @@
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { makeTempDir } from "@genesiscz/utils/paths";
 import { z } from "zod";
 import type { Connector } from "../connectors/types";
+import { callWork } from "../handlers";
 import { runNotifyOnce } from "../notify";
 import type { LegacyHandoffs } from "../ports";
-import { triage, workerOf } from "../read";
+import { itemEndedByEventAt, READ_CAP, showItem, triage, workerOf } from "../read";
 import { loadWorkRules } from "../rules/load";
 import { type WorkContext, write } from "../service";
 import { applyChange } from "../store/apply";
@@ -520,6 +521,42 @@ describe("the event outside that ends an item", () => {
         expect((await fire(item.id)).ok).toBe(true);
         expect(now(item.id)?.state).toBe("done");
         expect(proofs(item.id)).toEqual([`auto: [doc 7 was signed](${page})`]);
+        expect(showItem(db, item.id)?.eventEnded).toBe(NOW.toISOString());
+        expect(itemEndedByEventAt(db, item.id)).toBe(NOW.toISOString());
+        const ended = async (since: Date, page: { order?: "updated"; limit?: number } = {}) => {
+            const fields = ["ref", "eventEnded", "reopenTells"];
+            return callWork(
+                "list",
+                { state: ["done"], byEvent: true, since: since.toISOString(), fields, ...page },
+                {
+                    ctx: ctx({ actor: TRIGGER_ACTOR }),
+                    call: {},
+                    alive: async () => null,
+                    context: async () => {
+                        throw new Error("a list needs no context report");
+                    },
+                }
+            );
+        };
+        expect(await ended(NOW)).toMatchObject({
+            ok: true,
+            data: [{ ref: item.id, eventEnded: NOW.toISOString(), reopenTells: false }],
+        });
+        expect(await ended(new Date(NOW.getTime() + 1000))).toMatchObject({ ok: true, data: [] });
+        // A later change of the item does not move when the event ended it.
+        const later = new Date(NOW.getTime() + 3_600_000);
+        expect(
+            (await write(ctx({ now: () => later.toISOString() }), { verb: "edit", ref: item.id, title: "sign it now" }))
+                .ok
+        ).toBe(true);
+        expect(await ended(new Date(NOW.getTime() + 1000))).toMatchObject({ ok: true, data: [] });
+
+        // A newer item that a person finished takes no place of the page.
+        const own = await write(owner(), { verb: "add", type: "task", project: "Home", title: "Done by hand" });
+        const hand = own.ok ? own.data.items[0].id : "";
+        const newest = { ...owner(), now: () => new Date(NOW.getTime() + 7_200_000).toISOString() };
+        expect((await write(newest, { verb: "finish", ref: hand, proof: "done" })).ok).toBe(true);
+        expect(await ended(NOW, { order: "updated", limit: 1 })).toMatchObject({ ok: true, data: [{ ref: item.id }] });
         // The event did no work, so the item names no worker and a reopen sends it no message.
         expect([now(item.id)?.worker, workerOf(db, item.id)]).toEqual([undefined, null]);
         expect(now(item.id)?.fields.triggers).toBeUndefined();
@@ -528,7 +565,111 @@ describe("the event outside that ends an item", () => {
         // The undo: the owner opens it again, and no trigger is left that could close it once more.
         expect((await write(owner(), { verb: "reopen", ref: item.id, why: "not yet" })).ok).toBe(true);
         expect(now(item.id)?.state).toBe("reopened");
+        expect(showItem(db, item.id)?.eventEnded).toBeUndefined();
+        expect(itemEndedByEventAt(db, item.id)).not.toBeNull();
         expect(armedItems(db)).toEqual([]);
+
+        // Finished again by hand: done, and no event ended it.
+        expect((await write(owner(), { verb: "finish", ref: item.id, proof: "signed by hand" })).ok).toBe(true);
+        expect(await ended(NOW)).toMatchObject({ ok: true, data: [] });
+    });
+
+    const listedByEvent = (params: Record<string, unknown>) =>
+        callWork(
+            "list",
+            { state: ["done"], byEvent: true, ...params },
+            {
+                ctx: ctx({ actor: TRIGGER_ACTOR }),
+                call: {},
+                alive: async () => null,
+                context: async () => {
+                    throw new Error("a list needs no context report");
+                },
+            }
+        );
+
+    test("the event is a condition of the query: no number of finishes by hand pushes an item off the page", async () => {
+        const { item } = await filed();
+        await write(owner(), { verb: "accept", refs: [item.id] });
+        await fire(item.id);
+        const own = await write(owner(), { verb: "add", type: "task", project: "Home", title: "Done by hand" });
+        const hand = own.ok ? own.data.items[0].id : "";
+        expect((await write(owner(), { verb: "finish", ref: hand, proof: "done" })).ok).toBe(true);
+        // Older than the event's item, and as many as one read takes.
+        db.run("CREATE TEMP TABLE one AS SELECT * FROM items WHERE id = ?", [hand]);
+        db.transaction(() => {
+            for (let index = 0; index < READ_CAP; index += 1) {
+                db.run("UPDATE one SET id = ?, created_ts = '2000-01-01T00:00:00Z'", [`w_hand${index}`]);
+                db.run("INSERT INTO items SELECT * FROM one");
+            }
+        })();
+
+        expect(await listedByEvent({ fields: ["ref"], limit: 1 })).toMatchObject({ data: [{ ref: item.id }] });
+    });
+
+    test("a proof that was edited decides, as it does for one item", async () => {
+        const { item } = await filed();
+        await fire(item.id);
+        db.run(
+            `INSERT INTO changes (v, ts, item, actor, kind, payload, origin)
+             SELECT v, ts, item, actor, 'proof-edited', json_object('finish', seq, 'text', 'signed by hand'), origin
+             FROM changes WHERE item = ? AND kind = 'moved' AND json_type(payload, '$.proof.text') = 'text'`,
+            [item.id]
+        );
+
+        expect(itemEndedByEventAt(db, item.id)).toBeNull();
+        expect(await listedByEvent({ fields: ["ref"] })).toMatchObject({ ok: true, data: [] });
+    });
+
+    test("a row, its end and its revision come from one moment, also when another process writes meanwhile", async () => {
+        const path = join(makeTempDir("work-snapshot"), "work.db");
+        db = openWorkDb(path);
+        const { item } = await filed();
+        await fire(item.id);
+        const rev = now(item.id)?.rev;
+        const other = openWorkDb(path);
+        const real = db.query.bind(db);
+        let wrote = false;
+        const spy = spyOn(db, "query").mockImplementation(((sql: string) => {
+            // The first read of a journal: the rows are read, their revisions and ends are not.
+            if (!wrote && sql.includes("FROM changes") && !sql.includes("FROM items")) {
+                wrote = true;
+                other.run("UPDATE items SET rev = rev + 100 WHERE id = ?", [item.id]);
+            }
+
+            return real(sql);
+        }) as typeof db.query);
+
+        try {
+            expect(await listedByEvent({ fields: ["ref", "rev", "eventEnded"] })).toMatchObject({
+                data: [{ ref: item.id, rev, eventEnded: NOW.toISOString() }],
+            });
+            expect(wrote).toBe(true);
+        } finally {
+            spy.mockRestore();
+            other.close();
+        }
+    });
+
+    test("an item a session claimed says that a reopen will message it", async () => {
+        const { item } = await filed();
+        expect((await write(owner(), { verb: "accept", refs: [item.id] })).ok).toBe(true);
+        expect((await write(owner(), { verb: "claim", ref: item.id })).ok).toBe(true);
+        expect((await fire(item.id)).ok).toBe(true);
+        expect(showItem(db, item.id)).toMatchObject({ eventEnded: NOW.toISOString(), reopenTells: true });
+        const listed = await callWork(
+            "list",
+            { state: ["done"], byEvent: true, fields: ["reopenTells"] },
+            {
+                ctx: ctx({ actor: TRIGGER_ACTOR }),
+                call: {},
+                alive: async () => null,
+                context: async () => {
+                    throw new Error("a list needs no context report");
+                },
+            }
+        );
+        expect(listed).toMatchObject({ ok: true, data: [{ reopenTells: true }] });
     });
 
     test("an item that nobody accepted ends here too, and still counts as not accepted", async () => {

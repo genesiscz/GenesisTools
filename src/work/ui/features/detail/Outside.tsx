@@ -27,7 +27,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@ui/vitrinka/atoms/popo
 import { Check, Copy, Pencil, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { clearDraft, useDraft } from "./drafts";
-import { outsideCopyQuery, pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
+import { eventUndoOf, outsideCopyQuery, pointerView, proofOf, SHA_CHARS, shortSha } from "./model";
 import { DETAIL_LIST, DETAIL_ROW, MARKDOWN_CLASS, When } from "./parts";
 
 /** A copy button that says it copied: the icon turns into a tick for a moment. */
@@ -156,10 +156,14 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                 </span>
                 <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-1">
                     {proof.state === "fixed" ? "Fixed" : "Done"} by{" "}
-                    {/* The comma holds on to the name: a flex gap before it read "Owner · web , Dec 15" (X-17). */}
-                    <span className="inline-flex min-w-0 items-baseline">
-                        <WorkerName who={proof.actor} link copy />,
-                    </span>
+                    {proof.byEvent ? (
+                        "its event,"
+                    ) : (
+                        // The comma holds on to the name: a flex gap before it read "Owner · web , Dec 15" (X-17).
+                        <span className="inline-flex min-w-0 items-baseline">
+                            <WorkerName who={proof.actor} link copy />,
+                        </span>
+                    )}
                     <When ts={proof.ts} />
                 </span>
                 {edited !== undefined && (
@@ -172,12 +176,15 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                         size="sm"
                         variant="secondary"
                         className="ml-auto"
-                        title="Nobody said that it is done: the event outside ended it. This opens the item again."
+                        title={`Nobody said that it is done: the event outside ended it. This opens the item again.${
+                            data.reopenTells === true
+                                ? " The last session that worked on it gets a message, if it still runs."
+                                : ""
+                        }`}
                         reason={reopen.isPending ? "Saving…" : undefined}
                         onClick={() =>
                             reopen.mutate({
-                                // The revision that the page shows: a later finish by hand is not undone.
-                                params: { ref: data.item.id, why: "Undo: it is not done yet.", ifRev: data.item.rev },
+                                params: eventUndoOf(data.item),
                             })
                         }
                         data-e2e="work-event-undo"

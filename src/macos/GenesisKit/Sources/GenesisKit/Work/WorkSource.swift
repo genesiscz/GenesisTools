@@ -57,16 +57,23 @@ public struct WorkRowValue: Identifiable, Equatable, Sendable, Decodable {
     /// When it last changed and when it was made (ISO moments): the list read gives `updated`, an outline node both.
     public var updated: String?
     public var created: String?
+    /// Its revision, when the read asked for it: a write names it so a later change is not overwritten.
+    public var rev: Int?
+    /// On a row of the items an event ended: when, and whether a reopen messages a session.
+    public var eventEnded: String?
+    public var reopenTells: Bool?
     public var id: String { ref }
 
     public init(ref: String, state: String, type: String, severity: String? = nil, worker: String? = nil,
                 title: String, project: String? = nil, slot: String? = nil, pairings: [WorkPairingValue]? = nil,
                 assignee: String? = nil, outsideBlockers: Int? = nil, origin: WorkOriginValue? = nil,
-                due: String? = nil, updated: String? = nil, created: String? = nil) {
+                due: String? = nil, updated: String? = nil, created: String? = nil, rev: Int? = nil,
+                eventEnded: String? = nil, reopenTells: Bool? = nil) {
         self.ref = ref; self.state = state; self.type = type; self.severity = severity
         self.worker = worker; self.title = title; self.project = project; self.slot = slot
         self.pairings = pairings; self.assignee = assignee; self.outsideBlockers = outsideBlockers
-        self.origin = origin; self.due = due; self.updated = updated; self.created = created
+        self.origin = origin; self.due = due; self.updated = updated; self.created = created; self.rev = rev
+        self.eventEnded = eventEnded; self.reopenTells = reopenTells
     }
 
     /// The states of an open item: the ones "Move to" offers.
@@ -664,6 +671,16 @@ public protocol WorkSource: AnyObject {
     /// Removes the daemon task that runs the trigger checks on this Mac: the write of `tools work triggers-uninstall`.
     func uninstallTriggers() async throws -> WorkTriggersUninstalled
     func perform(_ action: WorkScreenAction, project: String) async throws -> WorkActionOutcome
+    func agents(ref: String, project: String?) async throws -> WorkAgentChoices
+    func startAgent(_ request: WorkAgentRequest, project: String?) async throws
+    func reminderDraft(who: String, refs: [String], tone: WorkReminderTone, language: WorkReminderLanguage?,
+                       project: String?) async throws -> WorkReminderText
+    func reminderWrite(who: String, refs: [String], tone: WorkReminderTone, language: WorkReminderLanguage?,
+                       project: String?) async throws -> WorkReminderText
+    func reminded(who: String, refs: [String], at: String?, expect: String?,
+                  project: String?) async throws -> WorkReminderMarks
+    func undoEventEnd(ref: String, rev: Int?, project: String?) async throws
+    func endedByEvent(project: String?, since: Date) async throws -> [WorkRowValue]
     /// What a state verb would do, without doing it: the store's refusal, or the state the item would have.
     func dryRun(_ action: WorkScreenAction, project: String) async throws -> WorkDryAnswer
     /// Store changes from any writer and the service's connection state.
@@ -933,8 +950,26 @@ public final class LiveWorkSource: WorkSource {
         guard let fixed = WorkListParamsStateItem(rawValue: "fixed") else {
             throw WorkSourceError("This build of the Work service has no state fixed.")
         }
-        return WorkListParams(project: project, state: [fixed], fields: ["ref", "state", "type", "title", "project", "worker"],
+        return WorkListParams(project: project, state: [fixed],
+                              fields: ["ref", "state", "type", "title", "project", "worker", "origin"],
                               limit: 200, call: project.map { WorkListParamsCall(project: $0) })
+    }
+
+    public func undoEventEnd(ref: String, rev: Int?, project: String?) async throws {
+        let _: ReopenData = try reply(await rpc.work.reopen(WorkReopenParams(
+            ref: ref, why: "Undo: it is not done yet.", ifRev: rev, call: .init(project: project))))
+    }
+
+    public func endedByEvent(project: String?, since: Date) async throws -> [WorkRowValue] {
+        guard let done = WorkListParamsStateItem(rawValue: "done") else {
+            throw WorkSourceError("This build of the Work service has no state done.")
+        }
+        let moment = ISO8601DateFormatter().string(from: since)
+        return try reply(await rpc.work.list(WorkListParams(
+            project: project, state: [done], since: moment,
+            fields: ["ref", "state", "type", "title", "project", "origin", "rev", "eventEnded", "reopenTells"],
+            limit: 200, byEvent: true,
+            call: project.map { WorkListParamsCall(project: $0) })))
     }
 
     /// The most rows one read of the items below an item gives. The service cannot page this query, so a full page
@@ -1396,6 +1431,41 @@ public final class LiveWorkSource: WorkSource {
             var notify: [Notify]
         }
         var rows: [Row]
+    }
+
+    public func agents(ref: String, project: String?) async throws -> WorkAgentChoices {
+        try reply(await rpc.work.agents(WorkAgentsParams(ref: ref, call: .init(project: project))))
+    }
+
+    public func startAgent(_ request: WorkAgentRequest, project: String?) async throws {
+        struct Started: Decodable { struct Start: Decodable { let error: String? }; let start: Start? }
+        let data: Started = try reply(await rpc.work.startAgent(WorkStartAgentParams(
+            ref: request.ref, agent: request.agent, account: request.account, note: request.note,
+            folder: request.folder, again: request.again ? true : nil, call: .init(project: project))))
+        // A launcher that ran and failed may still have made a session, so the store notes it and the screen says it.
+        if let error = data.start?.error { throw WorkSourceError(error) }
+    }
+
+    public func reminderDraft(who: String, refs: [String], tone: WorkReminderTone, language: WorkReminderLanguage?,
+                              project: String?) async throws -> WorkReminderText {
+        try reply(await rpc.work.reminderDraft(WorkReminderDraftParams(
+            who: who, refs: refs, tone: WorkReminderDraftParamsTone(rawValue: tone.rawValue),
+            language: language.flatMap { WorkReminderDraftParamsLanguage(rawValue: $0.rawValue) },
+            call: .init(project: project))))
+    }
+
+    public func reminderWrite(who: String, refs: [String], tone: WorkReminderTone, language: WorkReminderLanguage?,
+                              project: String?) async throws -> WorkReminderText {
+        try reply(await rpc.work.reminderWrite(WorkReminderWriteParams(
+            who: who, refs: refs, tone: WorkReminderWriteParamsTone(rawValue: tone.rawValue),
+            language: language.flatMap { WorkReminderWriteParamsLanguage(rawValue: $0.rawValue) },
+            call: .init(project: project))))
+    }
+
+    public func reminded(who: String, refs: [String], at: String?, expect: String?,
+                         project: String?) async throws -> WorkReminderMarks {
+        try reply(await rpc.work.reminded(WorkRemindedParams(who: who, refs: refs, at: at, expect: expect,
+                                                             call: .init(project: project))))
     }
 
     private nonisolated func decode<D: Decodable, E: Encodable>(_ result: E) throws -> Envelope<D> {

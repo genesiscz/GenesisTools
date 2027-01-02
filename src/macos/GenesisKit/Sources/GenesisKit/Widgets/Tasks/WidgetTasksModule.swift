@@ -24,6 +24,7 @@ struct WidgetTasksModuleView: View {
     /// The status tabs' "Waits for me": the work items an agent fixed, in place of the to-dos.
     @State private var waitsForMe = false
     @StateObject private var awaiting: WidgetAwaitingConfirm
+    @StateObject private var eventEnded: WidgetEventEnded
 
     /// `awaitingSource` reads and confirms "Waits for me"; nil is the Work service.
     init(store: WidgetTasksStore, presentation: WidgetModulePresentation, handoffDisplay: WidgetHandoffDisplay = .folded,
@@ -34,6 +35,7 @@ struct WidgetTasksModuleView: View {
         self.showTaskTooltips = showTaskTooltips
         self.openHandoffSettings = openHandoffSettings
         _awaiting = StateObject(wrappedValue: WidgetAwaitingConfirm(source: awaitingSource))
+        _eventEnded = StateObject(wrappedValue: WidgetEventEnded(source: awaitingSource))
     }
 
     var body: some View {
@@ -49,6 +51,7 @@ struct WidgetTasksModuleView: View {
                     if presentation == .expanded {
                         WidgetTaskComposer(store: store)
                         filters
+                        WidgetEventEndedList(model: eventEnded, project: store.project.isEmpty ? nil : store.project)
                         if waitsForMe {
                             ScrollView { WidgetAwaitingList(model: awaiting, project: store.project.isEmpty ? nil : store.project) }
                         } else {
@@ -103,9 +106,10 @@ struct WidgetTasksModuleView: View {
             }
             IconButton(systemName: "arrow.clockwise", tooltip: "Refresh tasks") {
                 store.refresh(force: true)
-                if waitsForMe, presentation == .expanded {
+                if presentation == .expanded {
                     let project = store.project.isEmpty ? nil : store.project
-                    Task { await awaiting.load(project: project) }
+                    Task { await eventEnded.load(project: project) }
+                    if waitsForMe { Task { await awaiting.load(project: project) } }
                 }
             }
                 .opacity(store.isLoading ? 0 : 1)

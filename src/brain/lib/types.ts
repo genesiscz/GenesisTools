@@ -1,7 +1,6 @@
 import type { QuestionTerm } from "@genesiscz/utils/text/question-terms";
 
-export const SOURCE_IDS = ["notes", "work", "sessions", "meetings", "mail", "teams"] as const;
-export type SourceId = (typeof SOURCE_IDS)[number];
+export { SOURCE_IDS, type SourceId } from "@genesiscz/utils/brain/api";
 
 /** Who reads the answer. An agent is a model: what it reads goes to the provider of that model. */
 export type Reader = "owner" | "model";
@@ -45,6 +44,8 @@ export interface BrainSource {
     models: boolean;
     /** How far back it reads when the question names no day; null: everything. */
     days: number | null;
+    /** The same words can stand under several titles, so only the best of them is shown. */
+    repeats?: true;
     find(ask: SourceAsk): Promise<Found>;
 }
 

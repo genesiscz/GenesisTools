@@ -4059,6 +4059,7 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "byEvent": true,
       "order": "created",
       "pairing": [],
       "call": {
@@ -4139,6 +4140,7 @@
       ],
       "limit": 1,
       "after": "fixture",
+      "byEvent": true,
       "order": "created",
       "pairing": [
         "in-sync"
@@ -4187,6 +4189,7 @@
             "due": "fixture",
             "tags": [],
             "updated": "fixture",
+            "rev": -9007199254740991,
             "pairings": [],
             "waiting": {
               "who": "fixture",
@@ -4194,7 +4197,9 @@
               "since": "fixture",
               "link": "fixture",
               "until": "fixture"
-            }
+            },
+            "eventEnded": "fixture",
+            "reopenTells": true
           }
         ],
         "diagnostics": [
@@ -4288,6 +4293,7 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "byEvent": true,
       "order": "created",
       "pairing": [],
       "call": {
@@ -4333,6 +4339,7 @@
               "fixture"
             ],
             "updated": "fixture",
+            "rev": -9007199254740991,
             "pairings": [
               {
                 "connector": "fixture",
@@ -4351,7 +4358,9 @@
               "since": "fixture",
               "link": "fixture",
               "until": "fixture"
-            }
+            },
+            "eventEnded": "fixture",
+            "reopenTells": true
           }
         ],
         "diagnostics": [],
@@ -4409,6 +4418,7 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "byEvent": true,
       "order": "created",
       "pairing": [],
       "call": {
@@ -4460,6 +4470,7 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "byEvent": true,
       "order": "created",
       "pairing": [],
       "call": {
@@ -4521,6 +4532,7 @@
       "fields": [],
       "limit": 1,
       "after": "fixture",
+      "byEvent": true,
       "order": "created",
       "pairing": [],
       "call": {
@@ -28956,6 +28968,991 @@
         "override": "fixture",
         "project": "fixture"
       }
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.ask",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "question": "fixture",
+          "words": [],
+          "passages": [],
+          "sources": [],
+          "weak": true
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "brain.ask",
+    "params": {
+      "question": "fixture",
+      "sources": [
+        "notes"
+      ],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "question": "fixture",
+          "words": [
+            "fixture"
+          ],
+          "passages": [
+            {
+              "n": -9007199254740991,
+              "source": "notes",
+              "title": "fixture",
+              "text": "fixture",
+              "by": "fixture",
+              "at": "fixture",
+              "project": "fixture",
+              "url": "fixture",
+              "command": "fixture",
+              "outside": true
+            }
+          ],
+          "sources": [
+            {
+              "id": "notes",
+              "label": "fixture",
+              "state": "searched",
+              "found": -9007199254740991,
+              "note": "fixture"
+            }
+          ],
+          "weak": true
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.ask",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "question": "fixture",
+          "words": [],
+          "passages": [
+            {
+              "n": -9007199254740991,
+              "source": "notes",
+              "title": "fixture",
+              "text": "fixture",
+              "by": null,
+              "at": null,
+              "project": null,
+              "url": null,
+              "command": null,
+              "outside": true
+            }
+          ],
+          "sources": [],
+          "weak": true
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.ask",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.ask",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "brain.ask",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.answer",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "found": {
+            "question": "fixture",
+            "words": [],
+            "passages": [],
+            "sources": [],
+            "weak": true
+          },
+          "answer": {
+            "text": "fixture",
+            "enough": true,
+            "by": "fixture",
+            "note": "fixture",
+            "closed": "fixture"
+          }
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "brain.answer",
+    "params": {
+      "question": "fixture",
+      "sources": [
+        "notes"
+      ],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "found": {
+            "question": "fixture",
+            "words": [
+              "fixture"
+            ],
+            "passages": [
+              {
+                "n": -9007199254740991,
+                "source": "notes",
+                "title": "fixture",
+                "text": "fixture",
+                "by": "fixture",
+                "at": "fixture",
+                "project": "fixture",
+                "url": "fixture",
+                "command": "fixture",
+                "outside": true
+              }
+            ],
+            "sources": [
+              {
+                "id": "notes",
+                "label": "fixture",
+                "state": "searched",
+                "found": -9007199254740991,
+                "note": "fixture"
+              }
+            ],
+            "weak": true
+          },
+          "answer": {
+            "text": null,
+            "enough": true,
+            "by": null,
+            "note": null,
+            "closed": null
+          }
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.answer",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "found": {
+            "question": "fixture",
+            "words": [],
+            "passages": [
+              {
+                "n": -9007199254740991,
+                "source": "notes",
+                "title": "fixture",
+                "text": "fixture",
+                "by": null,
+                "at": null,
+                "project": null,
+                "url": null,
+                "command": null,
+                "outside": true
+              }
+            ],
+            "sources": [],
+            "weak": true
+          },
+          "answer": {
+            "text": "fixture",
+            "enough": true,
+            "by": "fixture",
+            "note": "fixture",
+            "closed": "fixture"
+          }
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.answer",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.answer",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "brain.answer",
+    "params": {
+      "question": "fixture",
+      "sources": [],
+      "since": "fixture",
+      "until": "fixture",
+      "limit": 1
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.notes",
+    "params": {
+      "only": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "folder": "fixture",
+          "notes": [],
+          "empty": [],
+          "left": [],
+          "off": true
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "brain.notes",
+    "params": {
+      "only": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "folder": null,
+          "notes": [
+            {
+              "name": "fixture",
+              "path": "fixture",
+              "text": "fixture"
+            }
+          ],
+          "empty": [
+            "fixture"
+          ],
+          "left": [
+            "fixture"
+          ],
+          "off": true
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.notes",
+    "params": {
+      "only": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "folder": "fixture",
+          "notes": [],
+          "empty": [],
+          "left": [],
+          "off": true
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.notes",
+    "params": {
+      "only": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.notes",
+    "params": {
+      "only": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "brain.notes",
+    "params": {
+      "only": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.sources",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": [],
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "brain.sources",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": [
+          {
+            "id": "notes",
+            "label": "fixture",
+            "reads": "fixture",
+            "on": true,
+            "models": true,
+            "said": "fixture"
+          }
+        ],
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.sources",
+    "params": {},
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": [
+          {
+            "id": "notes",
+            "label": "fixture",
+            "reads": "fixture",
+            "on": true,
+            "models": true,
+            "said": null
+          }
+        ],
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.sources",
+    "params": {},
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.sources",
+    "params": {},
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "brain.sources",
+    "params": {},
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.use",
+    "params": {
+      "source": "notes",
+      "on": true,
+      "models": true,
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "id": "notes",
+          "label": "fixture",
+          "reads": "fixture",
+          "on": true,
+          "models": true,
+          "said": "fixture"
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "brain.use",
+    "params": {
+      "source": "notes",
+      "on": true,
+      "models": true,
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "id": "notes",
+          "label": "fixture",
+          "reads": "fixture",
+          "on": true,
+          "models": true,
+          "said": null
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.use",
+    "params": {
+      "source": "notes",
+      "on": true,
+      "models": true,
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "id": "notes",
+          "label": "fixture",
+          "reads": "fixture",
+          "on": true,
+          "models": true,
+          "said": "fixture"
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.use",
+    "params": {
+      "source": "notes",
+      "on": true,
+      "models": true,
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.use",
+    "params": {
+      "source": "notes",
+      "on": true,
+      "models": true,
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "brain.use",
+    "params": {
+      "source": "notes",
+      "on": true,
+      "models": true,
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.start",
+    "params": {
+      "folder": "fixture",
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "folder": "fixture",
+          "made": []
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": []
+    }
+  },
+  {
+    "method": "brain.start",
+    "params": {
+      "folder": "fixture",
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "folder": "fixture",
+          "made": [
+            "fixture"
+          ]
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.start",
+    "params": {
+      "folder": "fixture",
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "ran",
+      "via": "fixture",
+      "value": {
+        "ok": true,
+        "data": {
+          "folder": "fixture",
+          "made": []
+        },
+        "error": "fixture",
+        "fix": "fixture"
+      },
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "brain.start",
+    "params": {
+      "folder": "fixture",
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [],
+      "manual": "fixture"
+    }
+  },
+  {
+    "method": "brain.start",
+    "params": {
+      "folder": "fixture",
+      "ownerSaid": "fixture"
+    },
+    "result": {
+      "status": "unreachable",
+      "skipped": [
+        {
+          "way": "fixture",
+          "code": "fixture",
+          "reason": "fixture",
+          "fix": {
+            "command": "fixture",
+            "sentence": "fixture"
+          }
+        }
+      ],
+      "manual": null
+    }
+  },
+  {
+    "method": "brain.start",
+    "params": {
+      "folder": "fixture",
+      "ownerSaid": "fixture"
     },
     "result": {
       "status": "unreachable",

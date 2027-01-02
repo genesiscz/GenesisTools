@@ -650,6 +650,24 @@ describe("the read messages and answers of the Items list", () => {
 });
 
 describe("a preferences write from the widget", () => {
+    it("reads and keeps a look that a newer build stored, and writes none it does not know", async () => {
+        const root = await mkdtemp(join(tmpdir(), "widget-look-"));
+
+        try {
+            await Bun.write(join(root, "state.json"), '{"preferences":{"panelBackground":"aurora"}}');
+            const stored = await performWidgetAction({
+                root,
+                input: { action: "preferences", patch: { inboxFilter: "inbox" } },
+            });
+            expect(stored).toMatchObject({ inboxFilter: "inbox", panelBackground: "aurora" });
+            await expect(
+                performWidgetAction({ root, input: { action: "preferences", patch: { panelBackground: "aurora" } } })
+            ).rejects.toThrow(/panelBackground/);
+        } finally {
+            await rm(root, { recursive: true, force: true });
+        }
+    });
+
     it("is refused when it names a key the preferences do not have, and stores nothing", async () => {
         const root = await mkdtemp(join(tmpdir(), "widget-preferences-"));
 

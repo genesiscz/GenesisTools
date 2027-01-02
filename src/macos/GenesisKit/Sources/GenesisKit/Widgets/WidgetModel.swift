@@ -536,6 +536,8 @@ public final class WidgetModel: ObservableObject {
                                                        systemReduceTransparency: false)
         case "theme":
             return appearance.theme
+        case "ember":
+            return .ember
         default:
             return .graphite
         }

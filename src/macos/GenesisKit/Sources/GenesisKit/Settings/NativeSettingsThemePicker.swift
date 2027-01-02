@@ -97,6 +97,7 @@ public struct NativeSettingsThemePicker: View {
         case .graphite: NativeThemePalette.graphiteBase
         case .midnight: NativeThemePalette.midnightBase
         case .dusk: NativeSettingsDusk()
+        case .ember: NativeThemePalette.emberBase
         }
     }
 }

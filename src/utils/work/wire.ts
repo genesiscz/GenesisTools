@@ -138,8 +138,12 @@ export const listRowSchema = itemRowSchema
         due: z.string().optional(),
         tags: z.array(z.string()).optional(),
         updated: z.string().optional(),
+        rev: z.number().int().optional(),
         pairings: z.array(pairingRowSchema).optional(),
         waiting: waitingRowSchema.optional(),
+        /** With byEvent: when the event ended it, and whether a reopen messages a session. */
+        eventEnded: z.string().optional(),
+        reopenTells: z.boolean().optional(),
     })
     .partial();
 
@@ -438,7 +442,7 @@ export const triggerRunReportSchema = z.object({
 });
 
 /** The reply envelope every door returns (`Reply<T>` in `src/utils/output/reply.ts`). */
-export function replySchemaOf(data: z.ZodType) {
+export function replySchemaOf<TData extends z.ZodType>(data: TData) {
     return z.object({
         v: z.literal(1),
         verb: z.string(),

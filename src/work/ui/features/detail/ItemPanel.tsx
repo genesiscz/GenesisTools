@@ -55,7 +55,7 @@ import { ChildActions, Children, hangsBelow, useChildOutline } from "./Children"
 import { revConflictOf } from "./conflict";
 import { useDraft } from "./drafts";
 import { EditPlacesProvider } from "./edit-place";
-import { drawerBounds, drawerWidth, maxSeq, type RemoteNotice, remoteNotice } from "./model";
+import { drawerBounds, drawerWidth, maxSeq, proofOf, type RemoteNotice, remoteNotice } from "./model";
 import { OriginReply } from "./OriginReply";
 import { outsidePointers, Pairings, Pointers, ProofBlock } from "./Outside";
 import { Properties } from "./Properties";
@@ -699,6 +699,9 @@ function ItemDetail({
     // On its own page the title stands in the main column, the state beside it at the top of the rail, the proof in
     // the activity, and the path in the page's bar.
     const page = host === "page";
+    // An item that an event outside ended says so under its title, with its Undo: nobody here said that it is done.
+    const proof = proofOf(data.log);
+    const proofOnTop = !page || (proof?.byEvent === true && item.state === proof.state);
 
     const stateControl = (
         <StateControl
@@ -777,7 +780,7 @@ function ItemDetail({
             <AgentStart key={`${item.id}:agent`} item={item} />
             {!page && stateControl}
             {notice !== null && <NoticeBar notice={notice} onDismiss={dismiss} />}
-            {!page && <ProofBlock data={data} />}
+            {proofOnTop && <ProofBlock data={data} />}
         </div>
     );
 
@@ -864,7 +867,7 @@ function ItemDetail({
 
     const activity = (
         <Section title="Activity">
-            <Activity data={data} onOpenItem={onOpenItem} proof={page ? <ProofBlock data={data} /> : undefined} />
+            <Activity data={data} onOpenItem={onOpenItem} proof={proofOnTop ? undefined : <ProofBlock data={data} />} />
         </Section>
     );
 

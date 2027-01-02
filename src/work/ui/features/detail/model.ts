@@ -21,7 +21,7 @@ import {
     type RefKind,
 } from "@genesiscz/utils/work/model/vocab";
 import type { OutlineNode, OutlineResult } from "@genesiscz/utils/work/tree";
-import { EVENT_PROOF } from "@genesiscz/utils/work/triggers/types";
+import { isEventProof } from "@genesiscz/utils/work/triggers/types";
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
 export { allowedVerbs, VERB_ORDER } from "@app/work/ui/lib/verbs";
@@ -339,11 +339,11 @@ export function describeChange(change: { kind: string; payload: unknown }, conte
             };
         case "pointed": {
             const pointer = record(p.pointer);
-            return { title: `added a ${text(pointer.kind) ?? ""} pointer`, meta: text(pointer.target) };
+            return { title: `added ${pointerWords(text(pointer.kind))}`, meta: pointerPlace(text(pointer.target)) };
         }
         case "unpointed": {
             const pointer = record(p.pointer);
-            return { title: `removed a ${text(pointer.kind) ?? ""} pointer`, meta: text(pointer.target) };
+            return { title: `removed ${pointerWords(text(pointer.kind))}`, meta: pointerPlace(text(pointer.target)) };
         }
         case "logged": {
             const result = text(p.result) ?? "?";
@@ -581,6 +581,17 @@ const POINTER_LABEL: Record<string, string> = {
     todo: "Todo",
     "session-todo": "Session todo",
 };
+
+/** "a pull request", "an attachment", "a file": what a line of the history says was added or removed. */
+function pointerWords(kind: string | undefined): string {
+    const word = (POINTER_LABEL[kind ?? ""] ?? kind ?? "reference").toLowerCase();
+    return `${/^[aeiou]/.test(word) ? "an" : "a"} ${word}`;
+}
+
+/** A file outside a repository by its name: its folder on this Mac says nothing, and the attachment row holds it. */
+function pointerPlace(target: string | undefined): string | undefined {
+    return target?.startsWith("/") ? (target.split("/").at(-1) ?? target) : target;
+}
 
 export interface PointerView {
     kind: string;
@@ -922,6 +933,13 @@ export interface ProofView {
     byEvent: boolean;
 }
 
+/** The Undo of an end by an event names the revision that the page shows, so a later finish by hand is not undone. */
+export const eventUndoOf = ({ id, rev }: { id: string; rev: number }) => ({
+    ref: id,
+    why: "Undo: it is not done yet.",
+    ifRev: rev,
+});
+
 export function proofOf(log: readonly Change[]): ProofView | null {
     const moves = [...log].sort((a, b) => b.seq - a.seq).filter((change) => change.kind === "moved");
 
@@ -935,7 +953,7 @@ export function proofOf(log: readonly Change[]): ProofView | null {
             const commits = Array.isArray(proof.commits)
                 ? proof.commits.filter((sha): sha is string => typeof sha === "string")
                 : [];
-            const byEvent = change.actor.kind === "connector" && said.startsWith(EVENT_PROOF);
+            const byEvent = isEventProof(change.actor.kind, said);
             return { text: said, commits, ts: change.ts, actor: actorLabel(change.actor), state: to, byEvent };
         }
     }

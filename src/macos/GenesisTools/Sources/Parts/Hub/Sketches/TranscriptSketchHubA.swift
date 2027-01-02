@@ -81,6 +81,7 @@ enum TranscriptSketchModes {
         case .agents: return "person.2"
         case .usage: return "chart.bar.xaxis"
         case .work: return "checklist"
+        case .ask: return "questionmark.bubble"
         }
     }
 }

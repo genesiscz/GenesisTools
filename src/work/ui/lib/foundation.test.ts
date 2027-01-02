@@ -83,7 +83,7 @@ import {
     workSettingsStore,
 } from "@app/work/ui/lib/settings";
 import { TIME_DEFAULTS, type TimeKind, timeMark, timeText, timeTip, timeVerdict } from "@app/work/ui/lib/time-tone";
-import { createUndoStack, type UndoEntry, type UndoNotifier, workUndo } from "@app/work/ui/lib/undo";
+import { createUndoStack, type UndoEntry, type UndoNotifier, undoWords, workUndo } from "@app/work/ui/lib/undo";
 import type { PathLinkFacts } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { workMethods } from "@genesiscz/utils/work/api";
@@ -130,6 +130,14 @@ function recorder(): UndoNotifier & { seen: string[] } {
 }
 
 describe("undo stack", () => {
+    test("a note says Undone only when nothing stayed behind", () => {
+        expect(undoWords("Undo", "Severity set to high", [])).toBe("Undone: Severity set to high");
+        expect(undoWords("Redo", "Severity set to high", undefined)).toBe("Redone: Severity set to high");
+        expect(undoWords("Undo", "Severity set to high", ['the severity of "Export"'])).toBe(
+            'Undo: Severity set to high. This stays, it changed since: the severity of "Export"'
+        );
+    });
+
     test("an undo and a redo run the inverse and the write again", async () => {
         const notes = recorder();
         const stack = createUndoStack(notes);

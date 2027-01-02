@@ -15,6 +15,8 @@ export const sessionsSource: BrainSource = {
     reads: "what you asked Claude, Codex and Grok (the start of each session, about 5,000 characters), not what they answered",
     models: true,
     days: 180,
+    // A session that was continued in another one holds the same words again.
+    repeats: true,
     async find({ terms, since, until, signal }) {
         const own = whoIsCallingHere().sessionId;
         const pages = await Promise.all(

@@ -10,8 +10,17 @@ public final class WorkItemInspectorDrafts: ObservableObject {
     private struct Draft { var text = ""; var revision = UUID(); var at = Date() }
     @Published private var values: [Key: Draft] = [:]
     @Published fileprivate var sending: Set<Key> = []
+    /// The newest request to a model of each field, and the newest whose reply stands there. Here, because the panel
+    /// that asked can be closed before the reply.
+    var modelAsked: [Key: Int] = [:]
+    var modelLanded: [Key: Int] = [:]
 
     public init() {}
+
+    /// What was typed under a key; nil when nothing waits there.
+    func typed(_ key: Key) -> String? { values[key]?.text }
+
+    func forget(_ key: Key) { values[key] = nil }
 
     func binding(_ key: Key) -> Binding<String> {
         Binding(get: { self.values[key]?.text ?? "" }, set: {
@@ -193,6 +202,8 @@ public struct WorkItemInspector: View {
                               form: .compact, identifier: "work.detail.refresh-failure") { model.reload() }
             }
             actions(detail, ref: ref)
+            WorkEventEndRow(model: model, detail: detail)
+            WorkAgentStartSection(model: model, drafts: drafts, item: detail.item)
             let pairings = model.pairings(for: ref)
             if !pairings.isEmpty {
                 section("Connections") {
@@ -233,7 +244,11 @@ public struct WorkItemInspector: View {
             WorkItemWaits(item: detail.item, pending: model.pending.contains(ref),
                           write: { await model.write($0, undo: $1) },
                           readTriggers: { try await model.triggers(for: ref) },
-                          externalLink: externalLink, showsEmpty: preferences.showsEmptySections, drafts: drafts)
+                          externalLink: externalLink, showsEmpty: preferences.showsEmptySections, drafts: drafts,
+                          reminder: { wait in
+                              AnyView(WorkReminderSection(model: model, drafts: drafts, item: detail.item, wait: wait,
+                                                          externalLink: externalLink).id(wait.who))
+                          })
             // An epic's plan children show under Children; only a handoff holds tasks of its own.
             if detail.item.type == "handoff", let members = detail.members, !members.isEmpty {
                 section("Tasks", count: members.count) {
@@ -1188,11 +1203,17 @@ private struct WorkInspectorEvent: View, Equatable {
                 WorkHistoryClock(date: event.ts, setting: setting)
             }
             if let summary = event.summary, !summary.isEmpty {
-                Text(verbatim: summary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                words(summary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
         }
         .accessibilityElement(children: .combine)
         .liveRow(selected: false)
+    }
+
+    private func words(_ summary: String) -> Text {
+        event.summaryIsProof
+            ? Text(MarkdownContentView.inline(summary, codeBackground: Color.primary.opacity(0.08)))
+            : Text(verbatim: summary)
     }
 
     private var name: some View {

@@ -15,6 +15,7 @@ import {
     type Moves,
     type PlacedRow,
     placedRows,
+    reasonWords,
     roomOf,
     shiftWeek,
     showDay,
@@ -245,7 +246,7 @@ function WeekBoard({
                                 >
                                     {row.title}
                                 </ItemLink>
-                                <span className="text-xs text-muted-foreground">{row.why}</span>
+                                <span className="text-xs text-muted-foreground">{reasonWords(row.why)}</span>
                             </li>
                         ))}
                     </ul>
@@ -430,7 +431,7 @@ function ProposalCard({
                 {proposal.project} · {proposal.hours} h{more.length > 0 ? `, goes on ${more.join(", ")}` : ""}
                 {row.moved ? " · moved by you" : ""}
             </p>
-            <p className="text-xs text-muted-foreground">{proposal.why}</p>
+            <p className="text-xs text-muted-foreground">{reasonWords(proposal.why)}</p>
             <div className="flex items-center gap-1">
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => onTake(row)} data-week-accept="">
                     Accept

@@ -49,6 +49,8 @@ export function parseWidgetSessionKey(key: string): WidgetTarget | undefined {
     }
 }
 
+const PANEL_BACKGROUNDS = ["dark", "glass", "theme", "ember"] as const;
+
 export const widgetPreferencesSchema = z.object({
     excludedKeys: z.array(z.string()).default([]),
     projects: z.array(z.string()).default([]),
@@ -74,8 +76,12 @@ export const widgetPreferencesSchema = z.object({
     topPosition: z.number().min(0).max(1).default(0.5),
     hoverPreviews: z.boolean().default(true),
     glassEffect: z.boolean().default(true),
-    /** The widget panel's own background: "dark" (solid near-black), "glass", or "theme" (the app-wide theme). */
-    panelBackground: z.enum(["dark", "glass", "theme"]).default("dark"),
+    /**
+     * The widget panel's own background: "dark" (solid near-black), "glass", "theme" (the app-wide theme) or "ember"
+     * (warm near-black). Any name is read and kept, so a look that a newer build stored does not make the state
+     * unreadable; the app shows the default for one it does not know. A write names one of these.
+     */
+    panelBackground: z.string().max(40).default("dark"),
     /** The hover list's rows show their waiting question under the session. */
     previewQuestion: z.boolean().default(true),
     display: z.string().default(""),
@@ -238,7 +244,11 @@ export const widgetPreferencesSchema = z.object({
 // Zod defaults also run inside partial objects; a patch must retain only supplied keys. A key the schema does not
 // know is refused, so a misspelled write fails instead of being stripped while the write reports success.
 export const widgetPreferencesPatchSchema = z.record(z.string(), z.unknown()).transform((input, context) => {
-    const parsed = widgetPreferencesSchema.partial().strict().safeParse(input);
+    const parsed = widgetPreferencesSchema
+        .extend({ panelBackground: z.enum(PANEL_BACKGROUNDS).default("dark") })
+        .partial()
+        .strict()
+        .safeParse(input);
     if (!parsed.success) {
         for (const issue of parsed.error.issues) {
             context.addIssue({ ...issue });

@@ -195,6 +195,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         /// Who did it, whole: the session face reads it.
         public var byActor: WorkDetailActor?
         public var summary: String?
+        /// The summary is a proof, and a proof is markdown ("[acme/web#12 was merged](https://…)"); the rest is plain words.
+        public var summaryIsProof = false
         /// The event's verb and subject, derived from its payload before the view reads it.
         public var action: String
         /// The other item a link names (`linked`, `unlinked`): the history writes its title after the action, so the
@@ -226,10 +228,11 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             actor = who.label
             byActor = who
             let payload = try box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .payload) ?? [:]
-            summary = try box.decodeIfPresent(String.self, forKey: .summary)
+            let said = try box.decodeIfPresent(String.self, forKey: .summary)
                 ?? payload["text"]?.workDetailString ?? payload["why"]?.workDetailString
-                ?? payload["proof"]?.workDetailObject?["text"]?.workDetailString
-                ?? payload["note"]?.workDetailString
+            let proof = payload["proof"]?.workDetailObject?["text"]?.workDetailString
+            summary = said ?? proof ?? payload["note"]?.workDetailString
+            summaryIsProof = said == nil && proof != nil
             if let measured = payload["measured"]?.workDetailString {
                 summary = [summary, measured].compactMap { $0 }.joined(separator: "\n")
             }
@@ -318,6 +321,29 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     public var refs: [Ref]
     public var pointers: [Pointer]
     public var log: [Event]
+    /// When an outside event ended it and nobody said so since (ISO); nil when a person or an agent did.
+    public var eventEnded: String?
+    /// With `eventEnded`: a reopen sends its reason to the session that worked on it.
+    public var reopenTells: Bool?
+
+    /// How long "done by its event" offers its Undo; after that "Reopen" stays in the actions.
+    public static let eventUndoWindow: TimeInterval = 24 * 60 * 60
+
+    /// When the Undo of an event end stops: a day after it; nil for a time that does not read.
+    public static func eventUndoEnds(_ eventEnded: String?) -> Date? {
+        eventEnded.flatMap { WorkMoment($0, calendar: .work) }?.date.addingTimeInterval(eventUndoWindow)
+    }
+
+    /// What the tooltip of that Undo says.
+    public static func eventUndoHelp(tells: Bool) -> String {
+        let opens = "Nobody said that it is done. This opens the item again."
+        return tells ? "\(opens) The last session that worked on it gets a message, if it still runs." : opens
+    }
+
+    public func offersEventUndo(now: Date = Date()) -> Bool {
+        guard item.state == "done", let ends = Self.eventUndoEnds(eventEnded) else { return false }
+        return now < ends
+    }
 
     /// The item right above this one in the plan tree: its outgoing `parent` link. A handoff it is only a task of
     /// is among the ancestors but is no parent.
@@ -355,12 +381,13 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
     }
 
     public init(item: Item, members: [WorkRowValue]? = nil, refs: [Ref] = [], pointers: [Pointer] = [], log: [Event] = [],
-                ancestors: [WorkRowValue] = [], children: [WorkRowValue] = [], rollup: WorkRollupValue? = nil) {
+                ancestors: [WorkRowValue] = [], children: [WorkRowValue] = [], rollup: WorkRollupValue? = nil,
+                eventEnded: String? = nil) {
         self.item = item; self.members = members; self.refs = refs; self.pointers = pointers; self.log = log
-        self.ancestors = ancestors; self.children = children; self.rollup = rollup
+        self.ancestors = ancestors; self.children = children; self.rollup = rollup; self.eventEnded = eventEnded
     }
 
-    private enum CodingKeys: String, CodingKey { case item, members, ancestors, children, rollup, refs, pointers, log }
+    private enum CodingKeys: String, CodingKey { case item, members, ancestors, children, rollup, refs, pointers, log, eventEnded, reopenTells }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         item = try box.decode(Item.self, forKey: .item)
@@ -373,6 +400,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             + (relationships?.incoming ?? []).map { Ref(kind: $0.kind, other: $0.from, outgoing: false, byActor: $0.by) }
         pointers = try box.decodeIfPresent([Pointer].self, forKey: .pointers) ?? []
         log = try box.decodeIfPresent([Event].self, forKey: .log) ?? []
+        eventEnded = try box.decodeIfPresent(String.self, forKey: .eventEnded)
+        reopenTells = try box.decodeIfPresent(Bool.self, forKey: .reopenTells)
     }
 
     private struct References: Decodable {

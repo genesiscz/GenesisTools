@@ -60,6 +60,31 @@ final class HubNavigationTests: XCTestCase {
         XCTAssertEqual(writes, 1)
     }
 
+    /// `--hub --mode <m>` on a cold start: the first session list must not bring the window back to Sessions.
+    @MainActor
+    func testAColdStartStaysInTheModeThatWasAskedFor() async throws {
+        for wanted in [HubMode.ask, .usage] {
+            let model = isolatedModel()
+            model.initialMode = wanted
+            model.mode = wanted
+            let settled = expectation(description: "\(wanted.rawValue) settles")
+            model.onSettled = { settled.fulfill() }
+            model.readSessions = { _ in [HubSession(sessionId: "fixture-a")] }
+            model.loadSessions()
+            await fulfillment(of: [settled], timeout: 2)
+            XCTAssertEqual(model.mode, wanted)
+            XCTAssertNil(model.selectedID, "no session is opened behind \(wanted.rawValue)")
+        }
+    }
+
+    func testAWorkPassageNamesItsItem() throws {
+        let item = { (text: String) in HubAskModel.workItem(try XCTUnwrap(URL(string: text))) }
+        XCTAssertEqual(try item("http://127.0.0.1:3078/item/w_one"), "w_one")
+        XCTAssertNil(try item("https://example.com/item/w_one"))
+        XCTAssertNil(try item("http://127.0.0.1:3078/p/Pier"))
+        XCTAssertNil(try item("file:///notes/one.md"))
+    }
+
     @MainActor
     func testCommitNavigationSupersedesAnOlderStartupSessionLookup() async throws {
         let model = isolatedModel()
@@ -294,7 +319,7 @@ final class HubNavigationTests: XCTestCase {
 
     /// What a request names and the hub cannot open is said, never dropped without a word.
     func testARequestNamesWhatItCannotOpen() {
-        XCTAssertEqual(HubRequest(["--mode", "pr"]).problems, ["mode=pr is no hub mode (sessions, worktrees, prs, inbox, timeline, agents, usage, work)"])
+        XCTAssertEqual(HubRequest(["--mode", "pr"]).problems, ["mode=pr is no hub mode (sessions, worktrees, prs, inbox, timeline, agents, usage, work, ask)"])
         XCTAssertEqual(HubRequest(["--tab", "diff"]).problems, ["tab=diff is no hub tab (transcript, changes, files, decisions)"])
         XCTAssertEqual(HubRequest(["--reveal", "a.swift"]).problems, ["reveal=a.swift opens a file in a PR's review: the link names no PR (pr=)"])
         XCTAssertEqual(HubRequest(["--pr", "acme/app#7", "--reveal", "a.swift", "--mode", "prs", "--tab", "files"]).problems, [])
@@ -592,7 +617,7 @@ final class HubNavigationTests: XCTestCase {
             switch mode {
             case .prs: XCTAssertTrue(model.mainReview === pr)
             case .sessions, .worktrees, .agents: XCTAssertTrue(model.mainReview === session, "\(mode)")
-            case .inbox, .timeline, .usage, .work: XCTAssertNil(model.mainReview, "\(mode)")
+            case .inbox, .timeline, .usage, .work, .ask: XCTAssertNil(model.mainReview, "\(mode)")
             }
             for command in diffCommands {
                 XCTAssertEqual(command.enabled?(model), model.mainReview != nil, "\(mode) \(command.title)")
@@ -620,6 +645,7 @@ final class HubNavigationTests: XCTestCase {
             case (.agents, .model(let owner)): XCTAssertTrue(owner === model.agents)
             case (.usage, .model(let owner)): XCTAssertTrue(owner === model.usage)
             case (.work, .model(let owner)): XCTAssertTrue(owner === model.work)
+            case (.ask, .model(let owner)): XCTAssertTrue(owner === model.ask)
             default: XCTFail("\(mode) has the wrong owner")
             }
         }
@@ -636,7 +662,7 @@ final class HubNavigationTests: XCTestCase {
         let picked: [HubMode: String] = [
             .sessions: "claude:one", .worktrees: "/work/app", .prs: "github.com/acme/app#7", .inbox: "item",
             .timeline: HubModel.wholeList, .agents: AgentTree.key(parent: "parent", child: "child"),
-            .usage: HubUsageSection.spend.rawValue, .work: "GenesisTools",
+            .usage: HubUsageSection.spend.rawValue, .work: "GenesisTools", .ask: HubModel.wholeList,
         ]
         for mode in HubMode.allCases {
             let selection = try XCTUnwrap(picked[mode], "\(mode) needs a sample place")

@@ -231,6 +231,12 @@ public enum NativeSettingsTheme: String, CaseIterable, Codable, Identifiable {
     case midnight
     /// Gradient's hues, darker and richer.
     case dusk
+    /// Warm near-black with cream text, as the web's Ember look. The widget offers it in its own setting; the app-wide
+    /// theme lists do not.
+    case ember
+
+    /// The themes an app-wide picker offers.
+    public static let allCases: [NativeSettingsTheme] = [.glass, .solid, .gradient, .graphite, .midnight, .dusk]
 
     /// A stored value, read with the names of themes that were folded into another: "smoked" (Smoked glass,
     /// 2026-10-11) became Glass. Nil for anything else unknown, so the caller keeps its own default.
@@ -262,6 +268,7 @@ public enum NativeSettingsTheme: String, CaseIterable, Codable, Identifiable {
         case .graphite: return "Graphite"
         case .midnight: return "Midnight"
         case .dusk: return "Dusk"
+        case .ember: return "Ember"
         }
     }
 
@@ -269,7 +276,7 @@ public enum NativeSettingsTheme: String, CaseIterable, Codable, Identifiable {
     public var isSeeThrough: Bool {
         switch self {
         case .glass: return true
-        case .solid, .gradient, .graphite, .midnight, .dusk: return false
+        case .solid, .gradient, .graphite, .midnight, .dusk, .ember: return false
         }
     }
 
@@ -282,6 +289,7 @@ public enum NativeSettingsTheme: String, CaseIterable, Codable, Identifiable {
         case .glass, .graphite: return .graphite
         case .midnight: return .midnight
         case .dusk: return .dusk
+        case .ember: return .ember
         }
     }
 }

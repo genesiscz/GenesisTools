@@ -10,6 +10,11 @@ export type TriggerEffect = (typeof TRIGGER_EFFECTS)[number];
 /** How the proof of an item starts that an event ended: nobody said that it is done, so a surface offers the undo. */
 export const EVENT_PROOF = "auto: ";
 
+/** An outside event ended the item with this proof; a person or an agent that says "auto: " does not count. */
+export function isEventProof(actorKind: string, proof: string): boolean {
+    return actorKind === "connector" && proof.startsWith(EVENT_PROOF);
+}
+
 /** Saved in item.fields.triggers. One-shot: it leaves the item in the change that fires it. */
 export interface TriggerDef {
     /** "r<n>": n is the item's rev when the trigger was added, so an id is never reused. */

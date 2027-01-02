@@ -48,7 +48,7 @@ struct HubPlace: Codable, Equatable {
             return ["--mode", "worktrees", "--worktree", picked == WorktreeCleanup.selectionID ? "cleanup" : picked]
         case .prs:
             return ["--mode", "prs"] + (picked.map { ["--pr", $0] } ?? [])
-        case .inbox, .timeline:
+        case .inbox, .timeline, .ask:
             return ["--mode", mode.rawValue]
         case .usage:
             return ["--mode", "usage"] + (picked.flatMap(HubUsagePlace.init(selection:))?.arguments ?? [])

@@ -14,6 +14,14 @@ const GLOBALS = {
     localStorage: dom.window.localStorage,
     scrollTo: () => undefined,
     MutationObserver: dom.window.MutationObserver,
+    // The switch of a source asks whether it stands in a form.
+    HTMLFormElement: dom.window.HTMLFormElement,
+    HTMLInputElement: dom.window.HTMLInputElement,
+    ResizeObserver: class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    },
     IS_REACT_ACT_ENVIRONMENT: true,
 };
 const saved = Object.keys(GLOBALS).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
@@ -28,6 +36,7 @@ const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query
 const { CodeForm, JOIN_DEVICE_SCOPE } = await import("@app/work/ui/features/join/JoinScreen");
 const { ADD_PERSON_SCOPE, AddPerson, OneTimeCode } = await import("@app/work/ui/features/people/PeopleSettings");
 const { AskPage } = await import("@app/work/ui/features/ask/AskPage");
+const { markedParts } = await import("@app/work/ui/features/ask/brain");
 const { savedTokenServes } = await import("@app/work/ui/features/settings/ConnectionSettings");
 const { ReminderPanel } = await import("@app/work/ui/features/waits/ReminderPanel");
 const { WaitsPage } = await import("@app/work/ui/features/waits/WaitsPage");
@@ -240,6 +249,189 @@ describe("the saved token of the HTTP API", () => {
     });
 });
 
+describe("the answer on the ask page", () => {
+    test("an asked word is marked whole, also in another form", () => {
+        const marked = (text: string, words: string[]) =>
+            markedParts(text, words)
+                .map((part) => (part.hit ? `[${part.text}]` : part.text))
+                .join("");
+
+        expect(marked("Fix the checkout total", ["checkout"])).toBe("Fix the [checkout] total");
+        expect(marked("O platbách: platby čekají", ["platba"])).toBe("O [platbách]: [platby] čekají");
+    });
+
+    const passage = (n: number, source: string, title: string) => ({
+        n,
+        source,
+        title,
+        text: "",
+        by: null,
+        at: null,
+        project: null,
+        url: null,
+        command: null,
+    });
+    const found = (passages: ReturnType<typeof passage>[]) => ({
+        question: "hosting",
+        words: ["hosting"],
+        passages,
+        sources: [],
+        weak: false,
+    });
+
+    test("keeps every passage and says how many sources no model may read", async () => {
+        const both = [passage(1, "mail", "Closed letter"), passage(2, "work", "Open item")];
+        const note = "Only sources that no model may read hold these words, so no model was asked.";
+        const replies = [
+            Response.json({ data: found(both) }),
+            Response.json({
+                data: {
+                    found: found([...both, passage(3, "work", "Found with the answer")]),
+                    answer: { text: null, enough: false, by: null, note, closed: "No model may read 3 sources." },
+                },
+            }),
+        ];
+        const spy = spyOn(globalThis, "fetch").mockImplementation(
+            Object.assign(async () => replies.shift() ?? replies[0]!, { preconnect: fetch.preconnect })
+        );
+
+        try {
+            await show(<AskPage question="hosting" onAsk={() => undefined} />);
+            await act(() => Bun.sleep(20));
+            const write = [...app().querySelectorAll("button")].find(
+                (button) => button.textContent === "Write an answer"
+            );
+            await act(async () => {
+                write?.click();
+                await Bun.sleep(20);
+            });
+            expect(app().textContent).toContain(note);
+            expect(app().textContent).toContain("No model may read 3 sources.");
+            // The numbers of an answer name the passages of its own read, not of the first one.
+            for (const title of ["Closed letter", "Open item", "Found with the answer"]) {
+                expect(app().textContent).toContain(title);
+            }
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    const answered = (title: string, text: string) =>
+        Response.json({
+            data: {
+                found: found([passage(1, "work", title)]),
+                answer: { text, enough: true, by: "work, a model", note: null, closed: null },
+            },
+        });
+
+    /** The ask page with a search that always gives "First passage", and an answer a test replaces. */
+    async function asking(answer: () => Promise<Response> | Response, searches: () => Response | Promise<Response>) {
+        const spy = spyOn(globalThis, "fetch").mockImplementation(
+            Object.assign(
+                async (address: RequestInfo | URL) =>
+                    String(address).endsWith("/answer") ? await answer() : await searches(),
+                { preconnect: fetch.preconnect }
+            )
+        );
+        await show(<AskPage question="hosting" onAsk={() => undefined} />);
+        await act(() => Bun.sleep(20));
+        return spy;
+    }
+
+    const click = (words: string) =>
+        act(async () => {
+            button(words).click();
+            await Bun.sleep(20);
+        });
+    const submit = () =>
+        act(async () => {
+            app()
+                .querySelector("form")
+                ?.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true }));
+            await Bun.sleep(20);
+        });
+    const first = () => Response.json({ data: found([passage(1, "work", "First passage")]) });
+
+    test("a search of his own clears the answer before it, with the passages that answer named", async () => {
+        const spy = await asking(() => answered("Passage of the answer", "It is 40 euro [1]."), first);
+
+        try {
+            await click("Write an answer");
+            expect(app().textContent).toContain("40 euro");
+            await submit();
+
+            expect(app().textContent).not.toContain("40 euro");
+            expect(app().textContent).not.toContain("Passage of the answer");
+            expect(app().textContent).toContain("First passage");
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test("a question typed over an answer in flight drops it, and frees the button", async () => {
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        const spy = await asking(() => promise, first);
+
+        try {
+            await click("Write an answer");
+            await type(input("Ask everything on this Mac"), "invoice");
+
+            expect(button("Write an answer").disabled).toBe(false);
+            await act(async () => {
+                resolve(answered("Passage of the answer", "It is 40 euro [1]."));
+                await Bun.sleep(20);
+            });
+            expect(app().textContent).not.toContain("40 euro");
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test("a question typed over a search in flight ends its wait", async () => {
+        const { promise, resolve } = Promise.withResolvers<Response>();
+        const spy = await asking(first, () => promise);
+
+        try {
+            expect(button("Looking…").disabled).toBe(true);
+            await type(input("Ask everything on this Mac"), "invoice");
+
+            expect(button("Ask").disabled).toBe(false);
+            expect(app().textContent).not.toContain("Looking through");
+            await act(async () => {
+                resolve(first());
+                await Bun.sleep(20);
+            });
+            expect(app().textContent).not.toContain("First passage");
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    test("says that his notes are off, with a switch and no failure", async () => {
+        const replies: Record<string, unknown> = {
+            notes: { folder: "/vault/Brain", notes: [], empty: [], left: [], off: true },
+            sources: [],
+        };
+        const spy = spyOn(globalThis, "fetch").mockImplementation(
+            Object.assign(
+                async (address: RequestInfo | URL) =>
+                    Response.json({ data: replies[String(address).split("/").at(-1) ?? ""] }),
+                { preconnect: fetch.preconnect }
+            )
+        );
+
+        try {
+            await show(<AskPage question={undefined} onAsk={() => undefined} />);
+            await act(() => Bun.sleep(20));
+            expect(app().textContent).toContain("Your notes are off.");
+            expect(app().textContent).not.toContain("Nothing is written yet");
+            expect(app().querySelector('[aria-label="Turn your notes on"]')).not.toBeNull();
+        } finally {
+            spy.mockRestore();
+        }
+    });
+});
+
 describe("the waits page", () => {
     const item = (ref: string) => ({
         ref,
@@ -269,7 +461,7 @@ describe("the waits page", () => {
             waits: () => reply([person]),
             triggers: () => reply({ reminders: { wait: { afterDays: 7 } } }),
             reminderDraft: () => reply({ text: "Fixed text", language: "en" }),
-            reminderWrite: () => reply({ text: "Model text", language: "en" }),
+            reminderWrite: () => reply({ text: "Model text", language: "en", by: "work, a model" }),
             reminded: refusal,
         };
         spy = spyOn(globalThis, "fetch").mockImplementation(
@@ -349,6 +541,41 @@ describe("the waits page", () => {
 
         await panel(["w_a"], client);
         expect(textarea().value).toBe("Only about w_a");
+    });
+
+    test("a model's text keeps what was typed, says who wrote it, and gives the typed text back", async () => {
+        await panel();
+        await write("My own words");
+        await press("Write with a model");
+
+        expect(textarea().value).toBe("Model text");
+        expect(app().textContent).toContain("Written by work, a model.");
+
+        await press("Back to the fixed text");
+        expect(textarea().value).toBe("Fixed text");
+        expect(app().textContent).not.toContain("Written by");
+
+        await press("Back to my text");
+        expect(textarea().value).toBe("My own words");
+    });
+
+    test("no typed text is lost over several texts of a model", async () => {
+        await panel();
+        await write("My own words");
+        await press("Write with a model");
+        await write("Model text, changed");
+        await press("Write with a model");
+        expect(textarea().value).toBe("Model text");
+
+        await press("Back to my text");
+        expect(textarea().value).toBe("Model text, changed");
+        await press("Back to my text");
+        expect(textarea().value).toBe("My own words");
+
+        await write("One more");
+        await press("Back to the fixed text");
+        await press("Back to my text");
+        expect(textarea().value).toBe("One more");
     });
 
     test("the text cannot be typed into while a model writes, and the field says why", async () => {

@@ -283,7 +283,7 @@ export const workMethods = {
                 .array(z.string())
                 .optional()
                 .describe(
-                    "columns: ref,state,type,severity,worker,assignee,title,project,slot,parent,children,rank,due,tags,updated,created,waiting"
+                    "columns: ref,state,type,severity,worker,assignee,title,project,slot,parent,children,rank,due,tags,updated,created,waiting,rev"
                 ),
             limit: z.number().int().positive().max(5000).optional(),
             after: z
@@ -292,6 +292,12 @@ export const workMethods = {
                 .optional()
                 .describe(
                     "start after this item ref in the order of the list (creation order by default); incompatible with under and with order updated"
+                ),
+            byEvent: z
+                .boolean()
+                .optional()
+                .describe(
+                    "only the done items that an outside event ended (a merge, a given review); with since, only those ended at or after that time"
                 ),
             order: z
                 .enum(["created", "updated", "rank", "due"])

@@ -85,10 +85,13 @@ import { type ConnectorCheck, type ConnectorShown, type OutsideFacts, type Peopl
 import {
     countListItems,
     type ItemRow,
+    itemEndedByEventAt,
     type ListQuery,
     type Liveness,
     listItems,
     membersByContainer,
+    READ_CAP,
+    reopenTells,
     type ShowResult,
     showItem,
     type TriageRow,
@@ -630,7 +633,7 @@ function strip<T extends Record<string, unknown>>(value: T): T {
 
 /** The columns of `list --fields` that a plain row does not carry; each kind is read only when a caller asks for it. */
 const FAMILY_COLUMNS = ["parent", "children"];
-const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created", "waiting"];
+const ITEM_COLUMNS = ["rank", "due", "tags", "updated", "created", "waiting", "rev"];
 /** The row of `list --order updated` without `--fields`: the plain row and when the item changed last. */
 const UPDATED_LIST_COLUMNS = [
     "ref",
@@ -791,6 +794,7 @@ function pickColumns(db: WorkContext["db"], rows: ItemRow[], fields: readonly st
                       updated: item.updatedTs,
                       created: item.createdTs,
                       waiting: waitingRowOf(item.fields.waitingFor),
+                      rev: item.rev,
                   }
                 : {}),
         };
@@ -1350,22 +1354,41 @@ export const workHandlers: WorkHandlers = {
         const query = {
             ...listQueryOf(p, session),
             ...strip({
-                limit: p.limit,
+                limit: p.byEvent === true ? (p.limit ?? READ_CAP) : p.limit,
                 after: p.after,
                 order: p.order === undefined ? undefined : LIST_ORDER[p.order],
+                endedByEvent: p.byEvent === true ? strip({ since: p.since }) : undefined,
             }),
         };
-        const result = listItems(session.ctx.db, query);
+        // One snapshot: a row must not carry the end of one moment and the revision of a later one, because an Undo
+        // sends that revision back.
+        const read = session.ctx.db.transaction(() => {
+            const result = listItems(session.ctx.db, query);
 
-        if (!result.ok) {
-            return failReply("list", [errorDiagnostic("NOT_FOUND", `No item ${result.missing}.`)]);
+            if (!result.ok) {
+                return result;
+            }
+
+            if (p.byEvent === true) {
+                result.rows = result.rows.map((row) => ({
+                    ...row,
+                    eventEnded: itemEndedByEventAt(session.ctx.db, row.ref) ?? undefined,
+                    reopenTells: reopenTells(session.ctx.db, row.ref),
+                }));
+            }
+
+            const fields = p.fields ?? (p.order === "updated" ? UPDATED_LIST_COLUMNS : undefined);
+            const rows: ListResult = fields ? pickColumns(session.ctx.db, result.rows, fields) : result.rows;
+            // Snooze (w_5ijkz4x5): the default list leaves snoozed items out and says how many.
+            const notes = p.snoozed === undefined ? snoozedHidden(session.ctx.db, query) : [];
+            return { ok: true as const, result, rows, notes };
+        })();
+
+        if (!read.ok) {
+            return failReply("list", [errorDiagnostic("NOT_FOUND", `No item ${read.missing}.`)]);
         }
 
-        const fields = p.fields ?? (p.order === "updated" ? UPDATED_LIST_COLUMNS : undefined);
-        const rows: ListResult = fields ? pickColumns(session.ctx.db, result.rows, fields) : result.rows;
-
-        // Snooze (w_5ijkz4x5): the default list leaves snoozed items out and says how many.
-        const notes = p.snoozed === undefined ? snoozedHidden(session.ctx.db, query) : [];
+        const { result, rows, notes } = read;
 
         if (p.pairing === undefined) {
             return okReply("list", rows, { diagnostics: notes });

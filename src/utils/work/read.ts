@@ -30,6 +30,7 @@ import {
     sqlView,
 } from "./store/view";
 import { ancestorsOf, descendantIds, type Rollup, rollupOf, rootIds } from "./tree";
+import { isEventProof } from "./triggers/types";
 import { isWatching } from "./watch";
 import type { PairingRow } from "./wire";
 
@@ -97,8 +98,8 @@ function idsSpottedIn(db: Database, ref: string): string[] | null {
     ).map((row) => row.from_id);
 }
 
-/** The most rows one query reads (`selectItems`); a handoff list is read whole before it is paged by slot. */
-const SLOT_PAGE_CAP = 5000;
+/** The most rows one query reads (`selectItems`): a list that is sorted or filtered after the read takes them all first. */
+export const READ_CAP = 5000;
 
 export type ListResult = { ok: true; rows: ItemRow[] } | { ok: false; missing: string };
 
@@ -162,7 +163,7 @@ export function listItems(db: Database, query: ListQuery): ListResult {
     }
 
     // The slot order is the order of this list, so the cursor and the limit apply to it, not to the rank order.
-    const all = selectItems(db, { ...filter, after: undefined, limit: SLOT_PAGE_CAP })
+    const all = selectItems(db, { ...filter, after: undefined, limit: READ_CAP })
         .map((item) => toRow(item, slots.get(item.id)))
         .sort((a, b) => slotOrder(a.slot) - slotOrder(b.slot));
     const at = query.after === undefined ? -1 : all.findIndex((row) => row.ref === query.after);
@@ -229,6 +230,10 @@ export interface ShowResult {
     item: Item;
     /** An integration filed it and nobody accepted it: somebody outside wrote the title. */
     titleOutside?: true;
+    /** When an outside event ended it and nobody said so since; a surface offers to undo that. */
+    eventEnded?: string;
+    /** With eventEnded: a reopen sends its reason to the session that worked on it. */
+    reopenTells?: boolean;
     refs: { out: Reference[]; in: Reference[] };
     pointers: Pointer[];
     log: Change[];
@@ -378,6 +383,13 @@ export function showItem(db: Database, ref: string, watcher?: string): ShowResul
         result.titleOutside = true;
     }
 
+    const ended = item.state === "done" ? endedByEventAt(result.log) : null;
+
+    if (ended !== null) {
+        result.eventEnded = ended;
+        result.reopenTells = reopenTells(db, item.id);
+    }
+
     const rollup = rollupOf(db, [item.id]).get(item.id);
 
     if (rollup !== undefined && rollup.total > 0) {
@@ -396,6 +408,41 @@ export function showItem(db: Database, ref: string, watcher?: string): ShowResul
     }
 
     return result;
+}
+
+/** The newest finish of the log: its time when an outside event made it, null when a person or an agent did. */
+export function endedByEventAt(log: readonly Change[]): string | null {
+    for (let index = log.length - 1; index >= 0; index -= 1) {
+        const change = log[index];
+
+        if (change === undefined || change.kind !== "moved") {
+            continue;
+        }
+
+        const payload = change.payload !== null && typeof change.payload === "object" ? change.payload : {};
+        const to = Reflect.get(payload, "to");
+        const proof = Reflect.get(payload, "proof");
+        const text = proof !== null && typeof proof === "object" ? Reflect.get(proof, "text") : undefined;
+
+        if ((to === "done" || to === "fixed") && typeof text === "string") {
+            return isEventProof(change.actor.kind, text) ? change.ts : null;
+        }
+    }
+
+    return null;
+}
+
+/** The same for one item, from its journal alone. */
+export function itemEndedByEventAt(db: Database, ref: string): string | null {
+    const view = sqlView(db);
+    const resolved = view.resolve(ref);
+    return resolved === null ? null : endedByEventAt(foldProofs(view.changes(resolved.item.id)));
+}
+
+/** Whether a reopen has a session to message. */
+export function reopenTells(db: Database, ref: string): boolean {
+    const resolved = sqlView(db).resolve(ref);
+    return resolved !== null && Boolean(workerOf(db, resolved.item.id)?.sessionId);
 }
 
 /** The worker a reopen goes to: the last finisher, else the last claimer of the item or of a handoff that holds it. */

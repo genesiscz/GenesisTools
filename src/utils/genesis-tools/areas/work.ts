@@ -92,9 +92,20 @@ function actionOf(name: WorkMethodName) {
     });
 }
 
+type Method<M extends WorkMethodName> = (typeof workMethods)[M];
+
+type Shape<M extends WorkMethodName> = Method<M>["params"] extends z.ZodObject<infer TShape> ? TShape : never;
+
+type Data<M extends WorkMethodName> = Method<M>["result"] extends infer TData extends z.ZodType ? TData : never;
+
+type WorkAction<M extends WorkMethodName> = ReturnType<
+    typeof defineAction<z.ZodObject<Shape<M> & { call: typeof callSchema }>, ReturnType<typeof replySchemaOf<Data<M>>>>
+>;
+
+// Each action keeps the arguments and result of its own method. `fromEntries` loses the keys, so the type names them.
 const actions = Object.fromEntries(
     (Object.keys(workMethods) as WorkMethodName[]).map((name) => [name, actionOf(name)])
-) as { [M in WorkMethodName]: ReturnType<typeof actionOf> };
+) as { [M in WorkMethodName]: WorkAction<M> };
 
 export const work = defineArea({
     area: "work",

@@ -567,7 +567,11 @@ private struct NoticeStackModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         if viewport {
-            content.preference(key: NoticeStackHostKey.self, value: [.init(model: model)])
+            // Added to the stacks of the views inside; `preference` would replace them, and their notices were lost.
+            content.transformPreference(NoticeStackHostKey.self) { entries in
+                let entry = NoticeStackHostKey.Entry(model: model)
+                if !entries.contains(entry) { entries.append(entry) }
+            }
         } else {
             content.overlay(alignment: alignment) {
                 NoticeStackSurface(model: model, edge: alignment.noticeStackEdge).padding(8)

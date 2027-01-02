@@ -102,7 +102,7 @@ enum HubKeymap {
         KeymapCommand(findClose, "Close Find", group: "Find", keys: [.code(53)], scope: findScope, configurable: false),
     ]
 
-    /// ⌘1 to ⌘6 and ⌥⌘1 to ⌥⌘4. A digit is a character, so ⌘ with the Czech ě key still reaches ⌘2.
+    /// ⌘ with a digit for each mode in order, and ⌥⌘1 to ⌥⌘4 for the panes. A digit is a character, so ⌘ with the Czech ě key still reaches ⌘2.
     private static let viewCommands: [KeymapCommand] = HubMode.allCases.enumerated().map { index, mode in
         KeymapCommand("hub.view.mode.\(mode.rawValue)", mode.title, group: "View",
                       keys: [.character("\(index + 1)", .command)])

@@ -7285,10 +7285,11 @@ public struct WorkListParams: Codable, Sendable {
     public var `fields`: [String]?
     public var `limit`: Int?
     public var `after`: String?
+    public var `byEvent`: Bool?
     public var `order`: WorkListParamsOrder?
     public var `pairing`: [WorkListParamsPairingItem]?
     public var `call`: WorkListParamsCall?
-    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkListParamsStateItem]? = nil, `type`: [WorkListParamsTypeItem]? = nil, `severity`: [WorkListParamsSeverityItem]? = nil, `due`: WorkListParamsDue? = nil, `start`: WorkListParamsStart? = nil, `since`: String? = nil, `until`: String? = nil, `projects`: [String]? = nil, `tag`: WorkListParamsTag? = nil, `tagMode`: WorkListParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkListParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkListParamsCreatedBy? = nil, `waitingFor`: WorkListParamsWaitingFor? = nil, `waitingWhat`: [WorkListParamsWaitingWhatItem]? = nil, `assignee`: WorkListParamsAssignee? = nil, `about`: WorkListParamsAbout? = nil, `snoozed`: WorkListParamsSnoozed? = nil, `waitingDays`: Int? = nil, `fields`: [String]? = nil, `limit`: Int? = nil, `after`: String? = nil, `order`: WorkListParamsOrder? = nil, `pairing`: [WorkListParamsPairingItem]? = nil, `call`: WorkListParamsCall? = nil) {
+    public init(`project`: String? = nil, `under`: String? = nil, `deep`: Bool? = nil, `top`: Bool? = nil, `q`: String? = nil, `spottedIn`: String? = nil, `state`: [WorkListParamsStateItem]? = nil, `type`: [WorkListParamsTypeItem]? = nil, `severity`: [WorkListParamsSeverityItem]? = nil, `due`: WorkListParamsDue? = nil, `start`: WorkListParamsStart? = nil, `since`: String? = nil, `until`: String? = nil, `projects`: [String]? = nil, `tag`: WorkListParamsTag? = nil, `tagMode`: WorkListParamsTagMode? = nil, `notTag`: [String]? = nil, `worker`: WorkListParamsWorker? = nil, `ready`: Bool? = nil, `blocked`: Bool? = nil, `createdAfter`: String? = nil, `createdBefore`: String? = nil, `createdBy`: WorkListParamsCreatedBy? = nil, `waitingFor`: WorkListParamsWaitingFor? = nil, `waitingWhat`: [WorkListParamsWaitingWhatItem]? = nil, `assignee`: WorkListParamsAssignee? = nil, `about`: WorkListParamsAbout? = nil, `snoozed`: WorkListParamsSnoozed? = nil, `waitingDays`: Int? = nil, `fields`: [String]? = nil, `limit`: Int? = nil, `after`: String? = nil, `byEvent`: Bool? = nil, `order`: WorkListParamsOrder? = nil, `pairing`: [WorkListParamsPairingItem]? = nil, `call`: WorkListParamsCall? = nil) {
         self.`project` = `project`
         self.`under` = `under`
         self.`deep` = `deep`
@@ -7321,11 +7322,12 @@ public struct WorkListParams: Codable, Sendable {
         self.`fields` = `fields`
         self.`limit` = `limit`
         self.`after` = `after`
+        self.`byEvent` = `byEvent`
         self.`order` = `order`
         self.`pairing` = `pairing`
         self.`call` = `call`
     }
-    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `severity`; case `due`; case `start`; case `since`; case `until`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `assignee`; case `about`; case `snoozed`; case `waitingDays`; case `fields`; case `limit`; case `after`; case `order`; case `pairing`; case `call` }
+    private enum CodingKeys: String, CodingKey { case `project`; case `under`; case `deep`; case `top`; case `q`; case `spottedIn`; case `state`; case `type`; case `severity`; case `due`; case `start`; case `since`; case `until`; case `projects`; case `tag`; case `tagMode`; case `notTag`; case `worker`; case `ready`; case `blocked`; case `createdAfter`; case `createdBefore`; case `createdBy`; case `waitingFor`; case `waitingWhat`; case `assignee`; case `about`; case `snoozed`; case `waitingDays`; case `fields`; case `limit`; case `after`; case `byEvent`; case `order`; case `pairing`; case `call` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`project` = try box.decodeIfPresent(String.self, forKey: .`project`)
@@ -7360,6 +7362,7 @@ public struct WorkListParams: Codable, Sendable {
         self.`fields` = try box.decodeIfPresent([String].self, forKey: .`fields`)
         self.`limit` = try box.decodeIfPresent(Int.self, forKey: .`limit`)
         self.`after` = try box.decodeIfPresent(String.self, forKey: .`after`)
+        self.`byEvent` = try box.decodeIfPresent(Bool.self, forKey: .`byEvent`)
         self.`order` = try box.decodeIfPresent(WorkListParamsOrder.self, forKey: .`order`)
         self.`pairing` = try box.decodeIfPresent([WorkListParamsPairingItem].self, forKey: .`pairing`)
         self.`call` = try box.decodeIfPresent(WorkListParamsCall.self, forKey: .`call`)
@@ -7398,6 +7401,7 @@ public struct WorkListParams: Codable, Sendable {
         try box.encodeIfPresent(`fields`, forKey: .`fields`)
         try box.encodeIfPresent(`limit`, forKey: .`limit`)
         try box.encodeIfPresent(`after`, forKey: .`after`)
+        try box.encodeIfPresent(`byEvent`, forKey: .`byEvent`)
         try box.encodeIfPresent(`order`, forKey: .`order`)
         try box.encodeIfPresent(`pairing`, forKey: .`pairing`)
         try box.encodeIfPresent(`call`, forKey: .`call`)
@@ -7626,9 +7630,12 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
     public var `due`: String?
     public var `tags`: [String]?
     public var `updated`: String?
+    public var `rev`: Int?
     public var `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]?
     public var `waiting`: WorkListResultOption0ValueDataItemWaiting?
-    public init(`ref`: String? = nil, `state`: WorkListResultOption0ValueDataItemState? = nil, `type`: WorkListResultOption0ValueDataItemType? = nil, `severity`: WorkListResultOption0ValueDataItemSeverity? = nil, `worker`: String? = nil, `title`: String? = nil, `project`: String? = nil, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `assignee`: String? = nil, `outsideBlockers`: Int? = nil, `origin`: WorkListResultOption0ValueDataItemOrigin? = nil, `rank`: String? = nil, `due`: String? = nil, `tags`: [String]? = nil, `updated`: String? = nil, `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]? = nil, `waiting`: WorkListResultOption0ValueDataItemWaiting? = nil) {
+    public var `eventEnded`: String?
+    public var `reopenTells`: Bool?
+    public init(`ref`: String? = nil, `state`: WorkListResultOption0ValueDataItemState? = nil, `type`: WorkListResultOption0ValueDataItemType? = nil, `severity`: WorkListResultOption0ValueDataItemSeverity? = nil, `worker`: String? = nil, `title`: String? = nil, `project`: String? = nil, `slot`: String? = nil, `parent`: String? = nil, `children`: Int? = nil, `assignee`: String? = nil, `outsideBlockers`: Int? = nil, `origin`: WorkListResultOption0ValueDataItemOrigin? = nil, `rank`: String? = nil, `due`: String? = nil, `tags`: [String]? = nil, `updated`: String? = nil, `rev`: Int? = nil, `pairings`: [WorkListResultOption0ValueDataItemPairingsItem]? = nil, `waiting`: WorkListResultOption0ValueDataItemWaiting? = nil, `eventEnded`: String? = nil, `reopenTells`: Bool? = nil) {
         self.`ref` = `ref`
         self.`state` = `state`
         self.`type` = `type`
@@ -7646,10 +7653,13 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         self.`due` = `due`
         self.`tags` = `tags`
         self.`updated` = `updated`
+        self.`rev` = `rev`
         self.`pairings` = `pairings`
         self.`waiting` = `waiting`
+        self.`eventEnded` = `eventEnded`
+        self.`reopenTells` = `reopenTells`
     }
-    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `assignee`; case `outsideBlockers`; case `origin`; case `rank`; case `due`; case `tags`; case `updated`; case `pairings`; case `waiting` }
+    private enum CodingKeys: String, CodingKey { case `ref`; case `state`; case `type`; case `severity`; case `worker`; case `title`; case `project`; case `slot`; case `parent`; case `children`; case `assignee`; case `outsideBlockers`; case `origin`; case `rank`; case `due`; case `tags`; case `updated`; case `rev`; case `pairings`; case `waiting`; case `eventEnded`; case `reopenTells` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`ref` = try box.decodeIfPresent(String.self, forKey: .`ref`)
@@ -7669,8 +7679,11 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         self.`due` = try box.decodeIfPresent(String.self, forKey: .`due`)
         self.`tags` = try box.decodeIfPresent([String].self, forKey: .`tags`)
         self.`updated` = try box.decodeIfPresent(String.self, forKey: .`updated`)
+        self.`rev` = try box.decodeIfPresent(Int.self, forKey: .`rev`)
         self.`pairings` = try box.decodeIfPresent([WorkListResultOption0ValueDataItemPairingsItem].self, forKey: .`pairings`)
         self.`waiting` = try box.decodeIfPresent(WorkListResultOption0ValueDataItemWaiting.self, forKey: .`waiting`)
+        self.`eventEnded` = try box.decodeIfPresent(String.self, forKey: .`eventEnded`)
+        self.`reopenTells` = try box.decodeIfPresent(Bool.self, forKey: .`reopenTells`)
     }
     public func encode(to encoder: Encoder) throws {
         var box = encoder.container(keyedBy: CodingKeys.self)
@@ -7691,8 +7704,11 @@ public struct WorkListResultOption0ValueDataItem: Codable, Sendable {
         try box.encodeIfPresent(`due`, forKey: .`due`)
         try box.encodeIfPresent(`tags`, forKey: .`tags`)
         try box.encodeIfPresent(`updated`, forKey: .`updated`)
+        try box.encodeIfPresent(`rev`, forKey: .`rev`)
         try box.encodeIfPresent(`pairings`, forKey: .`pairings`)
         try box.encodeIfPresent(`waiting`, forKey: .`waiting`)
+        try box.encodeIfPresent(`eventEnded`, forKey: .`eventEnded`)
+        try box.encodeIfPresent(`reopenTells`, forKey: .`reopenTells`)
     }
 }
 
@@ -52689,6 +52705,1872 @@ public enum WorkMySetResult: Codable, Sendable {
     }
 }
 
+public enum BrainAskParamsSourcesItem: String, Codable, Sendable {
+    case value0 = "notes"
+    case value1 = "work"
+    case value2 = "sessions"
+    case value3 = "meetings"
+    case value4 = "mail"
+    case value5 = "teams"
+}
+
+public struct BrainAskParams: Codable, Sendable {
+    public var `question`: String
+    public var `sources`: [BrainAskParamsSourcesItem]?
+    public var `since`: String?
+    public var `until`: String?
+    public var `limit`: Int?
+    public init(`question`: String, `sources`: [BrainAskParamsSourcesItem]? = nil, `since`: String? = nil, `until`: String? = nil, `limit`: Int? = nil) {
+        self.`question` = `question`
+        self.`sources` = `sources`
+        self.`since` = `since`
+        self.`until` = `until`
+        self.`limit` = `limit`
+    }
+    private enum CodingKeys: String, CodingKey { case `question`; case `sources`; case `since`; case `until`; case `limit` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`question` = try box.decode(String.self, forKey: .`question`)
+        self.`sources` = try box.decodeIfPresent([BrainAskParamsSourcesItem].self, forKey: .`sources`)
+        self.`since` = try box.decodeIfPresent(String.self, forKey: .`since`)
+        self.`until` = try box.decodeIfPresent(String.self, forKey: .`until`)
+        self.`limit` = try box.decodeIfPresent(Int.self, forKey: .`limit`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`question`, forKey: .`question`)
+        try box.encodeIfPresent(`sources`, forKey: .`sources`)
+        try box.encodeIfPresent(`since`, forKey: .`since`)
+        try box.encodeIfPresent(`until`, forKey: .`until`)
+        try box.encodeIfPresent(`limit`, forKey: .`limit`)
+    }
+}
+
+public enum BrainAskResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum BrainAskResultOption0ValueDataPassagesItemSource: String, Codable, Sendable {
+    case value0 = "notes"
+    case value1 = "work"
+    case value2 = "sessions"
+    case value3 = "meetings"
+    case value4 = "mail"
+    case value5 = "teams"
+}
+
+public struct BrainAskResultOption0ValueDataPassagesItem: Codable, Sendable {
+    public var `n`: Int
+    public var `source`: BrainAskResultOption0ValueDataPassagesItemSource
+    public var `title`: String
+    public var `text`: String
+    public var `by`: String?
+    public var `at`: String?
+    public var `project`: String?
+    public var `url`: String?
+    public var `command`: String?
+    public var `outside`: Bool
+    public init(`n`: Int, `source`: BrainAskResultOption0ValueDataPassagesItemSource, `title`: String, `text`: String, `by`: String? = nil, `at`: String? = nil, `project`: String? = nil, `url`: String? = nil, `command`: String? = nil, `outside`: Bool) {
+        self.`n` = `n`
+        self.`source` = `source`
+        self.`title` = `title`
+        self.`text` = `text`
+        self.`by` = `by`
+        self.`at` = `at`
+        self.`project` = `project`
+        self.`url` = `url`
+        self.`command` = `command`
+        self.`outside` = `outside`
+    }
+    private enum CodingKeys: String, CodingKey { case `n`; case `source`; case `title`; case `text`; case `by`; case `at`; case `project`; case `url`; case `command`; case `outside` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`n` = try box.decode(Int.self, forKey: .`n`)
+        self.`source` = try box.decode(BrainAskResultOption0ValueDataPassagesItemSource.self, forKey: .`source`)
+        self.`title` = try box.decode(String.self, forKey: .`title`)
+        self.`text` = try box.decode(String.self, forKey: .`text`)
+        self.`by` = try box.decode(String?.self, forKey: .`by`)
+        self.`at` = try box.decode(String?.self, forKey: .`at`)
+        self.`project` = try box.decode(String?.self, forKey: .`project`)
+        self.`url` = try box.decode(String?.self, forKey: .`url`)
+        self.`command` = try box.decode(String?.self, forKey: .`command`)
+        self.`outside` = try box.decode(Bool.self, forKey: .`outside`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`n`, forKey: .`n`)
+        try box.encode(`source`, forKey: .`source`)
+        try box.encode(`title`, forKey: .`title`)
+        try box.encode(`text`, forKey: .`text`)
+        try box.encode(`by`, forKey: .`by`)
+        try box.encode(`at`, forKey: .`at`)
+        try box.encode(`project`, forKey: .`project`)
+        try box.encode(`url`, forKey: .`url`)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`outside`, forKey: .`outside`)
+    }
+}
+
+public enum BrainAskResultOption0ValueDataSourcesItemId: String, Codable, Sendable {
+    case value0 = "notes"
+    case value1 = "work"
+    case value2 = "sessions"
+    case value3 = "meetings"
+    case value4 = "mail"
+    case value5 = "teams"
+}
+
+public enum BrainAskResultOption0ValueDataSourcesItemState: String, Codable, Sendable {
+    case value0 = "searched"
+    case value1 = "off"
+    case value2 = "withheld"
+    case value3 = "blocked"
+    case value4 = "late"
+    case value5 = "failed"
+}
+
+public struct BrainAskResultOption0ValueDataSourcesItem: Codable, Sendable {
+    public var `id`: BrainAskResultOption0ValueDataSourcesItemId
+    public var `label`: String
+    public var `state`: BrainAskResultOption0ValueDataSourcesItemState
+    public var `found`: Int
+    public var `note`: String
+    public init(`id`: BrainAskResultOption0ValueDataSourcesItemId, `label`: String, `state`: BrainAskResultOption0ValueDataSourcesItemState, `found`: Int, `note`: String) {
+        self.`id` = `id`
+        self.`label` = `label`
+        self.`state` = `state`
+        self.`found` = `found`
+        self.`note` = `note`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `state`; case `found`; case `note` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(BrainAskResultOption0ValueDataSourcesItemId.self, forKey: .`id`)
+        self.`label` = try box.decode(String.self, forKey: .`label`)
+        self.`state` = try box.decode(BrainAskResultOption0ValueDataSourcesItemState.self, forKey: .`state`)
+        self.`found` = try box.decode(Int.self, forKey: .`found`)
+        self.`note` = try box.decode(String.self, forKey: .`note`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`label`, forKey: .`label`)
+        try box.encode(`state`, forKey: .`state`)
+        try box.encode(`found`, forKey: .`found`)
+        try box.encode(`note`, forKey: .`note`)
+    }
+}
+
+public struct BrainAskResultOption0ValueData: Codable, Sendable {
+    public var `question`: String
+    public var `words`: [String]
+    public var `passages`: [BrainAskResultOption0ValueDataPassagesItem]
+    public var `sources`: [BrainAskResultOption0ValueDataSourcesItem]
+    public var `weak`: Bool
+    public init(`question`: String, `words`: [String], `passages`: [BrainAskResultOption0ValueDataPassagesItem], `sources`: [BrainAskResultOption0ValueDataSourcesItem], `weak`: Bool) {
+        self.`question` = `question`
+        self.`words` = `words`
+        self.`passages` = `passages`
+        self.`sources` = `sources`
+        self.`weak` = `weak`
+    }
+    private enum CodingKeys: String, CodingKey { case `question`; case `words`; case `passages`; case `sources`; case `weak` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`question` = try box.decode(String.self, forKey: .`question`)
+        self.`words` = try box.decode([String].self, forKey: .`words`)
+        self.`passages` = try box.decode([BrainAskResultOption0ValueDataPassagesItem].self, forKey: .`passages`)
+        self.`sources` = try box.decode([BrainAskResultOption0ValueDataSourcesItem].self, forKey: .`sources`)
+        self.`weak` = try box.decode(Bool.self, forKey: .`weak`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`question`, forKey: .`question`)
+        try box.encode(`words`, forKey: .`words`)
+        try box.encode(`passages`, forKey: .`passages`)
+        try box.encode(`sources`, forKey: .`sources`)
+        try box.encode(`weak`, forKey: .`weak`)
+    }
+}
+
+public struct BrainAskResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public var `data`: BrainAskResultOption0ValueData?
+    public var `error`: String?
+    public var `fix`: String?
+    public init(`ok`: Bool, `data`: BrainAskResultOption0ValueData? = nil, `error`: String? = nil, `fix`: String? = nil) {
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`error` = `error`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok`; case `data`; case `error`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(BrainAskResultOption0ValueData.self, forKey: .`data`)
+        self.`error` = try box.decodeIfPresent(String.self, forKey: .`error`)
+        self.`fix` = try box.decodeIfPresent(String.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encodeIfPresent(`error`, forKey: .`error`)
+        try box.encodeIfPresent(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainAskResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainAskResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainAskResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainAskResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainAskResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainAskResultOption0: Codable, Sendable {
+    public var `status`: BrainAskResultOption0Status
+    public var `via`: String
+    public var `value`: BrainAskResultOption0Value
+    public var `skipped`: [BrainAskResultOption0SkippedItem]
+    public init(`status`: BrainAskResultOption0Status, `via`: String, `value`: BrainAskResultOption0Value, `skipped`: [BrainAskResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainAskResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(BrainAskResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([BrainAskResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum BrainAskResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct BrainAskResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainAskResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainAskResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainAskResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainAskResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainAskResultOption1: Codable, Sendable {
+    public var `status`: BrainAskResultOption1Status
+    public var `skipped`: [BrainAskResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: BrainAskResultOption1Status, `skipped`: [BrainAskResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainAskResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([BrainAskResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum BrainAskResult: Codable, Sendable {
+    case option0(BrainAskResultOption0)
+    case option1(BrainAskResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? BrainAskResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? BrainAskResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No BrainAskResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public enum BrainAnswerParamsSourcesItem: String, Codable, Sendable {
+    case value0 = "notes"
+    case value1 = "work"
+    case value2 = "sessions"
+    case value3 = "meetings"
+    case value4 = "mail"
+    case value5 = "teams"
+}
+
+public struct BrainAnswerParams: Codable, Sendable {
+    public var `question`: String
+    public var `sources`: [BrainAnswerParamsSourcesItem]?
+    public var `since`: String?
+    public var `until`: String?
+    public var `limit`: Int?
+    public init(`question`: String, `sources`: [BrainAnswerParamsSourcesItem]? = nil, `since`: String? = nil, `until`: String? = nil, `limit`: Int? = nil) {
+        self.`question` = `question`
+        self.`sources` = `sources`
+        self.`since` = `since`
+        self.`until` = `until`
+        self.`limit` = `limit`
+    }
+    private enum CodingKeys: String, CodingKey { case `question`; case `sources`; case `since`; case `until`; case `limit` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`question` = try box.decode(String.self, forKey: .`question`)
+        self.`sources` = try box.decodeIfPresent([BrainAnswerParamsSourcesItem].self, forKey: .`sources`)
+        self.`since` = try box.decodeIfPresent(String.self, forKey: .`since`)
+        self.`until` = try box.decodeIfPresent(String.self, forKey: .`until`)
+        self.`limit` = try box.decodeIfPresent(Int.self, forKey: .`limit`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`question`, forKey: .`question`)
+        try box.encodeIfPresent(`sources`, forKey: .`sources`)
+        try box.encodeIfPresent(`since`, forKey: .`since`)
+        try box.encodeIfPresent(`until`, forKey: .`until`)
+        try box.encodeIfPresent(`limit`, forKey: .`limit`)
+    }
+}
+
+public enum BrainAnswerResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum BrainAnswerResultOption0ValueDataFoundPassagesItemSource: String, Codable, Sendable {
+    case value0 = "notes"
+    case value1 = "work"
+    case value2 = "sessions"
+    case value3 = "meetings"
+    case value4 = "mail"
+    case value5 = "teams"
+}
+
+public struct BrainAnswerResultOption0ValueDataFoundPassagesItem: Codable, Sendable {
+    public var `n`: Int
+    public var `source`: BrainAnswerResultOption0ValueDataFoundPassagesItemSource
+    public var `title`: String
+    public var `text`: String
+    public var `by`: String?
+    public var `at`: String?
+    public var `project`: String?
+    public var `url`: String?
+    public var `command`: String?
+    public var `outside`: Bool
+    public init(`n`: Int, `source`: BrainAnswerResultOption0ValueDataFoundPassagesItemSource, `title`: String, `text`: String, `by`: String? = nil, `at`: String? = nil, `project`: String? = nil, `url`: String? = nil, `command`: String? = nil, `outside`: Bool) {
+        self.`n` = `n`
+        self.`source` = `source`
+        self.`title` = `title`
+        self.`text` = `text`
+        self.`by` = `by`
+        self.`at` = `at`
+        self.`project` = `project`
+        self.`url` = `url`
+        self.`command` = `command`
+        self.`outside` = `outside`
+    }
+    private enum CodingKeys: String, CodingKey { case `n`; case `source`; case `title`; case `text`; case `by`; case `at`; case `project`; case `url`; case `command`; case `outside` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`n` = try box.decode(Int.self, forKey: .`n`)
+        self.`source` = try box.decode(BrainAnswerResultOption0ValueDataFoundPassagesItemSource.self, forKey: .`source`)
+        self.`title` = try box.decode(String.self, forKey: .`title`)
+        self.`text` = try box.decode(String.self, forKey: .`text`)
+        self.`by` = try box.decode(String?.self, forKey: .`by`)
+        self.`at` = try box.decode(String?.self, forKey: .`at`)
+        self.`project` = try box.decode(String?.self, forKey: .`project`)
+        self.`url` = try box.decode(String?.self, forKey: .`url`)
+        self.`command` = try box.decode(String?.self, forKey: .`command`)
+        self.`outside` = try box.decode(Bool.self, forKey: .`outside`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`n`, forKey: .`n`)
+        try box.encode(`source`, forKey: .`source`)
+        try box.encode(`title`, forKey: .`title`)
+        try box.encode(`text`, forKey: .`text`)
+        try box.encode(`by`, forKey: .`by`)
+        try box.encode(`at`, forKey: .`at`)
+        try box.encode(`project`, forKey: .`project`)
+        try box.encode(`url`, forKey: .`url`)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`outside`, forKey: .`outside`)
+    }
+}
+
+public enum BrainAnswerResultOption0ValueDataFoundSourcesItemId: String, Codable, Sendable {
+    case value0 = "notes"
+    case value1 = "work"
+    case value2 = "sessions"
+    case value3 = "meetings"
+    case value4 = "mail"
+    case value5 = "teams"
+}
+
+public enum BrainAnswerResultOption0ValueDataFoundSourcesItemState: String, Codable, Sendable {
+    case value0 = "searched"
+    case value1 = "off"
+    case value2 = "withheld"
+    case value3 = "blocked"
+    case value4 = "late"
+    case value5 = "failed"
+}
+
+public struct BrainAnswerResultOption0ValueDataFoundSourcesItem: Codable, Sendable {
+    public var `id`: BrainAnswerResultOption0ValueDataFoundSourcesItemId
+    public var `label`: String
+    public var `state`: BrainAnswerResultOption0ValueDataFoundSourcesItemState
+    public var `found`: Int
+    public var `note`: String
+    public init(`id`: BrainAnswerResultOption0ValueDataFoundSourcesItemId, `label`: String, `state`: BrainAnswerResultOption0ValueDataFoundSourcesItemState, `found`: Int, `note`: String) {
+        self.`id` = `id`
+        self.`label` = `label`
+        self.`state` = `state`
+        self.`found` = `found`
+        self.`note` = `note`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `state`; case `found`; case `note` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(BrainAnswerResultOption0ValueDataFoundSourcesItemId.self, forKey: .`id`)
+        self.`label` = try box.decode(String.self, forKey: .`label`)
+        self.`state` = try box.decode(BrainAnswerResultOption0ValueDataFoundSourcesItemState.self, forKey: .`state`)
+        self.`found` = try box.decode(Int.self, forKey: .`found`)
+        self.`note` = try box.decode(String.self, forKey: .`note`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`label`, forKey: .`label`)
+        try box.encode(`state`, forKey: .`state`)
+        try box.encode(`found`, forKey: .`found`)
+        try box.encode(`note`, forKey: .`note`)
+    }
+}
+
+public struct BrainAnswerResultOption0ValueDataFound: Codable, Sendable {
+    public var `question`: String
+    public var `words`: [String]
+    public var `passages`: [BrainAnswerResultOption0ValueDataFoundPassagesItem]
+    public var `sources`: [BrainAnswerResultOption0ValueDataFoundSourcesItem]
+    public var `weak`: Bool
+    public init(`question`: String, `words`: [String], `passages`: [BrainAnswerResultOption0ValueDataFoundPassagesItem], `sources`: [BrainAnswerResultOption0ValueDataFoundSourcesItem], `weak`: Bool) {
+        self.`question` = `question`
+        self.`words` = `words`
+        self.`passages` = `passages`
+        self.`sources` = `sources`
+        self.`weak` = `weak`
+    }
+    private enum CodingKeys: String, CodingKey { case `question`; case `words`; case `passages`; case `sources`; case `weak` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`question` = try box.decode(String.self, forKey: .`question`)
+        self.`words` = try box.decode([String].self, forKey: .`words`)
+        self.`passages` = try box.decode([BrainAnswerResultOption0ValueDataFoundPassagesItem].self, forKey: .`passages`)
+        self.`sources` = try box.decode([BrainAnswerResultOption0ValueDataFoundSourcesItem].self, forKey: .`sources`)
+        self.`weak` = try box.decode(Bool.self, forKey: .`weak`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`question`, forKey: .`question`)
+        try box.encode(`words`, forKey: .`words`)
+        try box.encode(`passages`, forKey: .`passages`)
+        try box.encode(`sources`, forKey: .`sources`)
+        try box.encode(`weak`, forKey: .`weak`)
+    }
+}
+
+public struct BrainAnswerResultOption0ValueDataAnswer: Codable, Sendable {
+    public var `text`: String?
+    public var `enough`: Bool
+    public var `by`: String?
+    public var `note`: String?
+    public var `closed`: String?
+    public init(`text`: String? = nil, `enough`: Bool, `by`: String? = nil, `note`: String? = nil, `closed`: String? = nil) {
+        self.`text` = `text`
+        self.`enough` = `enough`
+        self.`by` = `by`
+        self.`note` = `note`
+        self.`closed` = `closed`
+    }
+    private enum CodingKeys: String, CodingKey { case `text`; case `enough`; case `by`; case `note`; case `closed` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`text` = try box.decode(String?.self, forKey: .`text`)
+        self.`enough` = try box.decode(Bool.self, forKey: .`enough`)
+        self.`by` = try box.decode(String?.self, forKey: .`by`)
+        self.`note` = try box.decode(String?.self, forKey: .`note`)
+        self.`closed` = try box.decode(String?.self, forKey: .`closed`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`text`, forKey: .`text`)
+        try box.encode(`enough`, forKey: .`enough`)
+        try box.encode(`by`, forKey: .`by`)
+        try box.encode(`note`, forKey: .`note`)
+        try box.encode(`closed`, forKey: .`closed`)
+    }
+}
+
+public struct BrainAnswerResultOption0ValueData: Codable, Sendable {
+    public var `found`: BrainAnswerResultOption0ValueDataFound
+    public var `answer`: BrainAnswerResultOption0ValueDataAnswer
+    public init(`found`: BrainAnswerResultOption0ValueDataFound, `answer`: BrainAnswerResultOption0ValueDataAnswer) {
+        self.`found` = `found`
+        self.`answer` = `answer`
+    }
+    private enum CodingKeys: String, CodingKey { case `found`; case `answer` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`found` = try box.decode(BrainAnswerResultOption0ValueDataFound.self, forKey: .`found`)
+        self.`answer` = try box.decode(BrainAnswerResultOption0ValueDataAnswer.self, forKey: .`answer`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`found`, forKey: .`found`)
+        try box.encode(`answer`, forKey: .`answer`)
+    }
+}
+
+public struct BrainAnswerResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public var `data`: BrainAnswerResultOption0ValueData?
+    public var `error`: String?
+    public var `fix`: String?
+    public init(`ok`: Bool, `data`: BrainAnswerResultOption0ValueData? = nil, `error`: String? = nil, `fix`: String? = nil) {
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`error` = `error`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok`; case `data`; case `error`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(BrainAnswerResultOption0ValueData.self, forKey: .`data`)
+        self.`error` = try box.decodeIfPresent(String.self, forKey: .`error`)
+        self.`fix` = try box.decodeIfPresent(String.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encodeIfPresent(`error`, forKey: .`error`)
+        try box.encodeIfPresent(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainAnswerResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainAnswerResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainAnswerResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainAnswerResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainAnswerResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainAnswerResultOption0: Codable, Sendable {
+    public var `status`: BrainAnswerResultOption0Status
+    public var `via`: String
+    public var `value`: BrainAnswerResultOption0Value
+    public var `skipped`: [BrainAnswerResultOption0SkippedItem]
+    public init(`status`: BrainAnswerResultOption0Status, `via`: String, `value`: BrainAnswerResultOption0Value, `skipped`: [BrainAnswerResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainAnswerResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(BrainAnswerResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([BrainAnswerResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum BrainAnswerResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct BrainAnswerResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainAnswerResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainAnswerResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainAnswerResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainAnswerResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainAnswerResultOption1: Codable, Sendable {
+    public var `status`: BrainAnswerResultOption1Status
+    public var `skipped`: [BrainAnswerResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: BrainAnswerResultOption1Status, `skipped`: [BrainAnswerResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainAnswerResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([BrainAnswerResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum BrainAnswerResult: Codable, Sendable {
+    case option0(BrainAnswerResultOption0)
+    case option1(BrainAnswerResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? BrainAnswerResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? BrainAnswerResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No BrainAnswerResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct BrainNotesParams: Codable, Sendable {
+    public var `only`: String?
+    public init(`only`: String? = nil) {
+        self.`only` = `only`
+    }
+    private enum CodingKeys: String, CodingKey { case `only` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`only` = try box.decodeIfPresent(String.self, forKey: .`only`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`only`, forKey: .`only`)
+    }
+}
+
+public enum BrainNotesResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct BrainNotesResultOption0ValueDataNotesItem: Codable, Sendable {
+    public var `name`: String
+    public var `path`: String
+    public var `text`: String
+    public init(`name`: String, `path`: String, `text`: String) {
+        self.`name` = `name`
+        self.`path` = `path`
+        self.`text` = `text`
+    }
+    private enum CodingKeys: String, CodingKey { case `name`; case `path`; case `text` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`name` = try box.decode(String.self, forKey: .`name`)
+        self.`path` = try box.decode(String.self, forKey: .`path`)
+        self.`text` = try box.decode(String.self, forKey: .`text`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`name`, forKey: .`name`)
+        try box.encode(`path`, forKey: .`path`)
+        try box.encode(`text`, forKey: .`text`)
+    }
+}
+
+public struct BrainNotesResultOption0ValueData: Codable, Sendable {
+    public var `folder`: String?
+    public var `notes`: [BrainNotesResultOption0ValueDataNotesItem]
+    public var `empty`: [String]
+    public var `left`: [String]
+    public var `off`: Bool?
+    public init(`folder`: String? = nil, `notes`: [BrainNotesResultOption0ValueDataNotesItem], `empty`: [String], `left`: [String], `off`: Bool? = nil) {
+        self.`folder` = `folder`
+        self.`notes` = `notes`
+        self.`empty` = `empty`
+        self.`left` = `left`
+        self.`off` = `off`
+    }
+    private enum CodingKeys: String, CodingKey { case `folder`; case `notes`; case `empty`; case `left`; case `off` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`folder` = try box.decode(String?.self, forKey: .`folder`)
+        self.`notes` = try box.decode([BrainNotesResultOption0ValueDataNotesItem].self, forKey: .`notes`)
+        self.`empty` = try box.decode([String].self, forKey: .`empty`)
+        self.`left` = try box.decode([String].self, forKey: .`left`)
+        self.`off` = try box.decodeIfPresent(Bool.self, forKey: .`off`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`folder`, forKey: .`folder`)
+        try box.encode(`notes`, forKey: .`notes`)
+        try box.encode(`empty`, forKey: .`empty`)
+        try box.encode(`left`, forKey: .`left`)
+        try box.encodeIfPresent(`off`, forKey: .`off`)
+    }
+}
+
+public struct BrainNotesResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public var `data`: BrainNotesResultOption0ValueData?
+    public var `error`: String?
+    public var `fix`: String?
+    public init(`ok`: Bool, `data`: BrainNotesResultOption0ValueData? = nil, `error`: String? = nil, `fix`: String? = nil) {
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`error` = `error`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok`; case `data`; case `error`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(BrainNotesResultOption0ValueData.self, forKey: .`data`)
+        self.`error` = try box.decodeIfPresent(String.self, forKey: .`error`)
+        self.`fix` = try box.decodeIfPresent(String.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encodeIfPresent(`error`, forKey: .`error`)
+        try box.encodeIfPresent(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainNotesResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainNotesResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainNotesResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainNotesResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainNotesResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainNotesResultOption0: Codable, Sendable {
+    public var `status`: BrainNotesResultOption0Status
+    public var `via`: String
+    public var `value`: BrainNotesResultOption0Value
+    public var `skipped`: [BrainNotesResultOption0SkippedItem]
+    public init(`status`: BrainNotesResultOption0Status, `via`: String, `value`: BrainNotesResultOption0Value, `skipped`: [BrainNotesResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainNotesResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(BrainNotesResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([BrainNotesResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum BrainNotesResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct BrainNotesResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainNotesResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainNotesResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainNotesResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainNotesResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainNotesResultOption1: Codable, Sendable {
+    public var `status`: BrainNotesResultOption1Status
+    public var `skipped`: [BrainNotesResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: BrainNotesResultOption1Status, `skipped`: [BrainNotesResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainNotesResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([BrainNotesResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum BrainNotesResult: Codable, Sendable {
+    case option0(BrainNotesResultOption0)
+    case option1(BrainNotesResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? BrainNotesResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? BrainNotesResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No BrainNotesResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct BrainSourcesParams: Codable, Sendable {
+
+    public init() {
+
+    }
+}
+
+public enum BrainSourcesResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum BrainSourcesResultOption0ValueDataItemId: String, Codable, Sendable {
+    case value0 = "notes"
+    case value1 = "work"
+    case value2 = "sessions"
+    case value3 = "meetings"
+    case value4 = "mail"
+    case value5 = "teams"
+}
+
+public struct BrainSourcesResultOption0ValueDataItem: Codable, Sendable {
+    public var `id`: BrainSourcesResultOption0ValueDataItemId
+    public var `label`: String
+    public var `reads`: String
+    public var `on`: Bool
+    public var `models`: Bool
+    public var `said`: String?
+    public init(`id`: BrainSourcesResultOption0ValueDataItemId, `label`: String, `reads`: String, `on`: Bool, `models`: Bool, `said`: String? = nil) {
+        self.`id` = `id`
+        self.`label` = `label`
+        self.`reads` = `reads`
+        self.`on` = `on`
+        self.`models` = `models`
+        self.`said` = `said`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `reads`; case `on`; case `models`; case `said` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(BrainSourcesResultOption0ValueDataItemId.self, forKey: .`id`)
+        self.`label` = try box.decode(String.self, forKey: .`label`)
+        self.`reads` = try box.decode(String.self, forKey: .`reads`)
+        self.`on` = try box.decode(Bool.self, forKey: .`on`)
+        self.`models` = try box.decode(Bool.self, forKey: .`models`)
+        self.`said` = try box.decode(String?.self, forKey: .`said`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`label`, forKey: .`label`)
+        try box.encode(`reads`, forKey: .`reads`)
+        try box.encode(`on`, forKey: .`on`)
+        try box.encode(`models`, forKey: .`models`)
+        try box.encode(`said`, forKey: .`said`)
+    }
+}
+
+public struct BrainSourcesResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public var `data`: [BrainSourcesResultOption0ValueDataItem]?
+    public var `error`: String?
+    public var `fix`: String?
+    public init(`ok`: Bool, `data`: [BrainSourcesResultOption0ValueDataItem]? = nil, `error`: String? = nil, `fix`: String? = nil) {
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`error` = `error`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok`; case `data`; case `error`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent([BrainSourcesResultOption0ValueDataItem].self, forKey: .`data`)
+        self.`error` = try box.decodeIfPresent(String.self, forKey: .`error`)
+        self.`fix` = try box.decodeIfPresent(String.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encodeIfPresent(`error`, forKey: .`error`)
+        try box.encodeIfPresent(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainSourcesResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainSourcesResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainSourcesResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainSourcesResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainSourcesResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainSourcesResultOption0: Codable, Sendable {
+    public var `status`: BrainSourcesResultOption0Status
+    public var `via`: String
+    public var `value`: BrainSourcesResultOption0Value
+    public var `skipped`: [BrainSourcesResultOption0SkippedItem]
+    public init(`status`: BrainSourcesResultOption0Status, `via`: String, `value`: BrainSourcesResultOption0Value, `skipped`: [BrainSourcesResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainSourcesResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(BrainSourcesResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([BrainSourcesResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum BrainSourcesResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct BrainSourcesResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainSourcesResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainSourcesResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainSourcesResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainSourcesResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainSourcesResultOption1: Codable, Sendable {
+    public var `status`: BrainSourcesResultOption1Status
+    public var `skipped`: [BrainSourcesResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: BrainSourcesResultOption1Status, `skipped`: [BrainSourcesResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainSourcesResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([BrainSourcesResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum BrainSourcesResult: Codable, Sendable {
+    case option0(BrainSourcesResultOption0)
+    case option1(BrainSourcesResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? BrainSourcesResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? BrainSourcesResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No BrainSourcesResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public enum BrainUseParamsSource: String, Codable, Sendable {
+    case value0 = "notes"
+    case value1 = "work"
+    case value2 = "sessions"
+    case value3 = "meetings"
+    case value4 = "mail"
+    case value5 = "teams"
+}
+
+public struct BrainUseParams: Codable, Sendable {
+    public var `source`: BrainUseParamsSource
+    public var `on`: Bool?
+    public var `models`: Bool?
+    public var `ownerSaid`: String?
+    public init(`source`: BrainUseParamsSource, `on`: Bool? = nil, `models`: Bool? = nil, `ownerSaid`: String? = nil) {
+        self.`source` = `source`
+        self.`on` = `on`
+        self.`models` = `models`
+        self.`ownerSaid` = `ownerSaid`
+    }
+    private enum CodingKeys: String, CodingKey { case `source`; case `on`; case `models`; case `ownerSaid` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`source` = try box.decode(BrainUseParamsSource.self, forKey: .`source`)
+        self.`on` = try box.decodeIfPresent(Bool.self, forKey: .`on`)
+        self.`models` = try box.decodeIfPresent(Bool.self, forKey: .`models`)
+        self.`ownerSaid` = try box.decodeIfPresent(String.self, forKey: .`ownerSaid`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`source`, forKey: .`source`)
+        try box.encodeIfPresent(`on`, forKey: .`on`)
+        try box.encodeIfPresent(`models`, forKey: .`models`)
+        try box.encodeIfPresent(`ownerSaid`, forKey: .`ownerSaid`)
+    }
+}
+
+public enum BrainUseResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public enum BrainUseResultOption0ValueDataId: String, Codable, Sendable {
+    case value0 = "notes"
+    case value1 = "work"
+    case value2 = "sessions"
+    case value3 = "meetings"
+    case value4 = "mail"
+    case value5 = "teams"
+}
+
+public struct BrainUseResultOption0ValueData: Codable, Sendable {
+    public var `id`: BrainUseResultOption0ValueDataId
+    public var `label`: String
+    public var `reads`: String
+    public var `on`: Bool
+    public var `models`: Bool
+    public var `said`: String?
+    public init(`id`: BrainUseResultOption0ValueDataId, `label`: String, `reads`: String, `on`: Bool, `models`: Bool, `said`: String? = nil) {
+        self.`id` = `id`
+        self.`label` = `label`
+        self.`reads` = `reads`
+        self.`on` = `on`
+        self.`models` = `models`
+        self.`said` = `said`
+    }
+    private enum CodingKeys: String, CodingKey { case `id`; case `label`; case `reads`; case `on`; case `models`; case `said` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`id` = try box.decode(BrainUseResultOption0ValueDataId.self, forKey: .`id`)
+        self.`label` = try box.decode(String.self, forKey: .`label`)
+        self.`reads` = try box.decode(String.self, forKey: .`reads`)
+        self.`on` = try box.decode(Bool.self, forKey: .`on`)
+        self.`models` = try box.decode(Bool.self, forKey: .`models`)
+        self.`said` = try box.decode(String?.self, forKey: .`said`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`id`, forKey: .`id`)
+        try box.encode(`label`, forKey: .`label`)
+        try box.encode(`reads`, forKey: .`reads`)
+        try box.encode(`on`, forKey: .`on`)
+        try box.encode(`models`, forKey: .`models`)
+        try box.encode(`said`, forKey: .`said`)
+    }
+}
+
+public struct BrainUseResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public var `data`: BrainUseResultOption0ValueData?
+    public var `error`: String?
+    public var `fix`: String?
+    public init(`ok`: Bool, `data`: BrainUseResultOption0ValueData? = nil, `error`: String? = nil, `fix`: String? = nil) {
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`error` = `error`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok`; case `data`; case `error`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(BrainUseResultOption0ValueData.self, forKey: .`data`)
+        self.`error` = try box.decodeIfPresent(String.self, forKey: .`error`)
+        self.`fix` = try box.decodeIfPresent(String.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encodeIfPresent(`error`, forKey: .`error`)
+        try box.encodeIfPresent(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainUseResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainUseResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainUseResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainUseResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainUseResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainUseResultOption0: Codable, Sendable {
+    public var `status`: BrainUseResultOption0Status
+    public var `via`: String
+    public var `value`: BrainUseResultOption0Value
+    public var `skipped`: [BrainUseResultOption0SkippedItem]
+    public init(`status`: BrainUseResultOption0Status, `via`: String, `value`: BrainUseResultOption0Value, `skipped`: [BrainUseResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainUseResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(BrainUseResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([BrainUseResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum BrainUseResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct BrainUseResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainUseResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainUseResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainUseResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainUseResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainUseResultOption1: Codable, Sendable {
+    public var `status`: BrainUseResultOption1Status
+    public var `skipped`: [BrainUseResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: BrainUseResultOption1Status, `skipped`: [BrainUseResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainUseResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([BrainUseResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum BrainUseResult: Codable, Sendable {
+    case option0(BrainUseResultOption0)
+    case option1(BrainUseResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? BrainUseResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? BrainUseResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No BrainUseResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct BrainStartParams: Codable, Sendable {
+    public var `folder`: String?
+    public var `ownerSaid`: String?
+    public init(`folder`: String? = nil, `ownerSaid`: String? = nil) {
+        self.`folder` = `folder`
+        self.`ownerSaid` = `ownerSaid`
+    }
+    private enum CodingKeys: String, CodingKey { case `folder`; case `ownerSaid` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`folder` = try box.decodeIfPresent(String.self, forKey: .`folder`)
+        self.`ownerSaid` = try box.decodeIfPresent(String.self, forKey: .`ownerSaid`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`folder`, forKey: .`folder`)
+        try box.encodeIfPresent(`ownerSaid`, forKey: .`ownerSaid`)
+    }
+}
+
+public enum BrainStartResultOption0Status: String, Codable, Sendable {
+    case value0 = "ran"
+}
+
+public struct BrainStartResultOption0ValueData: Codable, Sendable {
+    public var `folder`: String
+    public var `made`: [String]
+    public init(`folder`: String, `made`: [String]) {
+        self.`folder` = `folder`
+        self.`made` = `made`
+    }
+    private enum CodingKeys: String, CodingKey { case `folder`; case `made` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`folder` = try box.decode(String.self, forKey: .`folder`)
+        self.`made` = try box.decode([String].self, forKey: .`made`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`folder`, forKey: .`folder`)
+        try box.encode(`made`, forKey: .`made`)
+    }
+}
+
+public struct BrainStartResultOption0Value: Codable, Sendable {
+    public var `ok`: Bool
+    public var `data`: BrainStartResultOption0ValueData?
+    public var `error`: String?
+    public var `fix`: String?
+    public init(`ok`: Bool, `data`: BrainStartResultOption0ValueData? = nil, `error`: String? = nil, `fix`: String? = nil) {
+        self.`ok` = `ok`
+        self.`data` = `data`
+        self.`error` = `error`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `ok`; case `data`; case `error`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`ok` = try box.decode(Bool.self, forKey: .`ok`)
+        self.`data` = try box.decodeIfPresent(BrainStartResultOption0ValueData.self, forKey: .`data`)
+        self.`error` = try box.decodeIfPresent(String.self, forKey: .`error`)
+        self.`fix` = try box.decodeIfPresent(String.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`ok`, forKey: .`ok`)
+        try box.encodeIfPresent(`data`, forKey: .`data`)
+        try box.encodeIfPresent(`error`, forKey: .`error`)
+        try box.encodeIfPresent(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainStartResultOption0SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainStartResultOption0SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainStartResultOption0SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainStartResultOption0SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainStartResultOption0SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainStartResultOption0: Codable, Sendable {
+    public var `status`: BrainStartResultOption0Status
+    public var `via`: String
+    public var `value`: BrainStartResultOption0Value
+    public var `skipped`: [BrainStartResultOption0SkippedItem]
+    public init(`status`: BrainStartResultOption0Status, `via`: String, `value`: BrainStartResultOption0Value, `skipped`: [BrainStartResultOption0SkippedItem]) {
+        self.`status` = `status`
+        self.`via` = `via`
+        self.`value` = `value`
+        self.`skipped` = `skipped`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `via`; case `value`; case `skipped` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainStartResultOption0Status.self, forKey: .`status`)
+        self.`via` = try box.decode(String.self, forKey: .`via`)
+        self.`value` = try box.decode(BrainStartResultOption0Value.self, forKey: .`value`)
+        self.`skipped` = try box.decode([BrainStartResultOption0SkippedItem].self, forKey: .`skipped`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`via`, forKey: .`via`)
+        try box.encode(`value`, forKey: .`value`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+    }
+}
+
+public enum BrainStartResultOption1Status: String, Codable, Sendable {
+    case value0 = "unreachable"
+}
+
+public struct BrainStartResultOption1SkippedItemFix: Codable, Sendable {
+    public var `command`: String
+    public var `sentence`: String
+    public init(`command`: String, `sentence`: String) {
+        self.`command` = `command`
+        self.`sentence` = `sentence`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `sentence` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`sentence` = try box.decode(String.self, forKey: .`sentence`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`sentence`, forKey: .`sentence`)
+    }
+}
+
+public struct BrainStartResultOption1SkippedItem: Codable, Sendable {
+    public var `way`: String
+    public var `code`: String
+    public var `reason`: String
+    public var `fix`: BrainStartResultOption1SkippedItemFix?
+    public init(`way`: String, `code`: String, `reason`: String, `fix`: BrainStartResultOption1SkippedItemFix? = nil) {
+        self.`way` = `way`
+        self.`code` = `code`
+        self.`reason` = `reason`
+        self.`fix` = `fix`
+    }
+    private enum CodingKeys: String, CodingKey { case `way`; case `code`; case `reason`; case `fix` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`way` = try box.decode(String.self, forKey: .`way`)
+        self.`code` = try box.decode(String.self, forKey: .`code`)
+        self.`reason` = try box.decode(String.self, forKey: .`reason`)
+        self.`fix` = try box.decode(BrainStartResultOption1SkippedItemFix?.self, forKey: .`fix`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`way`, forKey: .`way`)
+        try box.encode(`code`, forKey: .`code`)
+        try box.encode(`reason`, forKey: .`reason`)
+        try box.encode(`fix`, forKey: .`fix`)
+    }
+}
+
+public struct BrainStartResultOption1: Codable, Sendable {
+    public var `status`: BrainStartResultOption1Status
+    public var `skipped`: [BrainStartResultOption1SkippedItem]
+    public var `manual`: String?
+    public init(`status`: BrainStartResultOption1Status, `skipped`: [BrainStartResultOption1SkippedItem], `manual`: String? = nil) {
+        self.`status` = `status`
+        self.`skipped` = `skipped`
+        self.`manual` = `manual`
+    }
+    private enum CodingKeys: String, CodingKey { case `status`; case `skipped`; case `manual` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`status` = try box.decode(BrainStartResultOption1Status.self, forKey: .`status`)
+        self.`skipped` = try box.decode([BrainStartResultOption1SkippedItem].self, forKey: .`skipped`)
+        self.`manual` = try box.decode(String?.self, forKey: .`manual`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`status`, forKey: .`status`)
+        try box.encode(`skipped`, forKey: .`skipped`)
+        try box.encode(`manual`, forKey: .`manual`)
+    }
+}
+
+public enum BrainStartResult: Codable, Sendable {
+    case option0(BrainStartResultOption0)
+    case option1(BrainStartResultOption1)
+    public init(from decoder: Decoder) throws {
+        if let value = try? BrainStartResultOption0(from: decoder) { self = .option0(value); return }
+        if let value = try? BrainStartResultOption1(from: decoder) { self = .option1(value); return }
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No BrainStartResult variant matched"))
+    }
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case let .option0(value): try value.encode(to: encoder)
+        case let .option1(value): try value.encode(to: encoder)
+        }
+    }
+}
+
 public enum HelloParamsMethodsItem: String, Codable, Sendable {
     case value0 = "request.present"
 }
@@ -59632,7 +61514,7 @@ public final class GenesisToolsRPC {
     /// The wait of a call that runs no action: past the service's default call bound.
     public var timeoutSeconds: TimeInterval = 140
     /// The actions whose budget is not the default two minutes.
-    private static let actionBudgetsMs: [String: Int] = ["app.build": 600000, "windows.open": 600000]
+    private static let actionBudgetsMs: [String: Int] = ["app.build": 600000, "windows.open": 600000, "brain.ask": 45000, "brain.answer": 150000, "brain.notes": 15000, "brain.sources": 15000, "brain.use": 15000, "brain.start": 30000]
     /// How long a client waits for an action call: the budget the service runs it with, plus the service's grace to answer
     /// and the same again, so the service's own expiry answer always arrives first (serviceActionClientTimeoutMs).
     static func actionClientTimeout(_ id: String, override: Int? = nil) -> TimeInterval {
@@ -59902,6 +61784,17 @@ public final class GenesisToolsRPC {
         public func myGet(_ params: WorkMyGetParams) async throws -> WorkMyGetResult { try await owner.call("work.myGet", params, timeout: 140) }
         public func mySet(_ params: WorkMySetParams) async throws -> WorkMySetResult { try await owner.call("work.mySet", params, timeout: 140) }
     }
+    public lazy var brain = Brain(owner: self)
+    @MainActor public final class Brain {
+        unowned let owner: GenesisToolsRPC
+        init(owner: GenesisToolsRPC) { self.owner = owner }
+        public func ask(_ params: BrainAskParams) async throws -> BrainAskResult { try await owner.call("brain.ask", params, timeout: 65) }
+        public func answer(_ params: BrainAnswerParams) async throws -> BrainAnswerResult { try await owner.call("brain.answer", params, timeout: 170) }
+        public func notes(_ params: BrainNotesParams) async throws -> BrainNotesResult { try await owner.call("brain.notes", params, timeout: 35) }
+        public func sources(_ params: BrainSourcesParams) async throws -> BrainSourcesResult { try await owner.call("brain.sources", params, timeout: 35) }
+        public func use(_ params: BrainUseParams) async throws -> BrainUseResult { try await owner.call("brain.use", params, timeout: 35) }
+        public func start(_ params: BrainStartParams) async throws -> BrainStartResult { try await owner.call("brain.start", params, timeout: 50) }
+    }
     public func hello(_ params: HelloParams) async throws -> HelloResult { try await call("hello", params) }
     public func actionsRun(_ params: ActionsRunParams) async throws -> ActionsRunResult { try await call("actions.run", params, timeout: GenesisToolsRPC.actionClientTimeout(params.id, override: params.timeoutMs)) }
     public func actionsExplain(_ params: ActionsExplainParams) async throws -> ActionsExplainResult { try await call("actions.explain", params) }
@@ -59962,6 +61855,11 @@ public final class GenesisToolsRPC {
         }
         public var work: WorkConfig { WorkConfig(owner: owner) }
         public struct WorkConfig {
+            let owner: GenesisToolsRPC
+
+        }
+        public var brain: BrainConfig { BrainConfig(owner: owner) }
+        public struct BrainConfig {
             let owner: GenesisToolsRPC
 
         }
@@ -60111,6 +62009,12 @@ public final class GenesisToolsRPC {
         case "work.outside": _ = try decoder.decode(WorkOutsideParams.self, from: params); _ = try decoder.decode(WorkOutsideResult.self, from: result)
         case "work.myGet": _ = try decoder.decode(WorkMyGetParams.self, from: params); _ = try decoder.decode(WorkMyGetResult.self, from: result)
         case "work.mySet": _ = try decoder.decode(WorkMySetParams.self, from: params); _ = try decoder.decode(WorkMySetResult.self, from: result)
+        case "brain.ask": _ = try decoder.decode(BrainAskParams.self, from: params); _ = try decoder.decode(BrainAskResult.self, from: result)
+        case "brain.answer": _ = try decoder.decode(BrainAnswerParams.self, from: params); _ = try decoder.decode(BrainAnswerResult.self, from: result)
+        case "brain.notes": _ = try decoder.decode(BrainNotesParams.self, from: params); _ = try decoder.decode(BrainNotesResult.self, from: result)
+        case "brain.sources": _ = try decoder.decode(BrainSourcesParams.self, from: params); _ = try decoder.decode(BrainSourcesResult.self, from: result)
+        case "brain.use": _ = try decoder.decode(BrainUseParams.self, from: params); _ = try decoder.decode(BrainUseResult.self, from: result)
+        case "brain.start": _ = try decoder.decode(BrainStartParams.self, from: params); _ = try decoder.decode(BrainStartResult.self, from: result)
         case "hello": _ = try decoder.decode(HelloParams.self, from: params); _ = try decoder.decode(HelloResult.self, from: result)
         case "actions.run": _ = try decoder.decode(ActionsRunParams.self, from: params); _ = try decoder.decode(ActionsRunResult.self, from: result)
         case "actions.explain": _ = try decoder.decode(ActionsExplainParams.self, from: params); _ = try decoder.decode(ActionsExplainResult.self, from: result)
