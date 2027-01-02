@@ -47,10 +47,13 @@ jobs:
       matrix: ${{ steps.decide.outputs.matrix }}
       base: ${{ steps.base.outputs.sha }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
       # The commit that this run compares with, for the affected tests, the lint, the types and the smoke test. A pull
-      # request: its base. A push: the commit of the last push run of the branch that ended clean, never
-      # `event.before`, because a newer push ends the run before it (`concurrency` above), and then nobody has tested what
-      # that one held. No such run, or a run by hand: empty, and everything runs.
+      # request: its base. A push: the last commit of the branch whose run was clean (scripts/ci/clean-base.sh says why it
+      # is not `event.before`). None, or a run by hand: empty, and everything runs.
       - id: base
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,8 +63,7 @@ jobs:
         run: |
           sha=$PR_BASE
           if [ "$EVENT" = "push" ]; then
-            sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$BRANCH&event=push&status=success&per_page=1" \
-              --jq '.workflow_runs[0].head_sha // ""') || sha=""
+            sha=$(bash scripts/ci/clean-base.sh "$BRANCH")
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "Compares with: ${sha:-nothing, everything runs}"
@@ -239,6 +241,13 @@ jobs:
         run: |
           set -o pipefail
           bash scripts/ci/test-changed.sh "$TEST_BASE" 2>&1 | tee "test-${{ runner.os }}.log"
+
+      # 🛑 The name is read by scripts/ci/clean-base.sh: a push is compared with the last commit whose run has this step
+      # in every part. `outcome` is the result before `continue-on-error`, so one failing test skips it.
+      - name: Tests passed
+        if: steps.tests.outcome == 'success'
+        shell: bash
+        run: echo "A later push may compare with this commit."
 
       # 🛑 The test step is `continue-on-error: true`, so a failing test does NOT fail the
       # job and `conclusion: success` does NOT mean the tests passed. Through the whole
