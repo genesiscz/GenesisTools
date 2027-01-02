@@ -49,7 +49,8 @@ struct TextCardLayout: Equatable {
     private static let same = 0.001
     private static let czech = Locale(identifier: "cs")
 
-    static func words(of text: String) -> [String] { text.split(whereSeparator: \.isWhitespace).map(String.init) }
+    /// A no-break space holds a number and its unit together, so it does not part two words.
+    static func words(of text: String) -> [String] { text.split { $0.isWhitespace && $0 != "\u{00A0}" }.map(String.init) }
 
     private static func cased(_ text: String, _ kind: TextLook.Case) -> String {
         switch kind {

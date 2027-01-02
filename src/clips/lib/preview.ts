@@ -19,6 +19,7 @@ import {
     writeProject,
 } from "@genesiscz/utils/recording-editor/project";
 import { z } from "zod";
+import { captionsReplaced } from "./captions-standing";
 import type { Clip } from "./clip";
 import { clipFormat } from "./clip-format";
 import { layoutsUnder } from "./director-rules";
@@ -219,7 +220,7 @@ export async function planPreview(clip: Clip, proposalId?: string): Promise<Prev
     const added = isOpen ? [...under, proposal].flatMap(({ ops }) => ops) : [];
     // The sounds that an effect makes itself are written before they are measured.
     ensureSounds(added);
-    const edit = await applied(opened.project, added);
+    const edit = await applied(opened.project, [...captionsReplaced(opened.project, added), ...added]);
     const project = await inItsShape(edit);
     const isPart = proposal && proposal.toSec - proposal.atSec <= LONGEST_PART_SEC;
     const shown = isPart ? partAround(proposal, project) : project;

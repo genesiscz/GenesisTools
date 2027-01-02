@@ -14,6 +14,7 @@ import { levelNamed } from "../audience/levels";
 import { shownAudience } from "../audience/shown";
 import { BrowseSources } from "../browse/sources";
 import { type CandidatesFile, readCandidates } from "../candidates";
+import { hearQuestion, wordsState } from "../caption-hear";
 import { type Publication, readChannels } from "../channels";
 import { isCandidatesOutdated, isOutdated, ratedWith } from "../chat-load";
 import { loadAndRate } from "../chat-rate";
@@ -339,6 +340,7 @@ async function clipDetail(clipId: string, format?: string): Promise<ClipDetail> 
         redo,
         trim: await trimOf(clip, state?.edit),
         transcript: hasWords(clip.movie),
+        words: wordsState(clip),
         exports: exportsOf(clipId),
         titles: readTitles(clip.movie) ?? null,
         hook: state ? hookIn(state.edit, state.file.proposals) : null,
@@ -570,15 +572,19 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
         "clip.transcribe": ({ clipId, confirmed }, { by }) => {
             const clip = clipOf(clipId);
 
-            if (hasWords(clip.movie)) {
+            const again = hasWords(clip.movie) ? wordsState(clip)?.hearAgain : undefined;
+
+            if (hasWords(clip.movie) && !again) {
                 return { status: "present" as const };
             }
+
+            const reason = again ? hearQuestion(clip.durationSec) : SOUND_ASKS;
 
             if (!confirmed) {
                 return {
                     status: "confirm" as const,
                     durationSec: clip.durationSec,
-                    reason: SOUND_ASKS,
+                    reason,
                 };
             }
 
@@ -586,11 +592,11 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
                 status: "started" as const,
                 job: jobs.add({
                     kind: "clip.transcribe",
-                    label: `Transcribing ${nameOf(clip)}`,
+                    label: again ? `Hearing ${nameOf(clip)} again` : `Transcribing ${nameOf(clip)}`,
                     target: { clipId },
                     params: { clipId },
                     by: by(),
-                    yes: { to: "transcribe", shown: SOUND_ASKS, at: new Date().toISOString() },
+                    yes: { to: "transcribe", shown: reason, at: new Date().toISOString() },
                 }),
             };
         },

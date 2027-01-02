@@ -3,6 +3,7 @@ import { z } from "zod";
 import { buildActivity } from "../activity";
 import { askedBy, heldForLimit } from "../ai-uses";
 import { AUDIENCES } from "../audience/levels";
+import { hearAgain } from "../caption-hear";
 import type { Clip } from "../clip";
 import { lastChangeOf } from "../clip-exports";
 import { proposeAndGuard, proposeForMovie, viewersOf } from "../clip-proposals";
@@ -167,6 +168,34 @@ export function registerClipRunners({
     });
     jobs.handle("clip.transcribe", z.object({ clipId }), async ({ clipId: id }, { signal }) => {
         const clip = clipOf(id);
+
+        // A clip that has words already is heard again, because they are broken. Its own words are never overwritten.
+        if (hasWords(clip.movie)) {
+            await hearAgain({
+                movie: clip.movie,
+                durationSec: clip.durationSec,
+                language: clip.language,
+                load: await loadSettings(),
+                run: async (heardArgs) => {
+                    const heard = await deps.transcribe(heardArgs, signal);
+                    signal.throwIfAborted();
+
+                    if (!heard.success) {
+                        throw transcriptionFailed(heard.stderr);
+                    }
+
+                    return heard;
+                },
+            });
+
+            if (readFacts(clip.movie)) {
+                await scan(clip.movie, { signal, progress: () => {} });
+                await askedAgain(clip.movie);
+            }
+
+            return told(id);
+        }
+
         const args = transcribeArgs(clip.movie, clip.language, await loadSettings());
         const result = await deps.transcribe(args, signal);
         signal.throwIfAborted();
