@@ -838,7 +838,8 @@ function ItemDetail({
         <>
             <Slot order="order-7">
                 <Section title="Attachments">
-                    <Attachments data={data} />
+                    {/* A link that failed on one item says nothing about the next one. */}
+                    <Attachments key={data.item.id} data={data} />
                 </Section>
             </Slot>
             {pointerCount > 0 && (

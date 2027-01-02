@@ -10,6 +10,7 @@ import { lstatSync, mkdirSync, readdirSync, rmdirSync, unlinkSync, writeFileSync
 import { basename, dirname, join, relative, sep } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
+import { COMMENT_CURRENT_SQL } from "./store/view";
 
 const log = logger.child({ component: "work:attachments" });
 
@@ -144,18 +145,19 @@ export function sweepRemovedAttachments(db: Database, now: Date): number {
             continue;
         }
 
-        // A text names a copy by its path or its address; both hold the file name, which starts with its own hash.
-        const name = basename(target);
+        // A pointer or a text names a copy by its path or its address. Both hold the file name, which starts with its
+        // own hash, and the address encodes none of its characters. A comment counts by the words it has now.
         const named = db
             .query(
-                `SELECT 1 FROM pointers WHERE target = ?1
+                `SELECT 1 FROM pointers WHERE instr(target, ?1) > 0
                  UNION ALL SELECT 1 FROM items
-                     WHERE instr(coalesce(body, '') || coalesce(acceptance, '') || fields, ?2) > 0
-                 UNION ALL SELECT 1 FROM changes
-                     WHERE kind IN ('commented', 'comment-edited') AND instr(payload, ?2) > 0
+                     WHERE instr(coalesce(body, '') || coalesce(acceptance, '') || fields, ?1) > 0
+                 UNION ALL SELECT 1 FROM changes c
+                     WHERE c.kind IN ('commented', 'comment-edited')
+                       AND instr(json_extract(c.payload, '$.text'), ?1) > 0 AND ${COMMENT_CURRENT_SQL}
                  LIMIT 1`
             )
-            .get(target, name);
+            .get(basename(target));
 
         if (named === null && dropAttachment(target)) {
             log.info({ path: target }, "removed a stored attachment that nothing names");

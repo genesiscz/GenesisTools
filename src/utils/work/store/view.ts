@@ -211,8 +211,7 @@ export interface AssigneeMatch {
  */
 export function blockersFrom(
     db: Database,
-    projects: readonly string[],
-    blockedIn?: readonly string[]
+    { projects, blockedIn }: { projects: readonly string[]; blockedIn?: readonly string[] }
 ): { id: string; project: string }[] {
     const list = SafeJSON.stringify(projects, { strict: true });
     const within = blockedIn === undefined ? [] : [SafeJSON.stringify(blockedIn, { strict: true })];

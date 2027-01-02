@@ -837,6 +837,58 @@ describe("an undo never takes back a later change of another writer", () => {
         expect(await order()).toEqual(["l", "u", "v", "x"]);
     });
 
+    /** Four items under one parent with an item of another project between two, so an undo lands a new rank. */
+    async function crowded() {
+        const parent = await added("parent");
+        const [l, u, v, x] = [await added("l"), await added("u"), await added("v"), await added("x")];
+
+        for (const ref of [l, u, v, x]) {
+            await other("move", { ref, parent });
+        }
+
+        const outsider = await added("outsider");
+        await other("move", { ref: outsider, project: "elsewhere" });
+        await other("move", { ref: outsider, after: l, before: u });
+        const client = new QueryClient();
+        const outline = async () => unwrapWork("outline", await callWork("outline", { project: "demo" }));
+        client.setQueryData(workKeys.method("outline", { project: "demo" }), await outline());
+        const order = async () =>
+            (await outline()).nodes.filter((entry) => entry.depth === 1).map((entry) => entry.title);
+        const moves = [
+            { ref: x, before: u },
+            { ref: x, after: v },
+        ];
+        const write = (params: (typeof moves)[number]) =>
+            writeWork(client, "move", { params, optimistic: (cached) => moveInOutline(cached, params) });
+        return { client, order, moves, write };
+    }
+
+    for (const together of [false, true]) {
+        const when = together ? "while the first is unanswered" : "before the outline is read again";
+
+        test(`two moves are taken back in turn when the second is planned ${when}`, async () => {
+            const { client, order, moves, write } = await crowded();
+            // Each entry is made from its reply as the reply comes, as a write of the page does it.
+            const planned = await planUndo(client, "move", moves[0], {});
+            let first = together ? undefined : planned?.(await write(moves[0]));
+
+            if (together) {
+                // The optimistic place of the first, which is all the second plan can read.
+                client.setQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") }, (old) =>
+                    old === undefined ? old : moveInOutline(old, moves[0])
+                );
+            }
+
+            const next = await planUndo(client, "move", moves[1], {});
+            first ??= planned?.(await write(moves[0]));
+            const second = next?.(await write(moves[1]));
+
+            expect(await second?.undo()).toBeUndefined();
+            expect(await first?.undo()).toBeUndefined();
+            expect(await order()).toEqual(["l", "u", "v", "x"]);
+        });
+    }
+
     test("a later reorder under the same parent stays", async () => {
         const { b, c, order, undo } = await reordered();
         await other("move", { ref: c, after: b });

@@ -831,6 +831,42 @@ export function createWorkSettingsStore(options: {
         rev = uiSetReply.parse(unwrapWork("uiSet", reply)).rev;
     };
 
+    /** The layer whose new value the running revision put on the page before the server took it. */
+    let proposed: "mine" | "shared" | undefined;
+
+    /**
+     * The server did not take a revision: the page shows what is stored again, with the edits that still wait on top.
+     * When that read fails too, it shows what it showed before the revision.
+     */
+    const restore = async (layer: "mine" | "shared", before: WorkSettingsState, asked: number): Promise<void> => {
+        let { doc, mine } = before;
+
+        try {
+            if (layer === "mine") {
+                mine = (await readMine()) ?? mine;
+            } else {
+                const server = await readServer();
+                rev = server?.rev;
+                doc = server?.doc ?? doc;
+            }
+        } catch (error) {
+            console.debug("[work] the stored settings could not be read after a refused revision", error);
+        }
+
+        if (asked !== person) {
+            return;
+        }
+
+        if (layer === "mine") {
+            set({ ...state, mine: mine === null ? null : replayMine(mine) });
+            return;
+        }
+
+        const kept = replay(doc);
+        set({ ...state, doc: kept });
+        keepLocal(kept);
+    };
+
     /** One read and write of `revise`; false when a newer write came in between. */
     const reviseOnce = async (
         change: (stored: WebSettingsDoc | MineSettingsDoc) => unknown,
@@ -856,6 +892,7 @@ export function createWorkSettingsStore(options: {
             }
 
             const value = parseMineDoc(next);
+            proposed = "mine";
             set({ ...state, mine: value });
             const reply = await options.call("mySet", {
                 key: WEB_SETTINGS_KEY,
@@ -881,6 +918,8 @@ export function createWorkSettingsStore(options: {
         const stored = server?.doc === undefined ? readLocal(options.storage) : replay(server.doc);
         const next = change(stored);
         const doc = next === undefined ? stored : parseSettingsDoc(next);
+        // A server with no settings methods keeps the value here, so there is nothing to take back.
+        proposed = next === undefined || server === undefined ? undefined : "shared";
         set({ ...state, doc, source: server === undefined ? state.source : "server" });
         keepLocal(doc);
 
@@ -978,13 +1017,24 @@ export function createWorkSettingsStore(options: {
             // Taken before the wait in the queue: a change asked by one person never lands in the next one's settings.
             const asked = person;
             const revised = writes.then(async () => {
-                for (let attempt = 0; attempt < REVISE_ATTEMPTS; attempt += 1) {
-                    if (await reviseOnce(change, asked)) {
-                        return;
-                    }
-                }
+                const before = state;
+                proposed = undefined;
 
-                throw new Error("The settings kept changing elsewhere; nothing was written.");
+                try {
+                    for (let attempt = 0; attempt < REVISE_ATTEMPTS; attempt += 1) {
+                        if (await reviseOnce(change, asked)) {
+                            return;
+                        }
+                    }
+
+                    throw new Error("The settings kept changing elsewhere; nothing was written.");
+                } catch (error) {
+                    if (proposed !== undefined && asked === person) {
+                        await restore(proposed, before, asked);
+                    }
+
+                    throw error;
+                }
             });
             writes = revised.catch((error: unknown) => {
                 console.debug("[work] the settings were not revised", error);

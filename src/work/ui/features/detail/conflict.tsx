@@ -42,6 +42,9 @@ export function revConflictOf(error: unknown): RevConflict | null {
     };
 }
 
+/** How many times one save writes before it shows the newest conflict to the person. */
+const SAVE_ATTEMPTS = 5;
+
 /**
  * Saves a text over the changes made since it was read, when they left its own fields alone: a file that was attached
  * or a new severity is no conflict with the words. Any other change still is one.
@@ -51,22 +54,27 @@ export async function saveOver<T>(
     ifRev: number | undefined,
     write: (ifRev: number | undefined) => Promise<T>
 ): Promise<T> {
-    try {
-        return await write(ifRev);
-    } catch (error) {
-        const conflict = revConflictOf(error);
+    let rev = ifRev;
 
-        if (
-            conflict === null ||
-            ifRev === undefined ||
-            conflict.rev <= ifRev ||
-            conflict.fields.length === 0 ||
-            conflict.fields.some((field) => fields.includes(field))
-        ) {
-            throw error;
+    for (let attempt = 1; ; attempt += 1) {
+        try {
+            return await write(rev);
+        } catch (error) {
+            const conflict = revConflictOf(error);
+
+            if (
+                attempt >= SAVE_ATTEMPTS ||
+                conflict === null ||
+                rev === undefined ||
+                conflict.rev <= rev ||
+                conflict.fields.length === 0 ||
+                conflict.fields.some((field) => fields.includes(field))
+            ) {
+                throw error;
+            }
+
+            rev = conflict.rev;
         }
-
-        return saveOver(fields, conflict.rev, write);
     }
 }
 

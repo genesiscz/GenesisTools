@@ -183,6 +183,75 @@ export interface SendResult {
     error: unknown;
 }
 
+/** The copies of one item: how many files are on their way, and those that did not go. In the page's memory only. */
+export interface ItemUploads extends Omit<SendResult, "sent"> {
+    copying: number;
+}
+
+const NO_UPLOADS: ItemUploads = { copying: 0, refused: [], unsent: [], error: null };
+const uploads = new Map<string, ItemUploads>();
+const uploadWatchers = new Set<() => void>();
+/** Raised by `forgetUploads`: a copy begun before it writes nothing here. */
+let uploadsOwner = 0;
+
+export function uploadsOf(item: string): ItemUploads {
+    return uploads.get(item) ?? NO_UPLOADS;
+}
+
+export function watchUploads(notify: () => void): () => void {
+    uploadWatchers.add(notify);
+    return () => uploadWatchers.delete(notify);
+}
+
+function uploadsChanged(): void {
+    for (const notify of uploadWatchers) {
+        notify();
+    }
+}
+
+function setUploads(item: string, next: ItemUploads): void {
+    uploads.set(item, next);
+    uploadsChanged();
+}
+
+/** Sends a batch for one item. It adds its failures to the item's list and takes its own files out on success. */
+export async function startUpload(item: string, files: File[], send: (file: File) => Promise<void>): Promise<File[]> {
+    const owner = uploadsOwner;
+    const own = new Set(files);
+    const held = uploadsOf(item);
+    setUploads(item, {
+        copying: held.copying + files.length,
+        refused: held.refused.filter(({ file }) => !own.has(file)),
+        unsent: held.unsent.filter((file) => !own.has(file)),
+        error: held.error,
+    });
+    const result = await sendFiles(files, send);
+
+    if (owner === uploadsOwner) {
+        const now = uploadsOf(item);
+        setUploads(item, {
+            copying: now.copying - files.length,
+            refused: [...now.refused, ...result.refused],
+            unsent: [...now.unsent, ...result.unsent],
+            error: result.unsent.length > 0 ? result.error : now.error,
+        });
+    }
+
+    return result.sent;
+}
+
+/** Drops the item's failed files; a copy that runs goes on. */
+export function dismissUploads(item: string): void {
+    setUploads(item, { ...NO_UPLOADS, copying: uploadsOf(item).copying });
+}
+
+/** Another person in this tab: the files of the one who left go. */
+export function forgetUploads(): void {
+    uploadsOwner += 1;
+    uploads.clear();
+    uploadsChanged();
+}
+
 /** Sends the files one by one. A refused file is passed over; any other failure stops, and the rest wait for a retry. */
 export async function sendFiles(files: File[], send: (file: File) => Promise<void>): Promise<SendResult> {
     const result: SendResult = { sent: [], refused: [], unsent: [], error: null };

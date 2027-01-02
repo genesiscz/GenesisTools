@@ -954,7 +954,7 @@ async function blockerStates(
         return { states, unread: [] };
     }
 
-    const blockers = withWorkDb(undefined, (db) => blockersFrom(db, bound, scope));
+    const blockers = withWorkDb(undefined, (db) => blockersFrom(db, { projects: bound, blockedIn: scope }));
     await mapPool({
         items: blockers,
         jobs: BLOCKER_ASKS,

@@ -754,3 +754,13 @@ test("mark as duplicates leaves out the items under a picked one, and keeps a ch
         "w_lone",
     ]);
 });
+
+test("mark as duplicates ends when two cached outlines place two rows under each other", () => {
+    const outline = [
+        { ref: "w_a", above: "w_b" },
+        { ref: "w_b", above: "w_a" },
+        { ref: "w_c", above: "w_a" },
+    ];
+
+    expect(mergeChoice(["w_c", "w_other"], outline)).toEqual(["w_c", "w_other"]);
+});

@@ -3,6 +3,7 @@ import { revertSettings, writeSettingsDoc } from "@app/work/ui/features/settings
 import {
     createWorkSettingsStore,
     followGlobalPatch,
+    LOCAL_DOC_KEY,
     type MineSettingsDoc,
     parseMineDoc,
     parseSettings,
@@ -17,6 +18,7 @@ import {
     WORK_SETTINGS_DEFAULTS,
     writeLayerOf,
 } from "@app/work/ui/lib/settings";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { errorDiagnostic, failReply, okReply } from "@genesiscz/utils/output/reply";
 
 /** What settingsFor computed before people: the store's global settings with the project's part on top. */
@@ -417,6 +419,54 @@ describe("the settings store reads the person's document", () => {
         expect(asked.at(-1)).toBe("mySet");
         expect(store.get().mine?.global).toMatchObject({ density: "compact", showClosed: true });
     });
+});
+
+describe("a revision the server refuses leaves what is stored on the page", () => {
+    const stored = { v: 1, global: { density: "comfortable" }, projects: {} };
+    const wanted = () => ({ v: 1, global: { density: "compact" }, projects: {} });
+
+    /** A server that refuses every write; `down` makes the reads after the refusal fail too. */
+    function refusing(people: boolean, down = false) {
+        const storage = memoryStorage();
+        let refused = false;
+        const store = createWorkSettingsStore({
+            storage,
+            hasPeople: async () => people,
+            call: async (method) => {
+                if (method === "uiSet" || method === "mySet") {
+                    refused = true;
+                    return failReply(method, [errorDiagnostic("NOT_ALLOWED", "no")]);
+                }
+
+                if (down && refused) {
+                    throw new Error("offline");
+                }
+
+                return okReply<unknown>(method, { values: { [WEB_SETTINGS_KEY]: { value: stored, rev: 1 } } });
+            },
+        });
+        return { storage, store };
+    }
+
+    for (const down of [false, true]) {
+        test(`the shared document, ${down ? "the read fails too" : "read again"}`, async () => {
+            const { storage, store } = refusing(false, down);
+            await store.start();
+
+            await expect(store.revise(wanted)).rejects.toThrow();
+            expect(store.get().doc.global.density).toBe("comfortable");
+            const local: unknown = SafeJSON.parse(storage.read(LOCAL_DOC_KEY) ?? "{}");
+            expect(parseSettingsDoc(local).global.density).toBe("comfortable");
+        });
+
+        test(`the person's own document, ${down ? "the read fails too" : "read again"}`, async () => {
+            const { store } = refusing(true, down);
+            await store.start();
+
+            await expect(store.revise(wanted)).rejects.toThrow();
+            expect(store.get().mine?.global.density).toBe("comfortable");
+        });
+    }
 });
 
 describe("an undo of a settings change reads the stored settings, not this tab's copy", () => {

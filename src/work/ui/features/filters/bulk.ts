@@ -23,7 +23,12 @@ export function mergeChoice(refs: Iterable<string>, outline: Iterable<Pick<Outli
     }
 
     const underPicked = (ref: string): boolean => {
-        for (let up = above.get(ref); up !== undefined; up = above.get(up)) {
+        // Two cached outlines can place two rows under each other, so a ref that was seen ends the walk.
+        const seen = new Set([ref]);
+
+        for (let up = above.get(ref); up !== undefined && !seen.has(up); up = above.get(up)) {
+            seen.add(up);
+
             if (picked.has(up)) {
                 return true;
             }

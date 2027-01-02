@@ -10,7 +10,7 @@
 
 import { DraftLine } from "@app/work/ui/components/DraftLine";
 import { InlineError } from "@app/work/ui/components/Failure";
-import { AttachStatus, useAttachFiles } from "@app/work/ui/features/comments/attach-files";
+import { AttachNote, useAttachFiles } from "@app/work/ui/features/comments/attach-files";
 import { carriesFile, filesOf, pastedFiles, takeFiles } from "@app/work/ui/features/comments/attachment-model";
 import { ChecklistText } from "@app/work/ui/features/comments/ChecklistText";
 import { openPower } from "@app/work/ui/features/power/open";
@@ -458,7 +458,7 @@ export function TextBlock({
                         Attachments, not in the {label.toLowerCase()}.
                     </Hint>
                 )}
-                <AttachStatus attach={attach} />
+                <AttachNote attach={attach} />
                 <InlineError error={error} onRetry={saving ? undefined : () => void save()} />
             </div>
         </Section>

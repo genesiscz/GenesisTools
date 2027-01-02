@@ -933,6 +933,20 @@ describe("a save over what changed since", () => {
         expect(tried).toEqual([5, 7]);
     });
 
+    test("an item that keeps changing ends in the conflict, after five tries", async () => {
+        const tried: number[] = [];
+        const write = async (ifRev: number | undefined): Promise<string> => {
+            tried.push(ifRev ?? 0);
+            const data = { rev: (ifRev ?? 0) + 1, fields: ["severity"] };
+            // A save that never gives up ends here, so the test fails instead of hanging.
+            const code = tried.length > 20 ? "ENDLESS" : "REV_CONFLICT";
+            throw new WorkCallError("edit", [{ code, severity: "error", message: "newer", data }]);
+        };
+
+        await expect(saveOver(["body"], 5, write)).rejects.toThrow("newer");
+        expect(tried).toEqual([5, 6, 7, 8, 9]);
+    });
+
     test("another version of the same words still is, and so is a change that names no field", async () => {
         for (const fields of [["severity", "body"], []]) {
             const { tried, write } = item(7, fields);

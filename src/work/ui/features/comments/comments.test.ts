@@ -7,15 +7,19 @@ import {
     attachmentsIn,
     attachmentsOf,
     carriesFile,
+    dismissUploads,
     filesOf,
+    forgetUploads,
     isPicture,
     pastedFiles,
     placeWords,
     pointerOf,
     sendFiles,
+    startUpload,
     storedFileUrl,
     takeFiles,
     typedAttachment,
+    uploadsOf,
 } from "./attachment-model";
 import { uploadAttachment } from "./attachment-upload";
 import { checklistLabel, checklistOf, setTask } from "./checklist";
@@ -216,6 +220,41 @@ describe("pasted files and refusals", () => {
         } finally {
             globalThis.fetch = real;
         }
+    });
+});
+
+describe("the files of an item that did not go", () => {
+    const [first, second] = [new File(["a"], "first.log"), new File(["b"], "second.log")];
+    const down = async (): Promise<void> => {
+        throw new Error("offline");
+    };
+    const up = async (): Promise<void> => {};
+
+    test("stay with their item through a later batch, until they go or are dismissed", async () => {
+        forgetUploads();
+        await startUpload("w_a", [first], down);
+        await startUpload("w_a", [second], up);
+
+        expect(uploadsOf("w_a").unsent).toEqual([first]);
+        expect(uploadsOf("w_b").unsent).toEqual([]);
+
+        await startUpload("w_a", [second], down);
+        expect(uploadsOf("w_a").unsent).toEqual([first, second]);
+
+        expect(await startUpload("w_a", [first], up)).toEqual([first]);
+        expect(uploadsOf("w_a")).toMatchObject({ unsent: [second], copying: 0 });
+
+        dismissUploads("w_a");
+        expect(uploadsOf("w_a").unsent).toEqual([]);
+    });
+
+    test("go with the person who leaves, also from a copy that still runs", async () => {
+        const running = startUpload("w_a", [first], down);
+        expect(uploadsOf("w_a").copying).toBe(1);
+        forgetUploads();
+        await running;
+
+        expect(uploadsOf("w_a")).toMatchObject({ unsent: [], copying: 0 });
     });
 });
 

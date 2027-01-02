@@ -2884,11 +2884,29 @@ describe("attachments", () => {
         }
 
         await run("comment", { ref, text: `see ${named.file}` }, "2026-11-01");
+        // Named only by a link to its served address, and only by words a comment no longer has.
+        const linked = storeAttachment({ item: ref, name: "a_100%.log", bytes });
+        const edited = storeAttachment({ item: ref, name: "edited.log", bytes });
+
+        for (const target of [linked.path, edited.path]) {
+            await run("point", { ref, kind: "file", target }, "2026-11-01");
+            await run("unpoint", { ref, kind: "file", target }, "2026-11-01");
+        }
+
+        const address = `http://127.0.0.1:3078/api/work/attachment/${ref}/${encodeURIComponent(linked.file)}`;
+        await run("point", { ref, kind: "url", target: address }, "2026-11-01");
+        await run("comment", { ref, text: `see ${edited.file}` }, "2026-11-01");
+        const shown: unknown = await run("show", { ref }, "2026-11-01");
+        const { log } = shown as { log: { seq: number; kind: string }[] };
+        const comment = String(log.filter((entry) => entry.kind === "commented").at(-1)?.seq);
+        await run("commentEdit", { ref, comment, text: "see nothing" }, "2026-11-01");
         await run("triggersRun", {}, "2026-11-30");
         expect(existsSync(lone)).toBe(true);
         await run("triggersRun", {}, "2026-12-02");
         expect(existsSync(lone)).toBe(false);
         expect(existsSync(named.path)).toBe(true);
+        expect(existsSync(linked.path)).toBe(true);
+        expect(existsSync(edited.path)).toBe(false);
     });
 
     test("a name with a run of dots is stored under a name every reader takes", () => {

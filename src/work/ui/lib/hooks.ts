@@ -5,6 +5,7 @@
  */
 import { parentOf } from "@app/work/ui/components/item-path";
 import { workerWords } from "@app/work/ui/components/worker-words";
+import { forgetUploads } from "@app/work/ui/features/comments/attachment-model";
 import {
     callWork,
     callWorkLoose,
@@ -67,6 +68,7 @@ function outlivesPerson(key: QueryKey): boolean {
 export function forgetPerson(client: QueryClient): void {
     client.removeQueries({ predicate: (query) => !outlivesPerson(query.queryKey) });
     resetWorkSettings();
+    forgetUploads();
     workUndo.clear();
 }
 
@@ -154,6 +156,25 @@ function taken<M extends WorkMethodName>(method: M, reply: Reply<WorkResults[M]>
 }
 
 /**
+ * A move's reply holds the rank the item has now. The cached outlines get it at once, so a move that is planned before
+ * the next read does not take the old one.
+ */
+function keepMovedRank(client: QueryClient, method: string, params: object, data: unknown): void {
+    const ref: unknown = Reflect.get(params, "ref");
+    const rank = method === "move" && typeof ref === "string" ? movedRank(data, ref) : undefined;
+
+    if (rank === undefined) {
+        return;
+    }
+
+    client.setQueriesData<OutlineResult>({ queryKey: workKeys.of("outline") }, (old) =>
+        old === undefined
+            ? old
+            : { ...old, nodes: old.nodes.map((node) => (node.ref === ref ? { ...node, rank } : node)) }
+    );
+}
+
+/**
  * One write through the web door. It carries a request id, so the live link drops the echo of this tab's own write.
  * After the reply, or a failure, every work query is marked stale: the store is the truth, the cache only bridges
  * the wait. A dry run touches no cache.
@@ -183,7 +204,9 @@ export async function writeWork<M extends WorkMethodName>(
     }
 
     try {
-        return taken(method, await callWork(method, write.params, call));
+        const reply = taken(method, await callWork(method, write.params, call));
+        keepMovedRank(client, method, write.params, reply.data);
+        return reply;
     } catch (error) {
         // Only a cache that still holds what this write put there goes back: a later write or a fresher read is not
         // this write's to undo. The invalidation below reads the store again either way.
@@ -225,7 +248,9 @@ async function writeForData(
 ): Promise<unknown> {
     try {
         const sent = { ...call, request: call.request ?? newRequestId() };
-        return unwrapWork(method, await callWorkLoose(method, params, sent));
+        const data = unwrapWork(method, await callWorkLoose(method, params, sent));
+        keepMovedRank(client, method, params, data);
+        return data;
     } finally {
         void client.invalidateQueries({ queryKey: workKeys.all });
     }
@@ -514,6 +539,9 @@ interface Place {
 }
 
 const placesOf = new WeakMap<QueryClient, Map<string, Place>>();
+
+/** The place that the last answered move of each item left, by ref. */
+const lastPlaceOf = new WeakMap<QueryClient, Map<string, Place>>();
 
 /**
  * The place that `rank` names. The undo of a later move puts the item back there under another rank when an item of
@@ -851,9 +879,15 @@ export async function planUndo(
                   : {}),
         };
         const moved = typeof params.parent === "string" || params.parent === null ? params.parent : place.parent;
-        const from = placeAt(client, ref, place.rank);
+        const answered = lastPlaceOf.get(client) ?? new Map<string, Place>();
+        lastPlaceOf.set(client, answered);
+        const known = answered.get(ref);
         return (reply) => {
+            // A move of this item answered since this plan left it where the plan could not read it yet.
+            const last = answered.get(ref);
+            const from = last !== undefined && last !== known ? last : placeAt(client, ref, place.rank);
             const to = placeAt(client, ref, movedRank(reply.data, ref));
+            answered.set(ref, to);
             const again = { ...params, ref };
 
             return {
