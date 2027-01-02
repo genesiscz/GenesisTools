@@ -334,6 +334,8 @@ export interface DetachedToolOptions extends Omit<RunToolOptions, "timeout"> {
      * Windows starts the tool directly.
      */
     reparent?: boolean;
+    /** Words before the command, such as `utilityPrefix()` of utils/process/priority. */
+    prefix?: readonly string[];
 }
 
 /**
@@ -341,7 +343,7 @@ export interface DetachedToolOptions extends Omit<RunToolOptions, "timeout"> {
  * the caller. Resolved like `execTool`, so a worktree runs its own code, not the main checkout's.
  */
 export function spawnToolDetached(args: string[], options?: DetachedToolOptions): number {
-    const command = [namedBunExecPath("tools"), "run", getToolsPath(), ...args];
+    const command = [...(options?.prefix ?? []), namedBunExecPath("tools"), "run", getToolsPath(), ...args];
     const argv =
         options?.reparent && process.platform !== "win32" ? ["/bin/sh", "-c", '("$@" &)', "sh", ...command] : command;
     const proc = spawnInFolder(options?.cwd ?? process.cwd(), (cwd) =>

@@ -63,6 +63,14 @@ export function backgroundPrefix(onDisk: PriorityTools = priorityToolsOnDisk()):
 }
 
 /**
+ * The argv prefix that runs a program in the utility class (`taskpolicy -c utility`), or none where taskpolicy is
+ * missing. Work of that class the person does not feel; it is not held on the efficiency cores as background is.
+ */
+export function utilityPrefix(onDisk: PriorityTools = priorityToolsOnDisk()): string[] {
+    return onDisk.taskpolicy ? [TASKPOLICY, "-c", "utility"] : [];
+}
+
+/**
  * The argv that runs `command` through `sh -c` at `priority`. `high` keeps the perl wrapper because a shell command
  * cannot clear its own background state; a Bun child should call `clearOwnBackground` itself instead. Arguments after it reach the shell as `$0`, `$1`, …. */
 export function priorityShellArgv(

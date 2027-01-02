@@ -44,6 +44,7 @@ import { dispatchNotification } from "@genesiscz/utils/notifications";
 import { turnCores, withTurn } from "@genesiscz/utils/pool/with-turn";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
 import { clearPidFile, inspectPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
+import { utilityPrefix } from "@genesiscz/utils/process/priority";
 import { executableInode } from "@genesiscz/utils/process/process-files";
 import { listProcesses, type ProcessEntry } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
@@ -1734,10 +1735,7 @@ async function stageAndInstall(options: StageAndInstallOptions): Promise<BuildRe
         }
     });
 
-    step("pack retired bundles");
-    await packRetiredBundles(retiredRootFor(appDir));
-
-    step("share retired bundles' resources (in the background)");
+    step("pack and share retired bundles (in the background)");
     startRetiredSharing();
 
     step("reap stale app-face processes");
@@ -2018,8 +2016,9 @@ export function deleteRetiredStamps(root: string, stamps: string[]): string[] {
 /**
  * Keeps the newest {@link RETIRED_KEEP_FOLDERS} retired bundles and every pinned one as folders, packs the
  * other idle ones into `<ms>.zst` (tar inside seekable zstd, checked file by file before the folder goes;
- * restore with `tools compress unpack`), and removes packed copies past the count or age cap. Runs after
- * the install window, so native commands are refused only for the swap. A failure is logged, never fatal.
+ * restore with `tools compress unpack`), and removes packed copies past the count or age cap. Runs in the detached
+ * `retired --apply`, so no build waits for it before its faces are back. Which binaries run is read here, right before
+ * the pack. A failure is logged, never fatal.
  */
 export async function packRetiredBundles(retiredRoot: string): Promise<void> {
     if (!existsSync(retiredRoot)) {
@@ -2176,15 +2175,19 @@ function markSharedFolders(retiredRoot: string, stamps: string[], report: ShareB
 }
 
 /**
- * Runs `tools macos permissions retired --apply` detached. It waits for the build lock this build still holds, so it
- * starts once the build is done and never delays it: the folder a build retires costs about 3.5 s to share (hashing
+ * Runs `tools macos permissions retired --apply` detached, at utility: it packs the idle retired bundles (4 to 8 s)
+ * and shares the resources of the others. It waits for the build lock this build still holds, so it starts once the
+ * swap is done and the faces are back: the folder a build retires costs about 3.5 s to share (hashing
  * two 65 MB resource trees, measured on a fresh copy 2026-11-01), and the first pass over an unshared pile of 22
  * folders about 50 s. Never fatal: a failed start is logged, and the next build tries again.
  */
 function startRetiredSharing(): void {
     try {
-        const pid = spawnToolDetached(["macos", "permissions", "retired", "--apply"], { reparent: true });
-        logger.info({ pid }, "retired bundles' resources: sharing started in the background");
+        const pid = spawnToolDetached(["macos", "permissions", "retired", "--apply"], {
+            reparent: true,
+            prefix: utilityPrefix(),
+        });
+        logger.info({ pid }, "retired bundles: packing and sharing started in the background");
     } catch (error) {
         logger.warn({ error }, "retired bundles' resources: the background share did not start");
     }
@@ -2204,10 +2207,9 @@ export interface RetiredBundlesSummary {
 }
 
 /**
- * What `tools macos permissions retired` reports. `apply: false` reads only; `apply: true` takes the whole snapshot
- * and shares under the build lock, so it never races a build's pack of the same folders, and its counts describe the
- * folders it shared. The detached share starts while its build still holds the lock: a snapshot before the lock read
- * folders that build then packed.
+ * What `tools macos permissions retired` reports. `apply: false` reads only; `apply: true` packs, takes the whole
+ * snapshot and shares under the build lock: two of them never pack one folder at once, nor does a build of older code,
+ * and the counts describe the folders that stayed. The detached run starts while its build still holds the lock.
  */
 export async function retiredBundlesSummary({ apply }: { apply: boolean }): Promise<RetiredBundlesSummary> {
     const summarize = (): RetiredBundlesSummary => {
@@ -2229,7 +2231,12 @@ export async function retiredBundlesSummary({ apply }: { apply: boolean }): Prom
         return { root, folders, pinned, archives: retiredArchives(root), alreadyVisited, sharing };
     };
 
-    return apply ? withAppBuildSlot(async () => summarize()) : summarize();
+    return apply
+        ? withAppBuildSlot(async () => {
+              await packRetiredBundles(retiredRootFor(genesisAppDir()));
+              return summarize();
+          })
+        : summarize();
 }
 
 /** The packed `<ms>.zst` copies under `root`; none when it is missing or went away during the read. */

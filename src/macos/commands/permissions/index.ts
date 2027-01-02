@@ -424,7 +424,7 @@ export function registerPermissionsCommand(program: Command): void {
     permissions
         .command("retired")
         .description(
-            "Retired app bundles kept for running processes, and the resource bytes they could share with the installed one (reads only without --apply)"
+            "Retired app bundles kept for running processes, and the resource bytes they could share with the installed one (reads only without --apply, which also packs the idle older ones)"
         )
         .option("--apply", "Share them now: identical resources become APFS clones (a build does this by itself)")
         .option("--json", "Print the summary as JSON")

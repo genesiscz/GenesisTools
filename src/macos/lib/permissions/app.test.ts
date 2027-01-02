@@ -1700,6 +1700,33 @@ describe.skipIf(skip.unlessMac)("shareBundleResources", () => {
 });
 
 describe.skipIf(skip.unlessMac)("retiredBundlesSummary", () => {
+    it("with apply, packs the idle retired bundles past the ones it keeps", async () => {
+        const retiredRoot = retiredRootFor(genesisApp.genesisAppDir());
+        const installed = mkdtempSync(join(tmpdir(), "gt-retired-pack-"));
+        const bundlePath = spyOn(genesisApp, "genesisAppBundlePath").mockReturnValue(
+            join(installed, "GenesisTools.app")
+        );
+        const now = Date.now();
+        const stamps = [now - 2000, now - 1000, now].map(String);
+
+        try {
+            for (const stamp of stamps) {
+                const binary = join(retiredRoot, stamp, "GenesisTools.app", "Contents", "MacOS", "GenesisTools");
+                mkdirSync(dirname(binary), { recursive: true });
+                writeFileSync(binary, "x");
+            }
+
+            const summary = await retiredBundlesSummary({ apply: true });
+
+            expect(summary.folders).toEqual([stamps[2], stamps[1]]);
+            expect(summary.archives).toEqual([`${stamps[0]}.zst`]);
+        } finally {
+            bundlePath.mockRestore();
+            rmSync(retiredRoot, { recursive: true, force: true });
+            rmSync(installed, { recursive: true, force: true });
+        }
+    });
+
     it("with apply, reads the retired folders once it holds the build lock, never the ones a build packs meanwhile", async () => {
         const appDir = genesisApp.genesisAppDir();
         const retiredRoot = retiredRootFor(appDir);
