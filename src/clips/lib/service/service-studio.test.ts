@@ -150,14 +150,14 @@ describe("the clips service on its socket: the subjects that stand alone", () =>
         expect(await ended()).toMatchObject({ words: null, ready: 1, message: expect.stringContaining("no account") });
         const picked = await call("draft.set", { clipId: "twitch-1000001-300", state: "picked" });
         expect(picked.draft.state).toBe("picked");
-        const more = await call("prepare.start", { source: "streamer-a", count: 3 });
-        await call("prepare.stop", { runId: more.run.id });
-        await expect(call("prepare.stop", { runId: run.id })).rejects.toThrow("No preparation");
-
         expect(await call("queue.pause", { paused: true })).toMatchObject({
             paused: true,
             say: "You stopped all work.",
         });
+        // It waits in the paused queue, so it cannot end before the stop.
+        const more = await call("prepare.start", { source: "streamer-a", count: 3 });
+        await call("prepare.stop", { runId: more.run.id });
+        await expect(call("prepare.stop", { runId: run.id })).rejects.toThrow("No preparation");
         const held = await call("clip.propose", { clipId: clip.id });
         await call("job.first", { jobId: held.job.id });
         const waits = async () => (await call("work.list", {})).rows.find((row) => row.job.id === held.job.id)?.waits;
