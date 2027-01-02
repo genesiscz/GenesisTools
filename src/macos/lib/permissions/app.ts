@@ -62,6 +62,7 @@ import {
     type ClickyLibraryPin,
     ClickyLibraryUnavailableError,
     ensureClickyLibrary,
+    installClickyLibrary,
     unpackClickyLibrary,
 } from "../clicky-library";
 import { type ShareBundleResourcesReport, shareBundleResources } from "./bundle-resources";
@@ -1089,7 +1090,7 @@ export async function bundleClickyLibrary({
     step,
     pinPath = join(APP_SOURCE_DIR, CLICKY_LIBRARY_PIN),
     ensure = ensureClickyLibrary,
-    unpack = unpackClickyLibrary,
+    unpack = installClickyLibrary,
     wanted = readStagingMarker,
 }: {
     contents: string;

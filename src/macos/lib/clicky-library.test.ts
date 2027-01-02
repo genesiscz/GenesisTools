@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
@@ -11,6 +11,7 @@ import {
     CLICKY_PACKED_SAMPLES,
     ClickyLibraryUnavailableError,
     ensureClickyLibrary,
+    installClickyLibrary,
     packClickyLibrary,
     unpackClickyLibrary,
     wavHeader,
@@ -62,6 +63,78 @@ function library(): string {
     writeFileSync(join(root, "registry.json"), SafeJSON.stringify({ formatVersion: 1, sets: [{ id: "demo-set" }] }));
     return root;
 }
+
+describe("installClickyLibrary", () => {
+    const wav = "demo-set/press-01.wav";
+
+    /** A packed library in its pin folder, and an unpack that counts its calls and needs no `afconvert`. */
+    function pinned() {
+        const root = library();
+        const pinFolder = mkdtempSync(join(tmpdir(), "gt-clicky-pin-"));
+        dirs.push(pinFolder);
+        const source = join(pinFolder, "ClickyLibrary");
+        const packed = join(source, "demo-set");
+        mkdirSync(packed, { recursive: true });
+
+        for (const name of ["registry.json", "demo-set/manifest.json", "demo-set/LICENCE.txt"]) {
+            writeFileSync(join(source, name), readFileSync(join(root, name)));
+        }
+
+        writeFileSync(join(packed, CLICKY_PACKED_SAMPLES), "packed");
+        const calls: string[] = [];
+        const unpack = async (_source: string, out: string) => {
+            calls.push(out);
+            cpSync(root, out, { recursive: true });
+            return { sets: 1, samples: 2 };
+        };
+
+        return { root, pinFolder, source, calls, unpack, out: join(pinFolder, "bundle", "ClickyLibrary") };
+    }
+
+    it("unpacks once for a pin, and gives every bundle the whole library", async () => {
+        const { root, source, calls, unpack, out } = pinned();
+
+        expect(await installClickyLibrary(source, out, { unpack })).toEqual({ sets: 1, samples: 2 });
+        const again = `${out}-2`;
+        expect(await installClickyLibrary(source, again, { unpack })).toEqual({ sets: 1, samples: 2 });
+
+        expect(calls).toHaveLength(1);
+        expect(readFileSync(join(again, wav))).toEqual(readFileSync(join(root, wav)));
+    });
+
+    it.each(["missing", "short"])("unpacks again when a sample of the cache is %s", async (damage) => {
+        const { root, pinFolder, source, calls, unpack, out } = pinned();
+        await installClickyLibrary(source, out, { unpack });
+        const cached = join(pinFolder, "unpacked", wav);
+
+        if (damage === "missing") {
+            rmSync(cached);
+        } else {
+            writeFileSync(cached, "short");
+        }
+
+        await installClickyLibrary(source, out, { unpack });
+
+        expect(calls).toHaveLength(2);
+        expect(readFileSync(join(out, wav))).toEqual(readFileSync(join(root, wav)));
+    });
+
+    it("keeps no half library of a build that ended in the middle", async () => {
+        const { pinFolder, source, unpack, out } = pinned();
+        const killed = async (_source: string, staging: string): Promise<never> => {
+            mkdirSync(staging, { recursive: true });
+            writeFileSync(join(staging, "registry.json"), "{}");
+            throw new Error("killed");
+        };
+
+        await expect(installClickyLibrary(source, out, { unpack: killed })).rejects.toThrow("killed");
+        expect(existsSync(join(pinFolder, "unpacked"))).toBe(false);
+        expect(existsSync(out)).toBe(false);
+
+        await installClickyLibrary(source, out, { unpack });
+        expect(readdirSync(pinFolder).sort()).toEqual(["ClickyLibrary", "bundle", "unpacked"]);
+    });
+});
 
 describe("Clicky library packing", () => {
     it("downloads the pinned archive once, checks it and caches it", async () => {

@@ -17,7 +17,9 @@ import { concurrentMap, withTimeout } from "@genesiscz/utils/async";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { CloneUnsupportedError, cloneFile } from "@genesiscz/utils/macos/apfs";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 
 /**
@@ -337,14 +339,112 @@ export async function ensureClickyLibrary(
             throw new Error(`${pin.url} holds no ClickyLibrary/registry.json`);
         }
 
-        rmSync(target, { recursive: true, force: true });
-        renameSync(staging, target);
+        // Two checkouts can build at once: the one that comes second keeps what the first put there.
+        await withFileLock(
+            cacheLockPath(target),
+            async () => {
+                if (!existsSync(join(library, "registry.json"))) {
+                    rmSync(target, { recursive: true, force: true });
+                    renameSync(staging, target);
+                }
+            },
+            CACHE_LOCK_WAIT_MS
+        );
     } finally {
         rmSync(staging, { recursive: true, force: true });
     }
 
     log.info({ release: pin.release, bytes: pin.bytes, target }, "downloaded Clicky library");
     return library;
+}
+
+/** An unpack takes a few seconds; the wait behind another build's one never needs more than this. */
+const CACHE_LOCK_WAIT_MS = 5 * 60_000;
+
+/** One lock for the folder of a pin, beside it: a download replaces the folder, an unpack writes into it. */
+const cacheLockPath = (pinFolder: string): string => `${pinFolder}.lock`;
+
+const UNPACKED = "unpacked";
+
+/** What `unpacked` holds when every file of `source` and every sample of its manifests is there at its size. */
+function wholeUnpack(source: string, unpacked: string): { sets: number; samples: number } | null {
+    const sizeOf = (path: string): number | null => statSync(path, { throwIfNoEntry: false })?.size ?? null;
+    const isCopied = (relative: string): boolean => sizeOf(join(unpacked, relative)) === sizeOf(join(source, relative));
+
+    if (!isCopied("registry.json")) {
+        return null;
+    }
+
+    const ids = setIDs(source);
+    let samples = 0;
+
+    for (const id of ids) {
+        const metadata = readdirSync(join(source, id)).filter((name) => name !== CLICKY_PACKED_SAMPLES);
+
+        if (!metadata.every((name) => isCopied(join(id, name)))) {
+            return null;
+        }
+
+        for (const file of readJSON<Manifest>(join(source, id, "manifest.json")).files) {
+            if (sizeOf(join(unpacked, id, file.filename)) !== HEADER_BYTES + file.frames * 2) {
+                return null;
+            }
+
+            samples++;
+        }
+    }
+
+    return { sets: ids.length, samples };
+}
+
+/**
+ * The unpacked library of `source` (from `ensureClickyLibrary`) into `out`. The WAVs are unpacked once for each pin,
+ * beside the packed library, and moved there by one rename, so a killed build leaves no half library. `out` gets them
+ * as an APFS clone: before 2027-01-02 each install ran `afconvert` once for every set, 3 to 5 s.
+ */
+export async function installClickyLibrary(
+    source: string,
+    out: string,
+    { unpack = unpackClickyLibrary }: { unpack?: typeof unpackClickyLibrary } = {}
+): Promise<{ sets: number; samples: number }> {
+    const pinFolder = dirname(source);
+    const unpacked = join(pinFolder, UNPACKED);
+
+    return withFileLock(
+        cacheLockPath(pinFolder),
+        async () => {
+            let counts = wholeUnpack(source, unpacked);
+
+            if (!counts) {
+                // Under the lock nobody else stages: what is here is from a build that was killed.
+                for (const name of readdirSync(pinFolder).filter((entry) => entry.startsWith(`${UNPACKED}.`))) {
+                    rmSync(join(pinFolder, name), { recursive: true, force: true });
+                }
+
+                const staging = `${unpacked}.staging-${process.pid}`;
+                counts = await unpack(source, staging);
+                rmSync(unpacked, { recursive: true, force: true });
+                renameSync(staging, unpacked);
+            }
+
+            rmSync(out, { recursive: true, force: true });
+            mkdirSync(dirname(out), { recursive: true });
+
+            try {
+                cloneFile(unpacked, out);
+            } catch (error) {
+                if (!(error instanceof CloneUnsupportedError)) {
+                    throw error;
+                }
+
+                log.debug({ error, unpacked, out }, "no clone here, the library is copied");
+                cpSync(unpacked, out, { recursive: true });
+            }
+
+            return counts;
+        },
+        CACHE_LOCK_WAIT_MS
+    );
 }
 
 /**
