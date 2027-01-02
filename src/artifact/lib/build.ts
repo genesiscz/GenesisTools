@@ -478,6 +478,8 @@ function buildOutputOptions(outDir: string, input: string) {
         cssCodeSplit: false,
         modulePreload: false,
         assetsInlineLimit: Number.MAX_SAFE_INTEGER,
+        // The page is one file on purpose, so the advice to split it helps nobody.
+        chunkSizeWarningLimit: Number.MAX_SAFE_INTEGER,
         rollupOptions: { input },
     };
 }
