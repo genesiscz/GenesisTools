@@ -21,6 +21,8 @@ final class ClipsShelf: StyleShelf {
 
     init(model: ClipsWindowModel, library: LookLibrary) { (self.model, self.library, use) = (model, library, library.use) }
 
+    var fontDoor: LookFontDoor? { LookFontDoor(library) { ($0 as? ClipsFailure)?.sentence ?? $0.localizedDescription } }
+
     // MARK: Reading
 
     /// The chosen element has other values: another one was chosen, or something changed it.

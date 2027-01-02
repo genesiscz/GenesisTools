@@ -523,8 +523,238 @@ final class ClipsStudioTests: ClipsWindowCase {
         try XCTSkipUnless(FileManager.default.fileExists(atPath: folder.path), "the sources are not beside the tests")
         let files = try XCTUnwrap(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)).compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
         let code = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
-        XCTAssertEqual(code.components(separatedBy: "ClipsAPI.StudioYes.self").count - 1, 1, "one call, in payBill()")
+        XCTAssertEqual(code.components(separatedBy: "ClipsAPI.StudioYes.self").count - 1, 2, "two calls, in payBill() and in pay(_ order:)")
         XCTAssertEqual(code.components(separatedBy: ".payBill()").count - 1, 1, "one key, the one with the price")
+        XCTAssertEqual(code.components(separatedBy: ".pay(order)").count - 1, 1, "one key, the one with the price on the sheet of one picture")
+    }
+
+    // MARK: Claude
+
+    /// What the service saved while Claude wrote: one sentence in other words.
+    private func claudeWrote(_ backend: StudioFake) {
+        var scenes = backend.scenes
+        scenes[0]["say"] = "Venuše je nejteplejší planeta."
+        backend.scenes = scenes
+        backend.revision += 1
+    }
+
+    func testClaudeIsAskedBeforeSentencesAreWrittenAnewAndOneUndoBringsThemBack() async throws {
+        let (model, backend) = try await openStudio()
+        let old = model.rows.map(\.say)
+        model.askWrite()
+        XCTAssertTrue(model.asksRewrite)
+        XCTAssertTrue(backend.names("studio.write").isEmpty, "nothing starts before the yes")
+        model.writeAnew()
+        try await until("the job") { model.writing?.jobId == "job-write" }
+        XCTAssertEqual(backend.names("studio.write").first?["again"] as? Bool, true)
+        guard case .working = model.next else { return XCTFail("it works") }
+        model.change("Take a Sentence Out") { Array($0.dropFirst()) }
+        XCTAssertEqual(model.rows.count, old.count, "Claude writes, so the hand waits")
+        model.hear(try job("job-write", "studio.write", "running", "Reading example.org"))
+        XCTAssertEqual(model.writing?.words, "Reading example.org")
+        claudeWrote(backend)
+        model.hear(try job("job-write", "studio.write", "done"))
+        try await until("the new sentences") { model.rows.first?.say == "Venuše je nejteplejší planeta." && model.undoTitle != nil }
+        XCTAssertEqual(model.undoTitle, "Undo What Claude Wrote")
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(model.rows.map(\.say), old)
+    }
+
+    func testStopCancelsTheJobOfClaudeAndAFailureSaysWhy() async throws {
+        let (model, backend) = try await openStudio()
+        model.judge()
+        try await until("the job") { model.writing?.jobId == "job-judge" }
+        XCTAssertTrue(backend.names("studio.write").isEmpty)
+        model.stopWriting()
+        try await until("the stop") { !backend.names("job.cancel").isEmpty }
+        XCTAssertEqual(backend.names("job.cancel").first?["jobId"] as? String, "job-judge")
+        model.hear(try job("job-judge", "studio.judge", "failed", "No Claude subscription account can be used."))
+        XCTAssertNil(model.writing)
+        XCTAssertTrue(model.writerFailure?.sentence.contains("Claude") ?? false, "\(String(describing: model.writerFailure))")
+        XCTAssertNil(model.undoTitle)
+    }
+
+    func testAStopAfterTheSentencesWereSavedStillHasItsUndo() async throws {
+        let (model, backend) = try await openStudio()
+        let old = model.rows.map(\.say)
+        model.askWrite()
+        model.writeAnew()
+        try await until("the job") { model.writing?.jobId == "job-write" }
+        claudeWrote(backend)
+        model.hear(try job("job-write", "studio.write", "cancelled"))
+        try await until("its step") { model.undoTitle == "Undo What Claude Wrote" }
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(model.rows.map(\.say), old)
+    }
+
+    // MARK: Pictures
+
+    private func shots(_ backend: StudioFake, _ scene: Int) -> [[String: Any]] { backend.scenes[scene]["shots"] as? [[String: Any]] ?? [] }
+    private func see(_ backend: StudioFake, _ scene: Int) -> [String: Any] { shots(backend, scene).first?["see"] as? [String: Any] ?? [:] }
+
+    func testAPictureOfAnArchiveIsTakenWithItsLicenceAndOneUndoTakesItOutOfTheShot() async throws {
+        let (model, backend) = try await openStudio()
+        let before = see(backend, 0)["picture"] as? String
+        model.findPicture("s1")
+        guard case .find(let finder) = model.sheet else { return XCTFail("the sheet is up") }
+        finder.words = "venus"
+        finder.search()
+        try await until("the pictures") { if case .found = finder.state { true } else { false } }
+        guard case .found(let answer) = finder.state, let first = answer.pictures.first else { return XCTFail("pictures") }
+        model.take(.init(from: first.from, title: first.title, author: first.author, archive: first.archive, page: first.page, licence: first.licence, licenceText: first.licenceText), from: finder)
+        try await until("the picture in the shot") { model.sheet == nil && self.see(backend, 0)["picture"] as? String != before }
+        await model.settled()
+        let taken = try XCTUnwrap(backend.names("studio.find").first)
+        XCTAssertEqual(taken["licence"] as? String, "public-domain")
+        XCTAssertEqual(taken["page"] as? String, first.page)
+        XCTAssertEqual(see(backend, 0)["picture"] as? String, taken["id"] as? String)
+        XCTAssertEqual(model.undoTitle, "Undo Put a Picture In")
+        model.undo()
+        await model.settled()
+        XCTAssertEqual(see(backend, 0)["picture"] as? String, before)
+    }
+
+    func testAnOwnPictureAsksForWhatItsLicenceNeeds() {
+        let finder = PictureFinder(backend: StudioBackendNone(), video: "v", scene: StudioScene(id: "s1", say: "A cloud.", sayAs: nil, shot: .fields([:])))
+        finder.from = "https://example.com/a.jpg"
+        finder.title = "A cloud"
+        finder.licence = "cc-by"
+        XCTAssertNil(finder.own, "CC BY asks for the author and the page")
+        finder.author = "Alice"
+        XCTAssertNil(finder.own)
+        finder.page = "https://example.com/a"
+        XCTAssertEqual(finder.own?.archive, "example.com")
+        finder.licence = "own"
+        finder.page = ""
+        XCTAssertEqual(finder.own?.page, "Your own picture")
+    }
+
+    /// The catalogue of the service, as who.get answers it.
+    private func services(_ backend: StudioFake, limit usd: Double = 5) {
+        func row(_ job: String, _ costs: String) -> [String: Any] {
+            let choice: [String: Any] = ["id": "work/example/\(job)", "title": "Example \(job)", "account": "work", "costs": costs, "price": "$0.04 for a picture", "note": NSNull()]
+            return ["job": job, "now": NSNull(), "why": NSNull(), "choices": [choice], "mayBeNobody": true]
+        }
+        backend.methods.insert("who.get")
+        backend.answer("who.get", ["rows": [row("pictures", "money"), row("motion", "money")], "spend": ["limitUsd": usd, "usedUsd": 0, "since": NSNull()]])
+        backend.setLimit(usd)
+    }
+
+    private func bill(_ usd: Double) -> [String: Any] {
+        let part: [String: Any] = ["scene": "s1", "part": "a/picture", "state": "to-make", "why": NSNull(), "costs": "money", "maxUsd": usd, "orderId": NSNull(), "path": NSNull(), "seconds": NSNull()]
+        return ["jobs": [String](), "bill": ["parts": [part], "maxUsd": usd, "quotaAccounts": [String](), "fingerprint": "f-1"]]
+    }
+
+    func testAServiceIsPaidOnlyByTheKeyWithThePriceAndNotNowTakesTheShotBack() async throws {
+        let (model, backend) = try await openStudio { self.services($0) }
+        let before = see(backend, 0)
+        backend.made = bill(0.04)
+        model.orderPicture("s1")
+        guard case .make(let order) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { order.picture != nil }
+        order.words = "a cloud over a town"
+        model.askPrice(of: order)
+        try await until("the price") { if case .priced = order.state { true } else { false } }
+        XCTAssertTrue(backend.names("studio.yes").isEmpty, "a price sends nothing")
+        XCTAssertEqual(backend.names("studio.make").first?["only"] as? [String], ["s1"])
+        XCTAssertEqual(see(backend, 0)["from"] as? String, "made")
+
+        order.words = "a darker cloud over a town"
+        model.askPrice(of: order)
+        try await until("the second price") { if case .priced = order.state { true } else { false } }
+        XCTAssertEqual(see(backend, 0)["words"] as? String, "a darker cloud over a town")
+        model.closeSheet()
+        await model.settled()
+        XCTAssertEqual(see(backend, 0)["from"] as? String, before["from"] as? String, "Not now leaves no trace in the shot")
+        let makers = { backend.names("studio.set").compactMap { ($0["change"] as? [String: Any])?["makers"] as? [String: Any] } }
+        try await until("the service of before") { makers().last?["picture"] is NSNull }
+        try await until("its answer") { model.studio?.video.series.makers?.picture == nil }
+        XCTAssertEqual(makers().first?["picture"] as? String, "work/example/pictures")
+
+        model.orderPicture("s1")
+        guard case .make(let again) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { again.picture != nil }
+        again.words = "a cloud over a town"
+        model.askPrice(of: again)
+        try await until("the price") { if case .priced = again.state { true } else { false } }
+        model.pay(again)
+        try await until("the yes") { !backend.names("studio.yes").isEmpty }
+        XCTAssertEqual(backend.names("studio.yes").first?["fingerprint"] as? String, "f-1")
+        XCTAssertEqual(backend.names("studio.yes").first?["only"] as? [String], ["s1"])
+        XCTAssertNil(model.sheet)
+    }
+
+    func testAPriceThatComesForOldWordsIsNotOffered() async throws {
+        let (model, backend) = try await openStudio { self.services($0) }
+        backend.made = bill(0.04)
+        model.orderPicture("s1")
+        guard case .make(let order) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { order.picture != nil }
+        order.words = "a cloud over a town"
+        backend.beforeAnswer["studio.make"] = { order.words = "a darker cloud over a town" }
+        model.askPrice(of: order)
+        try await until("the answer") { !backend.names("studio.make").isEmpty }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(order.state, .typing, "the sheet shows other words than the price was asked for")
+        XCTAssertTrue(backend.names("studio.yes").isEmpty)
+    }
+
+    func testAnotherServiceForOnePictureSaysWhatItMeansForTheOthers() async throws {
+        let (model, backend) = try await openStudio { self.services($0) }
+        let scene = try XCTUnwrap(model.studio?.video.scenes.first)
+        let own = ClipsStudio.Series.Makers(picture: .init(accountId: "home", provider: "example", model: "pictures"), motion: nil)
+        let order = PictureOrder(backend: backend, scene: scene, seconds: 3, mayMake: true, makers: own, others: 2)
+        order.pictureChoice = "home/example/pictures"
+        XCTAssertNil(order.warning)
+        XCTAssertFalse(order.changesMaker)
+        order.pictureChoice = "work/example/pictures"
+        XCTAssertEqual(order.warning, "One service makes all pictures of a video. With another one, 2 other sentences need a new picture too.")
+        XCTAssertTrue(order.changesMaker)
+        XCTAssertEqual(order.ownMakers, ["picture": "home/example/pictures", "motion": nil])
+    }
+
+    func testALimitOfZeroStopsAServiceThatCostsMoney() async throws {
+        let (model, backend) = try await openStudio { self.services($0, limit: 0) }
+        model.orderPicture("s1")
+        guard case .make(let order) = model.sheet else { return XCTFail("the sheet is up") }
+        try await until("the services") { order.picture != nil }
+        XCTAssertEqual(order.stop(limit: model.studio?.limit), "Off, because your spending limit is $0.")
+        XCTAssertTrue(backend.names("studio.make").isEmpty)
+    }
+
+    func testAnotherTakeIsChosenAsOneStep() async throws {
+        let (model, backend) = try await openStudio { fake in
+            let takes: [[String: Any]] = [["orderId": "o-1", "take": 0, "path": "/dev/null/a.mp3"], ["orderId": "o-2", "take": 1, "path": "/dev/null/b.mp3"]]
+            fake.setTakes(takes, scene: "s1", part: "voice")
+        }
+        XCTAssertEqual(model.takes(of: "s1").first?.takes?.count, 2)
+        model.choose(take: "o-2", part: "voice", scene: "s1")
+        await model.settled()
+        XCTAssertEqual((backend.scenes[0]["picked"] as? [String: Any])?["voice"] as? String, "o-2")
+        XCTAssertEqual(model.undoTitle, "Undo Choose a Take")
+        model.undo()
+        await model.settled()
+        XCTAssertNil((backend.scenes[0]["picked"] as? [String: Any])?["voice"])
+    }
+
+    func testAKindOfVideoSendsOnlyWhatWasChanged() {
+        let base = ClipsStudioList.Series(id: "science", title: "Science", language: "en", voice: .init(accountId: "this-mac", provider: "macos", model: "system", name: "Daniel"))
+        let new = KindDraft(base: base, isNew: true)
+        XCTAssertEqual(new.problem, "Give it a name.")
+        new.title = "Deep sea"
+        new.madePictures = false
+        XCTAssertNil(new.problem)
+        XCTAssertEqual([new.params.from, new.params.title, new.params.madePictures], ["science", "Deep sea", "never"])
+        XCTAssertNil(new.params.id)
+        XCTAssertNil(new.params.language)
+        XCTAssertNil(new.params.voice)
+        let change = KindDraft(base: base, isNew: false)
+        XCTAssertEqual(change.params.id, "science")
+        XCTAssertNil(change.params.from)
+        change.licences = []
+        XCTAssertEqual(change.problem, "Take at least one licence.")
     }
 
     // MARK: Making

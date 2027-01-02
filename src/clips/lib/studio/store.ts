@@ -106,7 +106,7 @@ export async function changeVideo(
     });
 }
 
-const slugOf = (text: string) =>
+export const slugOf = (text: string) =>
     text
         .normalize("NFD")
         .replace(/\p{Diacritic}/gu, "")
@@ -139,15 +139,8 @@ function withMakers(series: Series): Series {
     };
 }
 
-export async function newVideo({
-    series: seriesId,
-    question,
-    id = slugOf(question),
-    language,
-    voice,
-}: NewVideo): Promise<StudioVideo> {
-    const series = readSeries(seriesId);
-    const spoken = language ?? series.language;
+/** Who speaks a series in this language. A named voice wins; else the usual voice of the language. */
+export async function speakerOf(series: Series, spoken: string, voice?: string): Promise<Series["voice"]> {
     const usual = spoken === series.language ? series.voice.name : voiceNameFor(series.voice, spoken);
     const own = voice ? sayVoiceOf(voice) : null;
     const isOfThisMac = series.voice.provider === "macos";
@@ -170,6 +163,20 @@ export async function newVideo({
     if (problem) {
         throw new Error(problem);
     }
+
+    return speaker;
+}
+
+export async function newVideo({
+    series: seriesId,
+    question,
+    id = slugOf(question),
+    language,
+    voice,
+}: NewVideo): Promise<StudioVideo> {
+    const series = readSeries(seriesId);
+    const spoken = language ?? series.language;
+    const speaker = await speakerOf(series, spoken, voice);
 
     return changeJsonFile(videoPath(id), studioVideoSchema, (saved) => {
         if (saved) {

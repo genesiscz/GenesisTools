@@ -1,12 +1,15 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SUPERTONIC_MEDIA } from "@genesiscz/utils/ai/catalog/media/supertonic";
 import type { MediaOffer } from "@genesiscz/utils/ai/catalog/media/types";
 import { downloadAnswer } from "@genesiscz/utils/cli/person-yes";
+import { out } from "@genesiscz/utils/logger";
 import { htmlToText } from "@genesiscz/utils/markdown/html-to-text";
 import { createCanvas } from "@napi-rs/canvas";
+import { Command } from "commander";
+import { registerStudioCommand } from "../../commands/studio";
 import { hasYes, proofOf, videoNeeds } from "./check";
 import { sourceNames } from "./cited";
 import { openDoor } from "./door";
@@ -21,13 +24,14 @@ import { readyToPaint } from "./paint/canvas";
 import { creditsOf, madeByAiOf, postFaults, sourceLines } from "./post-rules";
 import { maySay, proofKey } from "./proof";
 import { SCIENCE } from "./science";
-import { giveVerdict, OtherWords, setScript } from "./script";
+import { giveVerdict, OtherWords, pickTake, setScript } from "./script";
 import { scriptKey } from "./script-key";
+import { setSeries } from "./series";
 import { panSideOf } from "./shots";
 import { voicedStretch } from "./sound";
 import { addFact, addSource, siteOf } from "./sources";
 import { captionWords, unspoken, voiceNeed, withCuesApart, wordStarts, wordsKey } from "./spoken";
-import { newVideo, readVideo, StaleRevision, studioDir } from "./store";
+import { newVideo, readSeries, readVideo, StaleRevision, studioDir } from "./store";
 import { fakeDoor, PAGE_ONE, PAGE_TWO, sentence, VOICE_ROW, videoWith, yesTo } from "./test-video";
 import type { Fact, See, StudioScene, StudioVideo } from "./types";
 import { voiceNameFor } from "./voice-model";
@@ -507,6 +511,36 @@ describe("what a video needs", () => {
         expect(() => withCuesApart({ ...own, say: "It weighs [pause] 500 t." })).toThrow("Write the cue there");
     });
 
+    test("a picked take that is too short for the sentence of now does not serve it", async () => {
+        const see: See = { from: "motion", words: "a cloud", cast: [], action: "it moves" };
+        const scene = sentence("s1", "One cloud.", { shots: [{ id: "a", fromWord: 0, see }] });
+        const verdict = { key: proofKey({ scene, facts: [] }), by: "person", holds: true, quote: null } as const;
+        const series = { ...SCIENCE, makers: { ...SCIENCE.makers, picture: maker, motionDraft: maker } };
+        const video = (picked: Record<string, string>) => videoWith([{ ...scene, verdict, picked }], { series });
+        const door = fakeDoor(join(home, "short"), [
+            ...offers,
+            { ...offers[1], kind: "video", price: [{ per: "second", usd: 0.03 }] } as MediaOffer,
+        ]);
+        const part = (name: string, picked: Record<string, string> = {}) => {
+            const need = videoNeeds(video(picked), door, "draft").find((item) => item.part === name);
+
+            if (!need) {
+                throw new Error(`no part ${name}`);
+            }
+
+            return need;
+        };
+        await door.make(part("a/picture").wish, signal);
+        const { wish } = part("a/motion");
+        const short = await door.make(wish, signal);
+        const long = await door.make({ ...wish, take: 2 }, signal);
+        Object.assign(short.file ?? {}, { seconds: 0.1 });
+        Object.assign(long.file ?? {}, { seconds: 30 });
+        const served = part("a/motion", { "a/motion": short.id });
+
+        expect([served.order?.id, served.takes]).toEqual([long.id, undefined]);
+    });
+
     test("a paid picture waits for a yes to the sentence, and a movement for its picture", () => {
         const see: See = { from: "motion", words: "a cloud", cast: [], action: "it moves" };
         const scene = sentence("s1", "One cloud.", { shots: [{ id: "a", fromWord: 0, see }] });
@@ -708,7 +742,11 @@ describe("a video on the disk", () => {
         expect((await makeParts({ videoId: id, until: "voice", door, signal })).made).toEqual([]);
         await makeAgain({ videoId: id, scene: "s1", part: "voice", until: "voice", door, signal });
         expect(door.asked.map(({ take }) => take)).toEqual([1, 2]);
-        expect(videoNeeds(readVideo(id), door, "voice")[0]?.order?.take).toBe(2);
+        const [voice] = videoNeeds(readVideo(id), door, "voice").map(needRow);
+        expect([voice?.take, voice?.takes?.map(({ take }) => take)]).toEqual([2, [1, 2]]);
+        const older = voice?.takes?.[0]?.orderId ?? "";
+        await pickTake({ videoId: id, scene: "s1", part: "voice", orderId: older });
+        expect(videoNeeds(readVideo(id), door, "voice")[0]?.order?.id).toBe(older);
     });
 });
 
@@ -842,7 +880,7 @@ describe("a drawing", () => {
         "before-after": { before: { icon: "sea", label: "salty" }, after: { icon: "drop", label: "fresh" } },
         who: { items: [{ icon: "river" }, { icon: "rock" }, { icon: "salt" }] },
     };
-    const drawn = (id: string, at: number) => {
+    const painted = (id: string, at: number, values = VALUES[id]) => {
         const canvas = createCanvas(1080, 1920);
         const frame = {
             at,
@@ -854,9 +892,10 @@ describe("a drawing", () => {
             picture: () => picture,
             sources: ["one.test"],
         };
-        drawingNamed(id).draw(canvas.getContext("2d"), frame, VALUES[id]);
-        return Bun.hash(canvas.data()).toString(16);
+        drawingNamed(id).draw(canvas.getContext("2d"), frame, values);
+        return canvas;
     };
+    const drawn = (id: string, at: number) => Bun.hash(painted(id, at).data()).toString(16);
 
     test("has values here, moves, and is the same picture at the same time", () => {
         for (const { id } of DRAWINGS) {
@@ -865,6 +904,19 @@ describe("a drawing", () => {
             expect(drawn(id, 1.5), id).toBe(middle);
         }
         // Every drawing is painted three times: a loaded Mac needed more than the usual 5 s for it.
+    }, 20_000);
+
+    test("the last words stay inside the picture while they swing in", () => {
+        const values = VALUES["source-line"];
+        const edges = (at: number, title: string) => {
+            const context = painted("source-line", at, { ...values, title }).getContext("2d");
+            return [0, 1076].map((x) => Bun.hash(context.getImageData(x, 600, 4, 400).data).toString(16));
+        };
+
+        // The swing is at its largest 0.25 s after the start.
+        for (const at of [0.17, 0.21, 0.25, 0.29, 0.33]) {
+            expect(edges(at, "Look up at the sky tonight."), `${at}`).toEqual(edges(at, ""));
+        }
     }, 20_000);
 });
 
@@ -884,4 +936,33 @@ test("a picture that pans never shows an empty edge", () => {
     }
 
     expect(panSideOf(2000, 1080)).toBe(324);
+});
+
+describe("a kind of video that is changed", () => {
+    test("a language change keeps the title that was saved while the voice was looked up", async () => {
+        await setSeries({ from: "science", title: "Twice" });
+        await Promise.all([setSeries({ id: "twice", language: "cs" }), setSeries({ id: "twice", title: "Renamed" })]);
+        const saved = readSeries("twice");
+
+        expect([saved.title, saved.language, saved.voice.name]).toEqual(["Renamed", "cs", "Zuzana"]);
+    });
+
+    test("an empty licence is refused as any unknown one", async () => {
+        await expect(setSeries({ id: "science", licences: [""] })).rejects.toThrow("at least one of these licences");
+    });
+
+    test("the rule of made pictures without a value says which values there are", async () => {
+        const program = new Command().exitOverride();
+        registerStudioCommand(program);
+        const said = spyOn(out, "printlnErr").mockImplementation(() => {});
+
+        try {
+            await program.parseAsync(["studio", "series", "set", "science", "--made-pictures"], { from: "user" });
+            expect(said.mock.calls.flat().join("\n")).toContain("allowed");
+            expect(process.exitCode).toBe(1);
+        } finally {
+            process.exitCode = 0;
+            said.mockRestore();
+        }
+    });
 });

@@ -53,6 +53,30 @@ final class ClipsEditorTests: ClipsWindowCase {
         for tool in table.tools { XCTAssertEqual(ClipsKey.of(keyCode: 200, characters: tool.key?.lowercased(), modifiers: [])?.tool, tool.id, "the sign says the key that opens it") }
     }
 
+    /// A join has the id of the piece that starts there, and a press on its row opened the tool Cut with that piece.
+    func testAJoinIsChosenInItsOwnTool() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        try await until("the elements") { !model.items.isEmpty }
+        let page: (ToolContext) -> AnyView = { _ in AnyView(EmptyView()) }
+        model.toolTable = ClipTools.table(model, shared: [EditorTool(.cut, owns: ["piece"], key: "⌘1", page: page), EditorTool(.transitions, owns: ["join"], key: "⌘2", page: page)])
+        let piece = try JSONDecoder().decode(ClipsItem.self, from: Data(#"{"id":"c2","kind":"piece","title":"Piece 2","fromSec":12,"toSec":20,"box":null,"by":{"who":"you"},"depth":0}"#.utf8))
+        model.took(model.items + [piece], of: "the-bridge")
+        model.choose(ItemRef(kind: ClipsKind.join, id: "c2"))
+        XCTAssertEqual(model.tool, .transitions)
+        XCTAssertEqual(model.chosen, ItemRef(kind: ClipsKind.join, id: "c2"))
+        XCTAssertEqual(model.player.second, 12, accuracy: 0.05)
+        model.choose(ItemRef(kind: "piece", id: "c2"))
+        XCTAssertEqual(model.tool, .cut)
+    }
+
+    func testAnEffectThatOnlyWarnsSaysSoAndAConditionWithManyWaysHasALineForEach() async throws {
+        let model = try await openWindow(try fixture(), clip: "the-bridge")
+        XCTAssertEqual(model.whyNotByHand("cut-warning"), "It only warns, so there is nothing to put in")
+        XCTAssertNil(model.whyNotByHand("sticker"))
+        XCTAssertEqual(WhenSection.ways("he laughs, or he shouts"), ["He laughs, or he shouts."])
+        XCTAssertEqual(WhenSection.ways("he laughs, or he shouts, or he screams"), ["He laughs", "or he shouts", "or he screams."])
+    }
+
     /// The clip opens with nothing chosen. A line, a note or a frame on the stream opens the tool that owns it.
     func testAClickOnAnythingOpensItsTool() async throws {
         let model = try await openWindow(try fixture(), clip: "the-bridge")

@@ -21,6 +21,8 @@ export const needRowSchema = z.object({
     credits: z.number().nullable(),
     orderId: z.string().nullable(),
     take: z.number().int().nullable(),
+    /** The made takes of the part, when there is more than one. studio.set chooses one in the picked field of the sentence. */
+    takes: z.array(z.object({ orderId: z.string(), take: z.number().int(), path: z.string() })).optional(),
     /** The made file and how long it is. */
     path: z.string().nullable(),
     seconds: z.number().nullable(),
@@ -29,7 +31,8 @@ export const needRowSchema = z.object({
 });
 export type NeedRow = z.infer<typeof needRowSchema>;
 
-export const needRow = ({ scene, part, state, why, wish, order, waitsForModel }: Need): NeedRow => ({
+export const needRow = ({ scene, part, state, why, wish, order, takes, waitsForModel }: Need): NeedRow => ({
+    ...(takes ? { takes: takes.map(({ id, take, file }) => ({ orderId: id, take, path: file?.path ?? "" })) } : {}),
     scene,
     part,
     state,

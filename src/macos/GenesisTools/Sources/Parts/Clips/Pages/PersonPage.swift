@@ -20,11 +20,17 @@ struct PersonPage: View {
         let width = size.width - ClipsMeasure.edge * 2
         return VStack(alignment: .leading, spacing: 0) {
             PersonBanner(shell: shell, page: page, width: width).padding(.top, 52)
-            HStack(spacing: 12) {
-                ChoiceBar(name: "What to show", choices: StreamerModel.Tab.allCases.map { .init($0, $0.rawValue) }, chosen: model.tab) { model.tab = $0 }
-                Spacer(minLength: 8)
-                // Without the method nobody knows what happens, so nothing is said.
-                if model.can(ClipsAPI.Watch.name) { WhenItEnds(shell: shell, model: model, row: page.row) }
+            // His settings stand beside the tabs, and under them where the window is too narrow for both.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    tabs
+                    Spacer(minLength: 8)
+                    settings(page)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    tabs
+                    HStack(spacing: 12) { settings(page) }
+                }
             }
             .padding(.top, 20)
             // The lists of the site scroll by themselves and have their own bar at the foot.
@@ -36,6 +42,22 @@ struct PersonPage: View {
         }
         .padding(.horizontal, ClipsMeasure.edge)
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    private var tabs: some View {
+        ChoiceBar(name: "What to show", choices: StreamerModel.Tab.allCases.map { .init($0, $0.rawValue) }, chosen: model.tab) { model.tab = $0 }
+    }
+
+    @ViewBuilder private func settings(_ page: ClipsStreamerPage) -> some View {
+        if shell.can("compilation.clippers"), let named = page.namesClippers {
+            Toggle(isOn: Binding(get: { named }, set: { shell.nameClippers(page.row.slug, $0) })) {
+                Text("Name who clipped it").font(ClipsFont.name(14)).foregroundStyle(skin(.text)).lineLimit(1)
+            }
+            .toggleStyle(.switch).controlSize(.small).fixedSize()
+            .instantTooltip("A note of a clip or a video may name the viewer who clipped the moment")
+        }
+        // Without the method nobody knows what happens, so nothing is said.
+        if model.can(ClipsAPI.Watch.name) { WhenItEnds(shell: shell, model: model, row: page.row) }
     }
 
     private func stored(_ page: ClipsStreamerPage, _ width: CGFloat) -> some View {

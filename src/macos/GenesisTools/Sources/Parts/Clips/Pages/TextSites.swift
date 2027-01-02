@@ -132,6 +132,7 @@ private struct RuleRow: View {
             Text(verbatim: finding.message.prefix(1).uppercased() + finding.message.dropFirst()).font(ClipsFont.read(12.5)).foregroundStyle(finding.status == "missing" ? skin(.text) : skin(.second)).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+        if let submit = finding.submit { SubmitKey(submit: submit).padding(.leading, 22) }
     }
 }
 

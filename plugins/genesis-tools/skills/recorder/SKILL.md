@@ -39,6 +39,11 @@ table of the calls that exist today, one example each; section 3 is the recipe f
 - `m.apply(ops)` returns `summary` and `changed`. Run `m.check()` before export.
   Run `m.verifyHidden()` after export to check the hidden parts.
 
+- Own fonts: `movies.addFont(path, "<licence>", title?)`, `movies.fonts()` and `movies.removeFont(family)`
+  (`tools recorder styles font add <file> --licence "<words>"`, `font list`, `font remove <family>`). A look names one
+  by its family (`own-…`). The licence is the person's own words: ask him, never write one for him. The file stays on
+  this Mac; a style that is exported only names the font, and on a Mac without it Inter takes its place.
+
 ## Use the recording control bar
 
 Press ⌘7 to open the full recorder. The widget opens the same bar for a silent recording of up to ten minutes.

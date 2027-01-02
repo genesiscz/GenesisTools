@@ -1,6 +1,16 @@
 import Foundation
 @testable import GenesisToolsClips
 
+/// A backend that no test of a pure rule needs.
+@MainActor
+final class StudioBackendNone: ClipsBackend {
+    var onSignal: ((ClipsSignal) -> Void)?
+    var methods: Set<String> = []
+    func start() {}
+    func run(_ method: String, _ params: [String: ClipsJSON]) async throws {}
+    func call<M: ClipsMethod>(_ method: M.Type, _ params: M.Params) async throws -> M.Result { throw ClipsFailure(sentence: "No service.") }
+}
+
 /// The Studio of the service in memory: it starts with the invented Venus video and changes it as the real one does. It
 /// remembers every call, so that a test can say what was never sent.
 @MainActor
@@ -51,6 +61,13 @@ final class StudioFake: ClipsBackend {
             var need = need
             change(&need)
             return need
+        }
+    }
+
+    func setTakes(_ takes: [[String: Any]], scene: String, part: String) {
+        studio["needs"] = (studio["needs"] as? [[String: Any]] ?? []).map { need in
+            guard need["scene"] as? String == scene, need["part"] as? String == part else { return need }
+            return need.merging(["takes": takes, "orderId": takes.first?["orderId"] ?? ""]) { _, new in new }
         }
     }
 
@@ -109,6 +126,14 @@ final class StudioFake: ClipsBackend {
                 series["voice"] = voice
                 video["series"] = series
             }
+            if let makers = change["makers"] as? [String: Any], var series = video["series"] as? [String: Any] {
+                let maker = { (choice: Any) -> Any in
+                    let parts = (choice as? String)?.split(separator: "/").map(String.init) ?? []
+                    return parts.count == 3 ? ["accountId": parts[0], "provider": parts[1], "model": parts[2]] : NSNull()
+                }
+                series["makers"] = ["picture": NSNull(), "motion": NSNull()].merging(series["makers"] as? [String: Any] ?? [:]) { _, own in own }.merging(makers.mapValues(maker)) { _, new in new }
+                video["series"] = series
+            }
             revision += 1
             return studio
         case "studio.accept":
@@ -131,6 +156,10 @@ final class StudioFake: ClipsBackend {
             return studio
         case "studio.fact":
             video["facts"] = (video["facts"] as? [Any] ?? []) + [["id": "fn", "says": asked["says"] ?? "", "source": asked["source"] ?? "", "quote": asked["quote"] ?? ""]]
+            revision += 1
+            return studio
+        case "studio.find":
+            video["found"] = (video["found"] as? [Any] ?? []) + [["id": asked["id"] ?? "", "kind": "picture", "file": ["path": "/dev/null/taken.jpg", "sha": "t"], "title": asked["title"] ?? "", "archive": asked["archive"] ?? "", "page": asked["page"] ?? ""]]
             revision += 1
             return studio
         case "studio.make": return made

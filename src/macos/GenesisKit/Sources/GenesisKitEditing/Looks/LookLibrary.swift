@@ -117,6 +117,30 @@ public final class LookLibrary {
 
     public func restore(_ style: LookStyle, revision: Int) async -> LookStyle? { await one("styles.restore", ["id": .text(style.id), "revision": .number(Double(revision))]) }
 
+    /// Adds a font file to this Mac: what the service warns of, or nil when it refused (`problem`).
+    public func addFont(path: String, licence: String, title: String) async -> [String]? {
+        var params: LookValue = ["path": .text(path), "licence": .text(licence)]
+        if !title.trimmingCharacters(in: .whitespaces).isEmpty { params = params.setting("title", to: .text(title)) }
+        var warnings: [String]?
+        await run { warnings = try await self.ask("styles.font.add", params)["warnings"]?.list?.compactMap(\.text) ?? [] }
+        if warnings != nil { redraw() }
+        return warnings
+    }
+
+    public func removeFont(_ family: String) async {
+        await run { _ = try await self.ask("styles.font.remove", ["family": .text(family)]) }
+        if problem == nil { redraw() }
+    }
+
+    /// A font came or went: a picture of a style that names it shows the letters of before, under the same revision.
+    private func redraw() {
+        let had = asked
+        (pictures, asked) = ([:], [])
+        for old in had {
+            if let style = styles?.first(where: { $0.id == old.id && $0.revision == old.revision }) { want(style, old.word) }
+        }
+    }
+
     public func forget(_ style: LookStyle) async {
         await run {
             _ = try await self.ask("styles.forget", ["id": .text(style.id)])

@@ -12,6 +12,8 @@ enum ClipsKind {
     static let note = "note"
     /// A rude word, hidden or heard.
     static let rude = "rude"
+    /// The place where one piece goes over into the next. It has the id of the piece that starts there.
+    static let join = "join"
 }
 
 // One selection for the clip, the stream, the lanes and the pages. A click on any thing chooses it and opens the tool that
@@ -62,6 +64,10 @@ extension ClipsWindowModel {
             if !scene.holds(player.second) { show(scene.atSec) }
             take(ref)
             tool = .layout
+        case ClipsKind.join:
+            if let piece = item(ref.id), !player.isPlaying { show(piece.fromSec) }
+            take(ref)
+            if let owner = toolTable.tool(owning: ref.kind) { tool = owner.id }
         default: choose(element: ref)
         }
     }

@@ -1,7 +1,8 @@
+import { isStarterText } from "@genesiscz/utils/recording-editor/check";
 import type { Box } from "../../facts";
 import { overlap } from "../../place-text";
 import { LAST_ZONE, LOW_ZONE } from "../../safe-zone";
-import { playsAt } from "../clock";
+import { playingsOf, playsAt } from "../clock";
 import { type DrawnText, type Evidence, LOOK } from "./evidence";
 import type { Finding } from "./finding";
 
@@ -192,9 +193,24 @@ export function textReadable(evidence: Evidence): Finding[] {
     return evidence.texts.flatMap((text): Finding[] => {
         const { note, box } = text;
         const span = playsOf(evidence, text);
+        // A text that begins inside a cut still shows after it.
+        const [shown] = playingsOf(evidence.project, note.startUs / 1e6, note.endUs / 1e6);
+        const starter: Finding[] =
+            shown && isStarterText(note.text)
+                ? [
+                      {
+                          rule: "text-starter",
+                          playsSec: (shown.fromSec + shown.toSec) / 2,
+                          sees: `"${short(note.text)}" is what a new text starts with, and nobody wrote another one`,
+                          weight: "fix",
+                          marks: [box],
+                          advice: "Write the words, or take the text out",
+                      },
+                  ]
+                : [];
 
         if (!span) {
-            return [];
+            return starter;
         }
 
         const middle = (span.fromSec + span.toSec) / 2;
@@ -206,6 +222,7 @@ export function textReadable(evidence: Evidence): Finding[] {
             line.text.toLowerCase().includes(note.text.toLowerCase().trim())
         );
         return [
+            ...starter,
             ...(px < PHONE_PX.good
                 ? [
                       {

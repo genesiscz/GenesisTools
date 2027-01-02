@@ -41,6 +41,8 @@ export const seriesSchema = z.looseObject({
         claims: z.enum(["proved", "free"]),
         sourcesForHook: z.number().int(),
         licences: z.array(z.string()),
+        /** Whether a service may make pictures and movements for it. */
+        madePictures: z.enum(["allowed", "never"]).default("allowed"),
     }),
 });
 export type Series = z.infer<typeof seriesSchema>;

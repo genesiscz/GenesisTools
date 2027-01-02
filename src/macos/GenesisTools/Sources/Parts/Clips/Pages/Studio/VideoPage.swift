@@ -19,7 +19,7 @@ struct VideoPage: View {
             }
             .padding(.top, 24)
             Text(verbatim: lead).font(ClipsFont.read(15)).foregroundStyle(skin(.second)).lineLimit(1).padding(.top, 6)
-            if model.rows.isEmpty, model.draft == nil { NoSentence(model: model) } else { sentences }
+            if model.rows.isEmpty, model.draft == nil, !model.asksRewrite { NoSentence(model: model) } else { sentences }
             foot.padding(.top, 10).padding(.bottom, 20)
         }
         .padding(.horizontal, ClipsMeasure.edge)
@@ -62,15 +62,35 @@ struct VideoPage: View {
 
     private var isNarrow: Bool { size.width < 700 }
 
+    /// Beside the check of the sentences: what is still to be read, and the two things that Claude can do with them.
+    private var claude: some View {
+        HStack(spacing: 10) {
+            if case .open = model.next, model.unread > 0 {
+                Text(verbatim: "Before a post, \(model.unread == 1 ? "1 sentence needs" : "\(model.unread) sentences need") your yes beside the source.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            if model.canJudge {
+                Button("A second look") { model.judge() }.buttonStyle(.clipsKey(.quiet)).fixedSize()
+                    .instantTooltip("Claude reads each sentence beside its page and marks what the page says less or otherwise. It uses your Claude plan. Your yes is still needed.")
+            }
+            if model.canWrite {
+                Button("Write it again") { model.askWrite() }.buttonStyle(.clipsKey(.quiet)).fixedSize()
+                    .instantTooltip("Claude writes the sentences and drawings anew from the same pages. It uses your Claude plan.")
+            }
+        }
+    }
+
     private var money: some View {
         (Text(verbatim: model.moneyWords.first).fontWeight(.semibold).foregroundColor(skin(.text)) + Text(verbatim: model.moneyWords.rest))
             .font(ClipsFont.read(13)).monospacedDigit().lineSpacing(3).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var foot: some View {
-        if let bill = model.bill { BillPart(model: model, bill: bill) } else if let question = model.question { MovesPart(model: model, words: question.words, lost: question.lost) } else {
+        if model.asksRewrite { RewritePart(model: model) } else if let bill = model.bill { BillPart(model: model, bill: bill) } else if let question = model.question { MovesPart(model: model, words: question.words, lost: question.lost) } else {
             VStack(alignment: .leading, spacing: 9) {
                 if let failure = model.failure { FailedPart(failure: failure) }
+                if let failure = model.writerFailure { FailedPart(failure: failure) }
+                if let writing = model.writing { WritingPart(model: model, writing: writing) }
                 HStack(alignment: .center, spacing: 14) {
                     Button { model.edit(nil) } label: { KeyLabel(title: "Sentence", symbol: "plus") }.buttonStyle(.clipsKey()).fixedSize().disabled(!model.can(ClipsAPI.StudioSet.name)).instantTooltip("Add a sentence")
                     HStack(spacing: 8) {
@@ -86,9 +106,7 @@ struct VideoPage: View {
                 if !model.rows.isEmpty, isNarrow { money }
                 if let line = model.voiceLine { VoiceLinePart(model: model, line: line) }
                 if let extras = studio.extras, !extras.yes { ExtrasPart(model: model, extras: extras) }
-                if case .open = model.next, model.unread > 0 {
-                    Text(verbatim: "Before a post, \(model.unread == 1 ? "1 sentence needs" : "\(model.unread) sentences need") your yes beside the source.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).lineLimit(1)
-                }
+                if !model.rows.isEmpty, model.writing == nil { claude }
             }
         }
     }
@@ -97,10 +115,64 @@ struct VideoPage: View {
 /// A video that is only a question.
 private struct NoSentence: View {
     let model: StudioModel
+    @Environment(\.clipsSkin) private var skin
 
     var body: some View {
         let _ = RenderProbe.hit("clips.noSentence")
-        PageEmpty(title: "No sentence yet", fact: "Start with what sounds wrong and is true. One idea in each sentence. Every number needs a page that says it.", key: "Write the first one") { model.edit(nil) }
+        if let writing = model.writing {
+            PageEmpty(title: writing.kind == .write ? "Claude is writing" : "Claude is reading", fact: "It finds pages, takes facts with their quotes, and writes the sentences and drawings. This takes some minutes.", mood: .works)
+        } else if model.canWrite {
+            VStack(spacing: 0) {
+                Snip(size: 74, mood: .looks)
+                Text("No sentence yet").font(ClipsFont.page(32)).tracking(-0.8).foregroundStyle(skin(.text)).padding(.top, 26).accessibilityAddTraits(.isHeader)
+                Text("Claude finds pages, takes facts with their quotes, and writes the sentences and drawings. It uses your Claude plan and takes some minutes. Or write them yourself.")
+                    .font(ClipsFont.read(15)).lineSpacing(3).foregroundStyle(skin(.second)).multilineTextAlignment(.center).frame(maxWidth: 440).padding(.top, 10)
+                HStack(spacing: 12) {
+                    Button("Let Claude write it") { model.askWrite() }.buttonStyle(.clipsKey(.main, .large))
+                    Button("Write the first one") { model.edit(nil) }.buttonStyle(.clipsKey(.plain, .large))
+                }
+                .padding(.top, 26)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            PageEmpty(title: "No sentence yet", fact: "Start with what sounds wrong and is true. One idea in each sentence. Every number needs a page that says it.", key: "Write the first one") { model.edit(nil) }
+        }
+    }
+}
+
+/// Claude writes the sentences anew only after this yes.
+private struct RewritePart: View {
+    let model: StudioModel
+    @Environment(\.clipsSkin) private var skin
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.rewritePart")
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Claude writes these sentences anew").font(ClipsFont.name(15)).foregroundStyle(skin(.text))
+                Text("The pages and the facts stay. Undo brings these sentences back, and they need your yes again. It uses your Claude plan.")
+                    .font(ClipsFont.read(13)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button("Leave them") { model.asksRewrite = false }.buttonStyle(.clipsKey())
+            Button("Write them anew") { model.writeAnew() }.buttonStyle(.clipsKey(.main))
+        }
+    }
+}
+
+/// What Claude does now, and the key that stops it.
+private struct WritingPart: View {
+    let model: StudioModel
+    let writing: StudioModel.Writing
+    @Environment(\.clipsSkin) private var skin
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.writingPart")
+        HStack(spacing: 12) {
+            Text(verbatim: writing.words.isEmpty ? "Claude is writing" : writing.words).font(ClipsFont.read(13)).monospacedDigit().foregroundStyle(skin(.text)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Stop") { model.stopWriting() }.buttonStyle(.clipsKey()).fixedSize().disabled(writing.jobId == nil).instantTooltip("Stop. The pages and facts that it found stay.")
+        }
     }
 }
 

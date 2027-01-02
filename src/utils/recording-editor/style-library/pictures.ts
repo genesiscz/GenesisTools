@@ -13,6 +13,7 @@ import {
     rmCallerFromRuntime,
 } from "@genesiscz/utils/rm";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { allFonts, fontsOfLook } from "../text-fonts";
 import type { TextLook } from "../text-look";
 import { getStyle, listStyles } from "./store";
 
@@ -69,7 +70,15 @@ const isKnownByTheSaidWord = ({ fill, said }: TextLook) =>
  * than once passes one `app` mark, so that an install in the middle of it cannot change the names.
  */
 export function picturePathOf(drawing: Drawing, app = installedAppDrawing()): string {
-    const content = SafeJSON.stringify([drawing.look, sampleOf(drawing)], { strict: true });
+    // An own font can be added, changed or removed under the same name, so the files that draw it are part of the name.
+    const own = fontsOfLook(drawing.look).filter((family) => family.startsWith("own-"));
+    const files = own.flatMap((family) =>
+        allFonts()
+            .filter((font) => font.family === family)
+            .map((font) => font.file)
+    );
+    const parts = [drawing.look, sampleOf(drawing), ...(own.length ? [files] : [])];
+    const content = SafeJSON.stringify(parts, { strict: true });
     const hash = new Bun.CryptoHasher("sha256").update(content).digest("hex").slice(0, 24);
 
     const isOfAWord = drawing.word !== undefined && !drawing.note && !drawing.text;
@@ -207,6 +216,8 @@ export async function stylePictures({
         return [{ id, drawing: { look: style.look, note: style.uses.includes("note"), ...(word ? { word } : {}) } }];
     });
     const app = installedAppDrawing();
+    // Named before the drawing: an own font that changes meanwhile would give other names than the written files.
+    const named = Object.fromEntries(rows.map((row) => [row.id, picturePathOf(row.drawing, app)]));
     await drawPictures(
         rows.map((row) => row.drawing),
         render,
@@ -214,5 +225,5 @@ export async function stylePictures({
         app
     );
 
-    return Object.fromEntries(rows.map((row) => [row.id, picturePathOf(row.drawing, app)]));
+    return named;
 }

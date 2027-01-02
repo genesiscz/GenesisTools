@@ -27,6 +27,7 @@ struct StudioPage: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .sheet(item: Binding(get: { model.sheet }, set: { if $0 == nil { model.closeSheet() } else { model.sheet = $0 } })) { StudioSheetView(model: model, sheet: $0) }
     }
 }
 
@@ -168,12 +169,36 @@ struct NewVideo: View {
                 .modifier(FieldFace(isTyping: isTyping))
                 .onSubmit { model.startWish() }
                 .onExitCommand { isTyping = false }
+            if !model.kinds.isEmpty { KindMenu(model: model) }
             LanguageMenu(model: model)
             Button { model.startWish() } label: { Text(model.isStarting ? "Starting" : "Start").frame(minWidth: 52) }
                 .buttonStyle(.clipsKey(.main))
                 .disabled(model.isStarting || model.wish.trimmingCharacters(in: .whitespaces).isEmpty || !model.can(ClipsAPI.StudioNew.name))
         }
         .frame(width: width)
+    }
+}
+
+/// Which kind of video a new one is, and the keys that make and change a kind.
+private struct KindMenu: View {
+    let model: StudioModel
+
+    var body: some View {
+        let _ = RenderProbe.hit("clips.kindMenu")
+        MenuButton(style: .clipsKey(), items: {
+            var items: [MenuButtonItem] = model.kinds.map { kind in .action(kind.title, checked: kind.id == model.wishedKind?.id) { model.choose(kind: kind) } }
+            if model.canChangeKinds {
+                items += [.divider, .action("New Kind of Video\u{2026}") { model.editKind(new: true) }, .action("Change This Kind\u{2026}") { model.editKind(new: false) }]
+            }
+            return items
+        }) {
+            HStack(spacing: 7) {
+                Text(verbatim: model.wishedKind?.title ?? "Kind").lineLimit(1).truncationMode(.tail).frame(maxWidth: 150)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+            }
+            .fixedSize()
+        }
+        .accessibilityLabel("Kind of video: \(model.wishedKind?.title ?? "none")")
     }
 }
 

@@ -713,6 +713,37 @@ describe("a person changes a clip", () => {
         expect(await shown()).toMatchObject([{ layout: "half", chosen: true }]);
     });
 
+    test.each([
+        ["another layout", "a cut"],
+        ["another layout", "a move"],
+        ["no layout", "a cut"],
+        ["no layout", "a move"],
+    ])(
+        "%s, an undo and %s in the editor: the next layout takes the place of the one that stands there",
+        async (choice, byHand) => {
+            const clip = { movie, streamer: "streamer-a" };
+            const layers = () => edit().layers?.media ?? [];
+            const face = () => layers().find((layer) => layer.name === "Face");
+            const layout = async () =>
+                (await openClip(movie)).file.proposals.find(({ effect }) => effect === "face-over-game");
+            await acceptProposals(movie, [(await only("face-over-game")).id]);
+            const before = face();
+            await (choice === "no layout"
+                ? dropProposals(movie, [(await layout())?.id ?? ""])
+                : changeScenes(clip, { span: "s0", layout: "small-camera" }));
+            expect(face()).not.toEqual(before);
+            // The editor undoes and changes, and the clip hears of neither.
+            await undoLastEdit(movie);
+            await applyEdit(movie, [
+                byHand === "a cut" ? { op: "cut", from: 1, to: 1.4 } : { op: "layer", id: before?.id ?? "", x: 0.3 },
+            ]);
+            expect(await layout()).toMatchObject({ state: "accepted" });
+            expect((await layout())?.changedInEditor).toBe(byHand === "a move" ? true : undefined);
+            await changeScenes(clip, { span: "s0", layout: "half", replace: byHand === "a move" });
+            expect(layers().map(({ name }) => name)).toEqual(["Game", "Face"]);
+        }
+    );
+
     test("a no to the webcam question takes the face out of the clip, and a corrected window moves it", async () => {
         await acceptProposals(movie, [(await only("face-over-game")).id]);
         const names = () => edit().layers?.media.map((layer) => layer.name) ?? [];

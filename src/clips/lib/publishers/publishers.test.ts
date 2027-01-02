@@ -8,9 +8,12 @@ import { Command } from "commander";
 import { registerPostCommands } from "../../commands/post";
 import { pickMethod } from "../../commands/publishers";
 import { registerPublishingCommands } from "../../commands/publishing";
+import { setPaused } from "../auto";
 import { readChannels, saveChannels } from "../channels";
 import { readClip, saveClip } from "../clip";
 import { newCompilation } from "../compilation/store";
+import { startClipsService } from "../service/service";
+import { QUIET_MAC, quietClock } from "../service/test-service";
 import { profilesDir, setProfilesDir } from "../settings";
 import { connectAccount, disconnectAccount, listPublishers } from "./accounts";
 import { hashtagsOf, mentionsOf } from "./caption-parts";
@@ -25,6 +28,7 @@ import { CHANNEL_ID, CLIP_ID, fakePosting, saveTestClip, type TestPosting, testH
 import { quoteLongIds } from "./tiktok/api";
 import { nextPart, partRange, planParts, sendParts } from "./tiktok/upload";
 import type { Platform } from "./types";
+import { countDueViews } from "./view-counts";
 
 const signal = new AbortController().signal;
 let home = "";
@@ -531,6 +535,87 @@ describe("publications", () => {
         addViews(where, 9, "2026-01-02T00:00:00.000Z");
         expect(readChannels().publications).toEqual([]);
         expect(listPublications()).toMatchObject([{ url, submittedAt: now, views: [{ count: 5 }, { count: 9 }] }]);
+    });
+
+    test("the views of a due link are read once, one bad link stops nothing, and Stop all reads none", async () => {
+        saveTestClip(10);
+        const other = "clip-other";
+        saveClip({ ...readClip(CLIP_ID), id: other });
+        recordPublished({ ...where, url });
+        recordPublished({ ...where, clipId: other, url: "https://www.tiktok.com/@mixed.one/video/2" });
+        const seen: string[] = [];
+        const read = async (link: string) => {
+            seen.push(link);
+
+            if (link.endsWith("/1")) {
+                throw new Error("the site did not answer");
+            }
+
+            return 70;
+        };
+        const at = Date.parse("2026-02-01T00:00:00.000Z");
+
+        await setPaused(true);
+        expect(await countDueViews({ read, now: () => at })).toEqual({ asked: 0, counted: 0 });
+        await setPaused(false);
+        expect(await countDueViews({ read, now: () => at })).toEqual({ asked: 2, counted: 1 });
+        // A link that gave nothing is not asked again before its day is over.
+        expect(await countDueViews({ read, now: () => at + 60 * 60_000 })).toEqual({ asked: 0, counted: 0 });
+        expect(await countDueViews({ read, now: () => at + 21 * 60 * 60_000 })).toEqual({ asked: 2, counted: 1 });
+        const counts = listPublications().find((row) => row.clipId === other)?.views;
+        expect(seen).toHaveLength(4);
+        expect(counts?.map(({ count }) => count)).toEqual([70, 70]);
+    });
+
+    test("a number is not written to a link that was given while the site was asked", async () => {
+        saveTestClip(10);
+        recordPublished({ ...where, url });
+        const read = async () => {
+            recordPublished({ ...where, url: `${url}9` });
+            return 70;
+        };
+
+        const at = Date.parse("2026-02-01T00:00:00.000Z");
+        expect(await countDueViews({ read, now: () => at })).toEqual({ asked: 1, counted: 0 });
+        expect(listPublications().flatMap((row) => row.views)).toEqual([]);
+    });
+
+    test("the service looks at the network when the views are due, also when no job made it look", async () => {
+        saveTestClip(10);
+        recordPublished({ ...where, url });
+        let isOffline = true;
+        const mac = {
+            read: async () => ({ ...QUIET_MAC, at: Date.now(), offline: isOffline }),
+            forget: () => undefined,
+        };
+        const asked = Promise.withResolvers<string>();
+        const start = await startClipsService({
+            dir: join(home, "svc"),
+            idleMs: 0,
+            mac,
+            viewsAfterMs: 500,
+            viewsEveryMs: 100,
+            deps: {
+                clock: quietClock,
+                posting: posting.deps,
+                readViews: async (link) => {
+                    asked.resolve(link);
+                    return 5;
+                },
+            },
+        });
+
+        if (start.status !== "started") {
+            throw new Error("another service answered");
+        }
+
+        try {
+            isOffline = false;
+            expect(await asked.promise).toBe(url);
+        } finally {
+            start.service.stop("test");
+            await start.service.stopped;
+        }
     });
 
     test("that two programs record at once are all there", async () => {

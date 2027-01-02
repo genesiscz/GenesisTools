@@ -140,6 +140,18 @@ function makerRow(job: MakerJob, accounts: readonly AccountEntry[]): WhoRow {
     return { job, now, why, choices: options.map(({ choice }) => choice), mayBeNobody: job !== "voice" };
 }
 
+/** The maker behind a choice of the list, such as "account/provider/model". A choice that is gone is refused. */
+export async function makerOfChoice(job: "pictures" | "motion", id: string): Promise<Maker> {
+    const store = await AiConfigStore.readOnly();
+    const option = optionsFor(job, store.accounts({ enabled: true })).find((item) => item.choice.id === id);
+
+    if (!option) {
+        throw new Error("This service is not there any more. Choose another one.");
+    }
+
+    return option.maker;
+}
+
 /** Titles and hooks: only a Claude subscription, and only this model (the owner's decision 4). */
 async function titleRow(store: AiConfigStore): Promise<WhoRow> {
     const title = byId(TITLE_MODEL, "anthropic")?.displayName ?? TITLE_MODEL;

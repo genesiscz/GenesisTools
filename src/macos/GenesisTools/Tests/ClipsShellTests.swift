@@ -193,6 +193,12 @@ final class ClipsShellTests: ClipsWindowCase {
         file.forget()
     }
 
+    func testWorkSaysWhoDidItWhenThatWasNotThePersonHimself() {
+        XCTAssertNil(ClipsWorkList.Actor(kind: "person", name: nil).says)
+        XCTAssertEqual(ClipsWorkList.Actor(kind: "app", name: "watch alice-live").says, "By itself.")
+        XCTAssertEqual(ClipsWorkList.Actor(kind: "agent", name: "helper").says, "By an agent, helper.")
+    }
+
     func testStopAllIsDoneOnlyWhenTheLastProgramEnded() throws {
         func list(_ paused: Bool, stopping: Bool = false, _ jobs: [(kind: String, label: String, state: String)]) throws -> ClipsWorkList {
             let rows: [[String: Any]] = jobs.enumerated().map { index, job in

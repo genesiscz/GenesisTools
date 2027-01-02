@@ -40,6 +40,11 @@ export function changeOfPath(path: string): Changed | undefined {
         return { what: "streamer", id: id.slice(0, -".json".length) };
     }
 
+    // One kind of video: series/<id>/series.json.
+    if (root === "series" && id && file && rest.length === 0) {
+        return { what: "studio", id: null };
+    }
+
     const known: Partial<Record<string, Changed["what"]>> = {
         ...{
             jobs: "work",

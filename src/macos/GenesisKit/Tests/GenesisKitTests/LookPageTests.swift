@@ -453,6 +453,25 @@ final class LookPageTests: XCTestCase {
         XCTAssertNil(library.picture(of: newer), "drawn from revision 1")
     }
 
+    func testAnAddedFontDrawsTheStylePicturesAgain() async throws {
+        var drawn = 0
+        let look: LookValue = ["type": ["font": "own-hand"]]
+        let library = LookLibrary(.text) { method, _ in
+            if method == "styles.pictures" {
+                drawn += 1
+                return ["pictures": [:]]
+            }
+            if method == "styles.list" { return ["styles": [["id": "mine", "title": "Mine", "owner": "own", "revision": 1, "look": look]]] }
+            return ["warnings": []]
+        }
+        await library.load()
+        XCTAssertNil(library.picture(of: try XCTUnwrap(library.styles?.first)))
+        try await Task.sleep(for: .milliseconds(150))
+        _ = await library.addFont(path: "hand.ttf", licence: "mine", title: "")
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(drawn, 2, "the same revision, with other letters")
+    }
+
     func testThePicturesOfOldWordsAndOfGoneStylesAreLetGo() async throws {
         let look = try XCTUnwrap(try Self.library()["candy"]), png = FileManager.default.temporaryDirectory.appendingPathComponent("tile-\(UUID().uuidString).png")
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -507,7 +526,7 @@ final class LookPageTests: XCTestCase {
     }
 
     func testTheFontsAreTheOnesOfTheRenderer() {
-        XCTAssertEqual(LookFonts.shared.list.count, 23, "22 families and the Mac's own")
+        XCTAssertEqual(LookFonts.shared.list.filter { !$0.isOwn }.count, 23, "22 families and the Mac's own")
         XCTAssertEqual(LookFonts.shared.list.last?.id, "system")
         XCTAssertEqual(LookFonts.shared["system"]?.weights, [600], "the weight that the renderer draws it in")
         XCTAssertEqual(LookNumber.read("1:05.2"), 65.2)

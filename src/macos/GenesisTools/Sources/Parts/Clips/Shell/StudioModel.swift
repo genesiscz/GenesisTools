@@ -53,6 +53,8 @@ final class StudioModel {
     /// The question that is typed for a new video, and its language.
     var wish = ""
     var wishLanguage: String { didSet { defaults.set(wishLanguage, forKey: Self.languageKey) } }
+    /// The kind that a new video is made from (StudioModel+Kinds).
+    var wishSeries: String { didSet { defaults.set(wishSeries, forKey: Self.seriesKey) } }
     /// The picture of each video in the list.
     private(set) var covers: [String: String] = [:]
     /// Why a page or a quote was not taken, beside its fields.
@@ -77,6 +79,15 @@ final class StudioModel {
     /// The Voices window was opened from here, so its changes are read when this window is in front again.
     @ObservationIgnored var opensVoices = false
     @ObservationIgnored var openVoicesWindow: (@escaping @MainActor (Error) -> Void) -> Void = { VoicesLaunch.open(failed: $0) }
+
+    // What Claude does (StudioModel+Writer).
+    var writing: Writing?
+    /// Under the sentences: whether Claude may write them anew.
+    var asksRewrite = false
+    var writerFailure: ClipsFailure?
+
+    /// A sheet over the video (StudioModel+Pictures).
+    var sheet: Sheet?
 
     // What is made (StudioModel+Make).
     var bill: ClipsAPI.StudioMake.Bill?
@@ -105,6 +116,7 @@ final class StudioModel {
     @ObservationIgnored private var proven: Set<String> = []
     private static let changedKey = "clips.studio.changed"
     private static let languageKey = "clips.studio.language"
+    private static let seriesKey = "clips.studio.series"
 
     init(backend: ClipsBackend, player: ClipsPlayer, defaults: UserDefaults, voices: StudioVoices) {
         self.backend = backend
@@ -113,6 +125,7 @@ final class StudioModel {
         self.voices = voices
         preview = ClipPreview(backend: backend, player: player, defaults: defaults)
         wishLanguage = defaults.string(forKey: Self.languageKey) ?? "en"
+        wishSeries = defaults.string(forKey: Self.seriesKey) ?? "science"
         changed = defaults.dictionary(forKey: Self.changedKey) as? [String: String] ?? [:]
     }
 
@@ -120,6 +133,8 @@ final class StudioModel {
     var studio: ClipsStudio? { video.value }
     var row: StudioRow? { rows.first { $0.id == chosen } }
     var language: String { studio?.video.series.language ?? "en" }
+    /// The licences that this kind of video takes.
+    var licences: [String] { studio?.video.series.rules?.licences ?? ["public-domain", "cc0", "cc-by", "own"] }
     var isOpen: Bool { openId != nil }
 
     // MARK: Reading
@@ -128,6 +143,7 @@ final class StudioModel {
         async let all: Void = readList()
         async let one: Void = readVideo()
         _ = await (all, one)
+        await findWriting()
     }
 
     private func readList() async {
@@ -164,7 +180,10 @@ final class StudioModel {
         openId = id
         chosenVideo = id
         video = .loading
-        Task { await readVideo() }
+        Task {
+            await readVideo()
+            await findWriting()
+        }
     }
 
     /// The first picture of a video, for the list. A video without a sentence has none.
@@ -179,7 +198,7 @@ final class StudioModel {
     /// Esc: first what is open over the sentences, then the video. False when there is nothing to leave.
     func goBack() -> Bool {
         guard isOpen else { return false }
-        if draft != nil { draft = nil } else if bill != nil { bill = nil } else if question != nil { question = nil } else if showsSource { showsSource = false } else { close() }
+        if draft != nil { draft = nil } else if asksRewrite { asksRewrite = false } else if bill != nil { bill = nil } else if question != nil { question = nil } else if showsSource { showsSource = false } else { close() }
         return true
     }
 
@@ -208,6 +227,8 @@ final class StudioModel {
         (showsSource, wantsMovie, isAsking) = (false, false, false)
         waiting = []
         (voiceFailure, voicesFailure) = (nil, nil)
+        (writing, asksRewrite, writerFailure) = (nil, false, nil)
+        sheet = nil
     }
 
     /// Another page has the player now, so the movie is loaded again when this one comes back.
@@ -231,7 +252,7 @@ final class StudioModel {
             do {
                 let span = HubPerf.begin("clips.studio.new", language, awaits: true)
                 defer { span.end() }
-                let made = try await backend.call(ClipsAPI.StudioNew.self, .init(question: words, language: language, voice: voice))
+                let made = try await backend.call(ClipsAPI.StudioNew.self, .init(question: words, series: wishedKind?.id, language: language, voice: voice))
                 close()
                 openId = made.video.id
                 chosenVideo = made.video.id
@@ -314,6 +335,8 @@ final class StudioModel {
     /// The page shows the change at once. When somebody else saved meanwhile, it is made again on the newer script.
     func change(_ title: String, _ edit: @escaping Edit) {
         guard can(ClipsAPI.StudioSet.name) else { return tell(.init(.newerService("Changing a sentence"))) }
+        // Its sentences would take the place of the change without a word.
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to change the sentences yourself.")) }
         guard let before = studio?.video.scenes, let after = edit(before), after != before else { return }
         HubMainBusy.measure("clips.studio.change")
         // Somebody else changed something since the last step, so no older step can be taken back any more.
@@ -367,6 +390,13 @@ final class StudioModel {
         }
     }
 
+    /// Claude wrote the sentences over these. One Undo brings them back; its pages and facts stay.
+    func wrote(after before: [StudioScene]) {
+        guard let now = studio?.video.scenes, now.map(\.content) != before.map(\.content) else { return }
+        steps.append(Step(title: "What Claude Wrote", before: before, after: now))
+        (undone, takenOut) = ([], nil)
+    }
+
     /// The service puts some things in order, such as a cue that was typed into the caption. Undo and Redo go on from what it saved.
     private func stands(_ scenes: [StudioScene]) {
         if !steps.isEmpty { steps[steps.count - 1].after = scenes }
@@ -377,9 +407,11 @@ final class StudioModel {
     func settled() async { await line?.value }
 
     var undoTitle: String? { steps.last.map { "Undo \($0.title)" } }
+    var stepCount: Int { steps.count }
     var redoTitle: String? { undone.last.map { "Redo \($0.title)" } }
 
     func undo() {
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to undo a change.")) }
         guard let step = steps.popLast() else { return }
         HubMainBusy.measure("clips.studio.undo")
         undone.append(step)
@@ -387,6 +419,7 @@ final class StudioModel {
     }
 
     func redo() {
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to redo a change.")) }
         guard let step = undone.popLast() else { return }
         HubMainBusy.measure("clips.studio.redo")
         steps.append(step)

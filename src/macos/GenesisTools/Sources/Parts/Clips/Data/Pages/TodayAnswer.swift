@@ -171,6 +171,8 @@ struct ClipsStreamerRow: Decodable, Equatable, Identifiable {
     var counts: ClipsCounts?
     let verdict: String?
     let program: String?
+    /// Where the programme wants the link of each post.
+    var submit: ClipsSubmit?
     var id: String { slug }
 
     /// What happens by itself when a stream of him ends.

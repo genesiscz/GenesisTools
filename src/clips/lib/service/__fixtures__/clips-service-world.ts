@@ -196,6 +196,7 @@ export async function openClipsWorld() {
             requireExporter: () => {},
             canExport: () => true,
             clock: quietClock,
+            readViews: async () => 4200,
             renderStill: async ({ out, width }) => {
                 writeFileSync(out, "picture");
                 return { width, height: (width * 16) / 9 };
@@ -223,6 +224,7 @@ export async function openClipsWorld() {
                 openDoor: async () => fakeDoorOnce,
                 loadPage: async (url) => ({ html: PAGE_ONE, url }),
                 download: () => voiceModel,
+                search: async ({ words }) => ({ pictures: [], leftOut: words.length, failed: [] }),
             },
             writer: {
                 openModel: async () => ({
@@ -235,6 +237,9 @@ export async function openClipsWorld() {
                 }),
                 loadPage: async (url) => ({ html: PAGE_ONE, url }),
                 drivers: () => [],
+                askAgain: () => {
+                    vault.asked += 1;
+                },
             },
             measuring: {
                 plan: async ({ groups }) => ({

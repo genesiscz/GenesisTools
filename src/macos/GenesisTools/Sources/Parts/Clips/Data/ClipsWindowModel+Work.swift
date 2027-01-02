@@ -131,6 +131,36 @@ extension ClipsWindowModel {
         }
     }
 
+    enum ViewCount: Equatable {
+        case counted
+        /// The site answered without a number, in a sentence for the field beside it.
+        case gaveNone(String)
+        case failed(ClipsFailure)
+    }
+
+    /// Reads the views of one post now.
+    func countViews(of item: ClipsPublication) async -> ViewCount {
+        do {
+            let answer = try await backend.call(ClipsAPI.CountViews.self, .init(clipId: item.clipId, platform: item.platform))
+            await loadOverview()
+            return answer.counted ? .counted : .gaveNone("\(ClipsWords.site(item.platform)) gave no number. Write the one on the post.")
+        } catch {
+            HubPerf.log("clips: publication.count failed: \(error)")
+            return .failed(ClipsService.failure(error, of: ClipsAPI.CountViews.name))
+        }
+    }
+
+    func writeViews(of item: ClipsPublication, count: Int) {
+        Task {
+            do {
+                _ = try await backend.call(ClipsAPI.WriteViews.self, .init(clipId: item.clipId, platform: item.platform, count: count))
+                await loadOverview()
+            } catch {
+                fail(error, ClipsAPI.WriteViews.name)
+            }
+        }
+    }
+
     /// The words of the clip go to Claude: only the button that says so calls this.
     func writeHooks(again: Bool) {
         guard let id = clipID else { return }

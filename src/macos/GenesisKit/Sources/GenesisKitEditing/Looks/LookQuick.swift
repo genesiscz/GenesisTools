@@ -22,11 +22,8 @@ public struct LookQuickFont<Style: ButtonStyle>: View {
         .buttonStyle(style)
         .disabled(hand.why("type.font") != nil)
         .instantTooltip(hand.why("type.font") ?? "Font")
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            LookFontList(chosen: id, isOptional: false) { picked in
-                isOpen = false
-                if let picked, picked != id { hand.set("type.font", to: .text(picked)) }
-            }
+        .lookFontList(isOpen: $isOpen, door: shelf.fontDoor, chosen: id, isOptional: false) { picked in
+            if let picked, picked != id { hand.set("type.font", to: .text(picked)) }
         }
         .accessibilityLabel("Font")
         .accessibilityValue(LookFonts.shared[id]?.title ?? id)

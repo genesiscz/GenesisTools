@@ -2,9 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { type ActivityInput, computeActivity, stepFor, withDecisions } from "./activity";
+import { type ActivityInput, computeActivity, forRecordingPage, stepFor, withDecisions } from "./activity";
 import type { ChatEvent } from "./chat-signal";
+import { showClippers } from "./clipper";
 import { readSubEvents } from "./sub-events";
 
 const vod = {
@@ -202,5 +204,31 @@ describe("readSubEvents", () => {
 
         expect(readSubEvents("twitch", path)).toHaveProperty("missing");
         expect(readSubEvents("kick", path)).toHaveProperty("missing");
+    });
+});
+
+describe("the page of a recording", () => {
+    it("names who clipped only where the streamer allows it, and gives each moment the address of its second", async () => {
+        const home = mkdtempSync(join(tmpdir(), "clips-page-"));
+        const built = computeActivity(input());
+        const clip = {
+            atSec: 100,
+            durationSec: 30,
+            title: "x",
+            views: 2,
+            url: "https://example.com/c",
+            by: "viewer-one",
+        };
+        const withClip = { ...built, clips: [clip] };
+
+        await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, () => {
+            const named = forRecordingPage(withClip);
+            showClippers("streamer-a", false);
+            const hidden = forRecordingPage(withClip);
+
+            expect(hidden.clips[0]).not.toHaveProperty("by");
+            expect(named.clips[0]).toMatchObject({ by: "viewer-one" });
+            expect(hidden.spikes[0]?.link).toStartWith("https://www.twitch.tv/videos/1?t=");
+        });
     });
 });

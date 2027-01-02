@@ -4,12 +4,17 @@ import SwiftUI
 struct VoicesView: View {
     @Bindable var model: VoicesModel
 
+    private static let sidebarWidth: CGFloat = 300
+    private static let pageWidth = VoicesWindow.minimumSize.width - sidebarWidth
+
     var body: some View {
         let _ = RenderProbe.hit("voices.root")
         NavigationSplitView {
-            VoicesSidebar(model: model).navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 300)
+            VoicesSidebar(model: model).navigationSplitViewColumnWidth(min: 190, ideal: 220, max: Self.sidebarWidth)
         } detail: {
-            detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The split view asks how small this column can be. Without a least width a long sentence wrapped letter by letter there,
+            // and the whole window content became as tall as that: the list at the left and the sentence were out of sight.
+            detail.frame(minWidth: Self.pageWidth, maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationSplitViewStyle(.balanced)
     }
@@ -127,7 +132,7 @@ private struct VoicePage: View {
         .confirmationDialog("Forget \(voice.name)?", isPresented: $asksToForget) {
             Button("Forget it", role: .destructive) { Task { await model.forget(voice) } }
         } message: {
-            Text(verbatim: "\(voice.heldAt.map { "It is deleted at \($0) too." } ?? "It is deleted from this Mac.") That cannot be undone. Each profile that speaks with it gets its earlier voice back. Sounds that were made with it stay.")
+            Text(verbatim: "\(voice.heldAt.map { "It is deleted at \($0) too, and that cannot be undone." } ?? "It goes to the trash, so it can be undone for a while.") Each profile that speaks with it gets its earlier voice back. Sounds that were made with it stay.")
         }
     }
 

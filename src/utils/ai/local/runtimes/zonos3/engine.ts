@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fadeAtEnd } from "@genesiscz/utils/audio/speech-end";
 import { levelSpeech } from "@genesiscz/utils/audio/speech-level";
@@ -62,16 +62,29 @@ const cutFault = (fadeDb: number): number => CUT_FAULT * Math.max(0, 1 - Math.ma
 const languages = new Intl.DisplayNames(["en"], { type: "language" });
 const nameOf = (language: string): string => languages.of(language) ?? language;
 
+/** The small file of a voice. Without it the voice can only be learned again, so the words say that and name no path. */
+function fileOf(voice: LearnedVoice, name: string): Buffer {
+    const path = join(voiceDir(voice.id), name);
+
+    if (!existsSync(path)) {
+        throw new Error(
+            `A file of the voice "${voice.name}" is no longer on this Mac (${name}). Learn the voice again in the Voices window.`
+        );
+    }
+
+    return readFileSync(path);
+}
+
 /** What the program is asked for one voice, read from its small file and checked. */
 function speakerOf(voice: LearnedVoice): Record<string, unknown> {
     if (voice.way === "fingerprint") {
-        const bytes = readFileSync(join(voiceDir(voice.id), FINGERPRINT_FILE));
+        const bytes = fileOf(voice, FINGERPRINT_FILE);
         checkFingerprint(bytes);
         return { speaker_mode: "embedding", speaker_embedding_base64: bytes.toString("base64") };
     }
 
     if (voice.way === "codes") {
-        const rows = codeRows(readFileSync(join(voiceDir(voice.id), CODES_FILE)));
+        const rows = codeRows(fileOf(voice, CODES_FILE));
         return { speaker_mode: "reference", speaker_reference_codes: rows };
     }
 

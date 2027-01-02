@@ -12,6 +12,8 @@ import { UNTIL, type Until } from "../../studio/needs";
 import { needRow, studioDetail } from "../../studio/overview";
 import { sceneGuide } from "../../studio/scenes/guide";
 import { pickTake, type ScriptChange, setScript } from "../../studio/script";
+import { searchPictures } from "../../studio/search";
+import { type SeriesChange, setSeries } from "../../studio/series";
 import { addFact, addSource } from "../../studio/sources";
 import { stillOfShot } from "../../studio/stills";
 import { listSeries, listVideos, newVideo, readVideo, studioDir } from "../../studio/store";
@@ -208,6 +210,15 @@ export const studioArea: AgentArea = {
             effect: "reversible",
         }),
         defineMethod({
+            name: "series",
+            params: z.object({ change: z.record(z.string(), z.unknown()) }).strict(),
+            positional: ["change"],
+            result: z.unknown(),
+            resultName: "{ id, title, language, voice }",
+            doc: 'Makes a kind of video from another one, series({ from: "science", title: "Deep sea" }), or changes one by its id: title, language, voice, look. Licences and the rule of made pictures are for a person.',
+            effect: "reversible",
+        }),
+        defineMethod({
             name: "set",
             params: z.object({ video, revision: z.number().int(), change: z.record(z.string(), z.unknown()) }).strict(),
             positional: ["video", "revision", "change"],
@@ -263,6 +274,15 @@ export const studioArea: AgentArea = {
             resultName: "{ order, take, state }",
             doc: "Makes one free part once more. The newest take shows.",
             effect: "reversible",
+        }),
+        defineMethod({
+            name: "search",
+            params: z.object({ video, words: text }).strict(),
+            positional: ["video", "words"],
+            result: z.unknown(),
+            resultName: "{ pictures: { title, author, archive, page, from, licence }[], leftOut, failed }",
+            doc: "Searches free archives for a picture under a licence that the series takes. Then take one with find(video, { id, from, title, author, archive, page, licence }).",
+            effect: "read",
         }),
         defineMethod({
             name: "pick",
@@ -366,6 +386,18 @@ export const studioArea: AgentArea = {
                 within(LOAD_MS)
             );
             return now.found.find(({ id }) => id === item.id);
+        },
+        search: (name: string, words: string) =>
+            searchPictures({ words, licences: readVideo(name).series.rules.licences, signal: within(LOAD_MS) }),
+        series: (change: SeriesChange) => {
+            // The service asks for a person here, but this call does not go through the service.
+            if (change.licences !== undefined || change.madePictures !== undefined) {
+                throw new Error(
+                    "Which licences a kind of video takes, and whether pictures may be made for it, is a rule that only the person sets, with `tools clips studio series set`."
+                );
+            }
+
+            return setSeries(change);
         },
         set: async (name: string, revision: number, change: ScriptChange) =>
             stateOf(await setScript({ videoId: name, revision, change })),

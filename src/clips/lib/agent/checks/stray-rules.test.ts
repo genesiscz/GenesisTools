@@ -4,8 +4,9 @@ import { proposalSchema } from "../../proposals";
 import { keptText } from "../clock";
 import { stretchFor } from "../layouts";
 import { onAt, timeOf } from "../on-screen";
-import { changeOf, drawnTexts, type Grey, SOURCE_LOOK } from "./evidence";
+import { changeOf, drawnTexts, type Evidence, type Grey, SOURCE_LOOK } from "./evidence";
 import { strayEnds, textAgain } from "./stray-rules";
+import { textReadable } from "./text-rules";
 
 type Point = (x: number, y: number) => number;
 const { width, height } = SOURCE_LOOK;
@@ -84,6 +85,27 @@ describe("seconds that come again", () => {
     it("says a frame that stands still in words", () => {
         const project = applyOp(whole(), { op: "speed", from: 4, to: 4.02, factor: 0.02 });
         expect(keptText(project)).toBe("0 to 4 s, 4 s stands still for 1 s, 4.02 to 20 s");
+    });
+});
+
+describe("a text that nobody wrote", () => {
+    it("is to be repaired, and one with words of its own is not", () => {
+        const rules = (text: string) => {
+            const project = applyOp(whole(), { op: "text", from: 1, to: 5, text, size: 0.06, x: 0.5, y: 0.5 });
+            return textReadable({ project, texts: drawnTexts(project), lines: [] } as unknown as Evidence).map(
+                ({ rule }) => rule
+            );
+        };
+        expect(rules("Name\nWho it is")).toContain("text-starter");
+        expect(rules("Alice\nA guest")).not.toContain("text-starter");
+    });
+
+    it("is named also when it begins inside a cut and shows after it", () => {
+        const op = { op: "text", from: 1.5, to: 5, text: "Name\nWho it is", size: 0.06, x: 0.5, y: 0.5 } as const;
+        const project = applyOp(applyOp(whole(), op), { op: "cut", from: 1, to: 2 });
+        const found = textReadable({ project, texts: drawnTexts(project), lines: [] } as unknown as Evidence);
+
+        expect(found.map(({ rule }) => rule)).toContain("text-starter");
     });
 });
 

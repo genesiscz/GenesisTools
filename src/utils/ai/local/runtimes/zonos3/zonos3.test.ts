@@ -7,6 +7,7 @@ import {
     mkdtempSync,
     readdirSync,
     readFileSync,
+    renameSync,
     rmSync,
     truncateSync,
     writeFileSync,
@@ -327,6 +328,19 @@ describe("a learned voice", () => {
         expect(() => getLearnedVoice(voice.id)).toThrow("No other voice");
         expect(engine.speak({ text: "x", voice: voice.id })).rejects.toThrow("No other voice");
         expect(engine.speak({ text: "x" })).rejects.toThrow("Name a learned voice");
+    });
+
+    test("a voice without its file says what to do, and names no path", async () => {
+        for (const [way, name] of [
+            ["codes", "codes.npy"],
+            ["fingerprint", "embedding.npy"],
+        ] as const) {
+            const voice = await learn(way);
+            renameSync(join(voiceDir(voice.id), name), join(dir, `${voice.id}-${name}`));
+            await expect(engine.speak({ text: "Mrak váží 500 t.", voice: voice.id })).rejects.toThrow(
+                `A file of the voice "${voice.name}" is no longer on this Mac (${name}). Learn the voice again`
+            );
+        }
     });
 
     test("its server ends with its process, also when the process is killed", async () => {

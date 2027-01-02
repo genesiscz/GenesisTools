@@ -301,6 +301,11 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                     if let name = request.face { shell.studio.show(face: name) }
                     await wait(20) { shell.studio.rows.allSatisfy { shell.studio.stills[$0.id] != nil } && shell.studio.chosen.map { shell.studio.large[$0] != nil } ?? true }
                 }
+                // The first page of the Studio, with no video open.
+                if shell.place == .studio, request.video == nil, let name = request.face {
+                    await wait(20) { !shell.studio.kinds.isEmpty }
+                    shell.studio.show(face: name)
+                }
                 if shell.place == .looks {
                     shell.looks.chooseFirst()
                     // The pictures of the styles and of the layouts are drawn by jobs of the service.
@@ -333,6 +338,15 @@ private func runClipsSnapshot(_ request: ClipsRequest, to path: String) -> Never
                     settings.orderInForSnapshot()
                     try? await Task.sleep(for: .milliseconds(700))
                     await draw(settings, to: path, stop)
+                }
+                if let name = request.sheet, name.hasPrefix("studio-"), let sheet = shell.studio.sheet {
+                    let hosting = NSHostingView(rootView: StudioSheetView(model: shell.studio, sheet: sheet).environment(\.clipsSkin, shell.choices.skin))
+                    let picture = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+                    picture.appearance = window.appearance
+                    picture.contentView = hosting
+                    picture.orderInForSnapshot()
+                    try? await Task.sleep(for: .seconds(2))
+                    await draw(picture, to: path, stop)
                 }
                 if request.sheet == "said", let page = shell.person?.page.value {
                     let hosting = NSHostingView(rootView: MayIClipHim(page: page).background(shell.choices.skin(.window)).environment(\.clipsSkin, shell.choices.skin))

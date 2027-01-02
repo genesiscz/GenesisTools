@@ -8,13 +8,13 @@ import { logger } from "@genesiscz/utils/logger";
 import { formatNamed } from "@genesiscz/utils/recording-editor/formats";
 import type { EditProject } from "@genesiscz/utils/recording-editor/project";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
-import { readActivity, withDecisions } from "../activity";
+import { forRecordingPage, readActivity, withDecisions } from "../activity";
 import { addClip } from "../add";
 import { levelNamed } from "../audience/levels";
 import { shownAudience } from "../audience/shown";
 import { BrowseSources } from "../browse/sources";
 import { type CandidatesFile, readCandidates } from "../candidates";
-import { readChannels } from "../channels";
+import { type Publication, readChannels } from "../channels";
 import { isCandidatesOutdated, isOutdated, ratedWith } from "../chat-load";
 import { loadAndRate } from "../chat-rate";
 import { checkMovie } from "../check-clip";
@@ -49,8 +49,10 @@ import { isRendered, planPreview } from "../preview";
 import { readProposals } from "../proposals";
 import { LIVE_POSTING, type PostingDeps } from "../publishers/deps";
 import { markChangedPlans } from "../publishers/plan-check";
-import { recordPublished } from "../publishers/publications";
-import { findChannel } from "../publishing";
+import { addViews, listPublications, recordPublished } from "../publishers/publications";
+import { SITE_NAMES } from "../publishers/site-names";
+import { countViews, type ReadViews } from "../publishers/view-counts";
+import { findChannel, readViews } from "../publishing";
 import { addRangeCandidate } from "../range-candidate";
 import { type OpenSound, openSound } from "../reader/recording-transcribe";
 import { readTold } from "../reader/told";
@@ -166,6 +168,8 @@ export interface HandlerDeps {
     writer: WriterDeps;
     /** The sites that the clock looks at, and its task in tools daemon. */
     clock: Pick<TickDeps, "sites" | "arm" | "disarm">;
+    /** The number that a site shows for a public link. */
+    readViews: ReadViews;
 }
 
 export const LIVE_DEPS: HandlerDeps = {
@@ -192,7 +196,18 @@ export const LIVE_DEPS: HandlerDeps = {
     studio: LIVE_STUDIO,
     writer: LIVE_WRITER,
     clock: { sites: LIVE_SITES, arm: armTick, disarm: disarmTick },
+    readViews,
 };
+
+function publicationOn(clipId: string, platform: Publication["platform"]): Publication {
+    const item = listPublications().find((row) => row.clipId === clipId && row.platform === platform);
+
+    if (!item) {
+        throw notFound(`This clip is not out on ${SITE_NAMES[platform]} yet.`);
+    }
+
+    return item;
+}
 
 const NO_CURVES = "The moments of this recording could not be found.";
 const SOUND_ASKS = "This Mac can write them down from the sound, and that takes a while.";
@@ -427,7 +442,7 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
                 throw notFound("Nobody looked for the moments of this recording yet.");
             }
 
-            return withCleanTitle(withDecisions(now, readCandidates(vodId)?.candidates ?? []));
+            return withCleanTitle(forRecordingPage(withDecisions(now, readCandidates(vodId)?.candidates ?? [])));
         },
         "recording.candidates": async ({ vodId }, { by }) => {
             const file = candidatesOf(vodId);
@@ -789,6 +804,34 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
             changed({ what: "channels", id: channelId });
             return { publication };
         },
+        "publication.count": async ({ clipId, platform }, { signal }) => {
+            // A refusal before the first wait of a method that is answered beside the queue closes the connection.
+            await Bun.sleep(0);
+            const item = publicationOn(clipId, platform);
+            const site = SITE_NAMES[platform];
+
+            if (!item.url) {
+                throw new RpcError(CLIPS_ERRORS.refused, "This post has no link, so nothing can be read.");
+            }
+
+            let written: Publication | null;
+
+            try {
+                written = await countViews(item, { read: deps.readViews, signal });
+            } catch (error) {
+                log.warn({ error, clipId, platform }, "the views did not read");
+                throw new RpcError(CLIPS_ERRORS.refused, `${site} did not answer. Write the number yourself.`);
+            }
+
+            changed({ what: "channels", id: item.channelId });
+            return { publication: written ?? item, counted: written !== null };
+        },
+        "publication.views": ({ clipId, platform, count }) => {
+            publicationOn(clipId, platform);
+            const publication = addViews({ clipId, platform }, count, new Date().toISOString());
+            changed({ what: "channels", id: publication.channelId });
+            return { publication };
+        },
         ...publishHandlers({ jobs, changed, posting: deps.posting }),
         ...postPlanHandlers({ jobs, changed, posting: deps.posting }),
         ...exportHandlers(),
@@ -821,7 +864,7 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
         // This service runs already, so the clock has nothing to start.
         ...watchHandlers({
             ...{ jobs, changed, checkPlans },
-            clock: { ...deps.clock, mac: mac.read, start: async () => true },
+            clock: { ...deps.clock, mac: mac.read, start: async () => true, views: async () => undefined },
         }),
         ...momentsHandlers({ changed }),
         ...settingsHandlers({ changed }),
@@ -838,7 +881,7 @@ export function clipsHandlers({ jobs, runs, changed, deps, version, mac }: Servi
         }),
         ...browseHandlers({
             ...{ jobs, changed, deps, sources: new BrowseSources(deps.browse) },
-            clock: { ...deps.clock, mac: mac.read, start: async () => true },
+            clock: { ...deps.clock, mac: mac.read, start: async () => true, views: async () => undefined },
             prepareClip: ({ id, title }, by) => runs.start({ source: sourceOfClip(id), count: 1 }, by, title),
         }),
         ...jobHandlers({ jobs, changed, forgetMac: mac.forget }),

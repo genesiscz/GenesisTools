@@ -12,6 +12,28 @@ extension StudioModel {
         case "fixed": if let row, let first = row.fixes.first { fix(row.id, first) }
         case "bill": readBill()
         case "make": make()
+        case "rewrite": askWrite()
+        case "kind": editKind(new: true)
+        case "takes": if let chosen { showTakes(chosen) }
+        case "order": if let chosen { orderPicture(chosen) }
+        case "priced":
+            if let chosen { orderPicture(chosen) }
+            if case .make(let order) = sheet {
+                order.words = "A thick cloud over a hot planet, seen from above"
+                Task {
+                    // Ten seconds for the services, and none after the sheet was closed.
+                    for _ in 0..<100 {
+                        guard case .make(let open) = sheet, open === order else { return }
+                        if order.pictures != nil || order.servicesFailure != nil { break }
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                    askPrice(of: order)
+                }
+            }
+        case "find": if let chosen { findPicture(chosen) }
+        case "found": if let chosen { findPicture(chosen); if case .find(let finder) = sheet { finder.words = "venus"; finder.search() } }
+        case "own": if let chosen { findPicture(chosen); if case .find(let finder) = sheet { finder.place = .own } }
+        case "writing": if let studio { writing = Writing(kind: .write, jobId: "job-write", words: "Reading en.wikipedia.org", before: studio.video.scenes) }
         default: break
         }
     }
@@ -100,6 +122,8 @@ extension StudioModel {
 
     func save() {
         guard let done = draft else { return }
+        // What is typed stays in its field until Claude is done or stopped.
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to save your sentence.")) }
         draft = nil
         let say = done.say.split(whereSeparator: \.isWhitespace).joined(separator: " "), spoken = done.spoken.flatMap { $0.isEmpty || $0 == say ? nil : $0 }
         guard !say.isEmpty else { return }
