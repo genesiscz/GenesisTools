@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
+import { Switch } from "../components/switch";
 import type { DashboardKey } from "../dashboards";
 import {
     isDashboardTheme,
@@ -13,6 +15,7 @@ import {
     useDashboardTheme,
     writeDashboardTheme,
 } from "./dashboard-theme";
+import { ThemeProvider } from "./provider";
 
 /**
  * The slice of `window` the theme store touches. The in-page choice is module state, so every
@@ -161,6 +164,28 @@ describe("the theme store in a browser", () => {
 
         expect(seen.root).toEqual(["gold-bento", "cyberpunk"]);
         expect(seen.header).toEqual(["gold-bento"]);
+    });
+});
+
+describe("the switch that is off", () => {
+    it("keeps its grey in every theme but the one that sets a track colour of its own", async () => {
+        const html = renderToString(
+            createElement(
+                ThemeProvider,
+                // @ts-expect-error the children come as the third argument
+                { variant: "nexus" },
+                createElement(Switch)
+            )
+        );
+        expect(html).toContain("data-[state=unchecked]:bg-(--switch-off,var(--color-gray-600))");
+
+        const themes = ["ember", "cyberpunk", "gold-bento"];
+        const sets = await Promise.all(
+            themes.map(async (name) =>
+                (await Bun.file(join(import.meta.dir, `${name}.css`)).text()).includes("--switch-off:")
+            )
+        );
+        expect(sets).toEqual([true, false, false]);
     });
 });
 

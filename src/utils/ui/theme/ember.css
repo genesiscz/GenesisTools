@@ -34,6 +34,8 @@ html.ember,
   --border: #372b21;
   --input: #463729;
   --ring: #e9ab3c;
+  /* The track of a switch that is off; without it a switch keeps its grey. */
+  --switch-off: color-mix(in oklab, var(--muted-foreground) 40%, transparent);
 
   --chart-1: #c8b49a;
   --chart-2: #95c0c9;
