@@ -56,6 +56,8 @@ export interface HookPayload {
      * subagents share one session, so capture attribution and a background task's owner both key on it.
      */
     agentId?: string;
+    /** The subagent's type (`general-purpose`, `Explore`, a custom agent's name), when the harness sends it. */
+    agentType?: string;
     raw: Record<string, unknown>;
 }
 
@@ -423,6 +425,7 @@ export function parseHookPayload(text: string): HookPayload | null {
         prompt: str(raw.prompt),
         // An empty id is the main agent's, as no id is.
         agentId: subagentFields.map((field) => str(raw[field])).find(Boolean) || undefined,
+        agentType: str(raw.agentType) ?? str(raw.agent_type),
         raw,
     };
 }
