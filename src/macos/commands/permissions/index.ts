@@ -22,12 +22,15 @@ import * as p from "@genesiscz/utils/prompts/p";
 import { truncateDisplay } from "@genesiscz/utils/table";
 import { Command } from "commander";
 import {
+    appBuildLine,
     buildApp,
     describeSource,
+    putNextInAppBuildLine,
     type RetiredBundlesSummary,
     retiredBundlesSummary,
     testApp,
 } from "../../lib/permissions/app";
+import { appBuildLineText } from "../../lib/permissions/build-line";
 import { isPermissionKind, PERMISSION_KINDS, permissionStatusLabel } from "../../lib/permissions/kinds";
 import { type BuildLinkCheck, describeLinkRoute, linkRouteProblem } from "../../lib/permissions/links";
 import {
@@ -387,6 +390,35 @@ export function registerPermissionsCommand(program: Command): void {
         .allowUnknownOption()
         .action(async (swiftTestArgs: string[]) => {
             process.exitCode = await testApp(swiftTestArgs);
+        });
+
+    permissions
+        .command("line")
+        .description("Who has the app build slot and who waits for it, in the order of service")
+        .option("--next <pid>", "let this waiting process go next; the one that has the slot keeps it")
+        .option("--json", "the line as JSON")
+        .action((options: { next?: string; json?: boolean }) => {
+            if (options.next !== undefined && !putNextInAppBuildLine(Number(options.next))) {
+                ui.err(`Process ${options.next} does not wait for the app build slot.`);
+                process.exitCode = 1;
+                return;
+            }
+
+            const line = appBuildLine();
+
+            if (options.json) {
+                out.result(line);
+                return;
+            }
+
+            if (line.holder === null && line.callers.length === 0) {
+                ui.info("The app build slot is free.");
+                return;
+            }
+
+            for (const row of appBuildLineText(line, Date.now())) {
+                ui.raw(row);
+            }
         });
 
     permissions

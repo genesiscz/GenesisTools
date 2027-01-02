@@ -36,6 +36,10 @@ builds a second full tree in `.build`: measured 2026-11-05, 1676 MiB, against 26
 app's tree, and the app build after a test build took 2.6 s (nothing rebuilt). The suite gives the same result
 both ways (886 tests, 0 failures).
 
+**Builds and app tests share one slot, in the order in which they came.** `tools macos permissions line` shows who has
+it and who waits; `--next <pid>` lets a waiting one go next. A worktree whose code is older than 2027-01-02 stands in no
+line and can still take the slot in between, so bring it up to date before a long run.
+
 **🛑 The reap is the part that matters, and it is why this is a rule rather than a suggestion.**
 macOS delivers a notification click to the bundle's ALREADY-RUNNING instance and only launches a
 fresh one when none exists. So a settings window or an `--rpc` process from an older build keeps

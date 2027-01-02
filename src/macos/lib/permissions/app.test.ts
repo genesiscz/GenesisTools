@@ -32,6 +32,7 @@ import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { skip } from "@genesiscz/utils/test/skip";
 import { ClickyLibraryUnavailableError, ensureClickyLibrary, unpackClickyLibrary } from "../clicky-library";
 import {
+    appBuildLine,
     appBuildSdkProblem,
     appBuildSlotWait,
     appRebuildCommand,
@@ -41,6 +42,7 @@ import {
     downloadClickyLibrary,
     offerCodesignTrust,
     pinnedRetiredBundles,
+    putNextInAppBuildLine,
     readAppFaceProcesses,
     readRunningExecutableInodes,
     requireAppBuildSdk,
@@ -56,6 +58,7 @@ import {
     waitForSwift,
     withAppBuildSlot,
 } from "./app";
+import { appBuildLineText } from "./build-line";
 import {
     type BuildOfferDeps,
     createRealBuildOfferDeps,
@@ -1782,11 +1785,63 @@ describe("a GENESIS_TOOLS_HOME sandbox and the installed app", () => {
         const wait = appBuildSlotWait((line) => lines.push(line));
         wait.onWait?.({ pid: 4321, command: "bun run app:test", startedAt: null, writtenAt: 0 });
         wait.onWait?.(null);
+        wait.onWait?.({ pid: 4321, command: "bun run app", startedAt: null, writtenAt: 0 }, 2);
 
-        expect(wait.timeoutMs).toBe(60 * 60_000);
+        expect(wait.timeoutMs).toBe(3 * 60 * 60_000);
         expect(lines).toEqual([
             "waiting for the app build slot. pid 4321 has it: bun run app:test. This starts by itself; do not start it again",
             "waiting for the app build slot. This starts by itself; do not start it again",
+            "waiting for the app build slot. pid 4321 has it: bun run app. 2 more come before this one. This starts by itself; do not start it again",
+        ]);
+    });
+
+    it("gives the slot in the order in which its callers came, and lists them", async () => {
+        const appHome = mkdtempSync(join(tmpdir(), "gt-app-line-home-"));
+
+        try {
+            await env.testing.withOverrides({ GENESIS_TOOLS_APP_HOME: appHome }, async () => {
+                const order: number[] = [];
+                const { promise: isHeld, resolve: held } = Promise.withResolvers<void>();
+                const { promise: isOver, resolve: end } = Promise.withResolvers<void>();
+                const first = withAppBuildSlot(async () => {
+                    held();
+                    await isOver;
+                    order.push(0);
+                });
+                await isHeld;
+                const others = [1, 2, 3].map((turn) => withAppBuildSlot(async () => order.push(turn)));
+                const line = appBuildLine();
+                expect(line.holder?.pid).toBe(process.pid);
+                expect(line.callers).toHaveLength(4);
+                expect(putNextInAppBuildLine(1)).toBe(false);
+                end();
+                await Promise.all([first, ...others]);
+
+                expect(order).toEqual([0, 1, 2, 3]);
+                expect(appBuildLine()).toEqual({ holder: null, callers: [] });
+            });
+        } finally {
+            rmSync(appHome, { recursive: true, force: true });
+        }
+    });
+
+    it("the list says who has the slot and who is next", () => {
+        const now = 1_000_000;
+        const caller = { at: now - 120_000, until: now + 1, isNext: false, cwd: "/shop", command: "bun run app:test" };
+        const callers = [
+            { ...caller, pid: 7, isNext: true },
+            { ...caller, pid: 5 },
+            { ...caller, pid: 9, cwd: undefined },
+        ];
+
+        expect(appBuildLineText({ holder: { pid: 5, command: "bun run app:test" }, callers }, now)).toEqual([
+            "Has the slot: process 5 in /shop: bun run app:test",
+            "1. process 7 (put in front), waits 2m 0s in /shop: bun run app:test",
+            "2. process 9, waits 2m 0s: bun run app:test",
+        ]);
+        // A run of older code has the slot without a place in the line.
+        expect(appBuildLineText({ holder: { pid: 4, command: "bun run app" }, callers: [] }, now)).toEqual([
+            "Has the slot: process 4: bun run app",
         ]);
     });
 

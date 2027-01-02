@@ -43,12 +43,19 @@ import { type AppBuildSdk, genesisAppBuildHint, resolveAppBuildSdk } from "@gene
 import { dispatchNotification } from "@genesiscz/utils/notifications";
 import { turnCores, withTurn } from "@genesiscz/utils/pool/with-turn";
 import { boundedCommand } from "@genesiscz/utils/process/bounded-command";
-import { clearPidFile, writePidFile } from "@genesiscz/utils/process/pidfile";
+import { clearPidFile, readPidRecord, writePidFile } from "@genesiscz/utils/process/pidfile";
 import { executableInode } from "@genesiscz/utils/process/process-files";
 import { listProcesses, type ProcessEntry } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import * as p from "@genesiscz/utils/prompts/p";
-import { type FileLockWait, withFileLock } from "@genesiscz/utils/storage";
+import {
+    type FileLockWait,
+    putNext,
+    type QueuedCaller,
+    queuedCallers,
+    withFileLock,
+    withQueuedFileLock,
+} from "@genesiscz/utils/storage";
 import { guardReason } from "@genesiscz/utils/storage/real-home-guard";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import {
@@ -607,19 +614,46 @@ function appBuildLockPath(): string {
     return join(genesisAppInstallDir(), "build.lock");
 }
 
+export interface AppBuildLine {
+    /** Who has the slot. A caller of older code stands in no line, so it can be missing in `callers`. */
+    holder: { pid: number; command: string | null } | null;
+    callers: QueuedCaller[];
+}
+
+/** Who has the app build slot and who waits for it, in the order of service. It changes nothing. */
+export function appBuildLine(): AppBuildLine {
+    const record = readPidRecord(appBuildLockPath());
+
+    return {
+        holder: record && { pid: record.pid, command: record.command ?? null },
+        callers: queuedCallers(appBuildLockPath()),
+    };
+}
+
+/** Lets a waiting process have the app build slot next. False when it does not wait. */
+export function putNextInAppBuildLine(pid: number): boolean {
+    const isNext = putNext(appBuildLockPath(), pid);
+    logger.info({ pid, isNext }, "app build slot: a process was put in front of the line");
+
+    return isNext;
+}
+
 /**
- * The slot is waited for as long as its longest legal holder, an app test run, may keep it, and the wait names that
- * holder. The limit was 4 minutes, less than one full test run: from 2026-12-28 to 12-31, 30 builds and tests ended
- * with a lock timeout behind a run that worked as it should, and had to be started again by hand.
+ * The slot goes to its callers in the order in which they came. Until 2027-01-02 whoever asked at the right moment got
+ * it, and one long test run was overtaken four times in an hour. A caller waits as long as three full test runs in
+ * front of it may take, and is told who has the slot. The limit was 4 minutes, less than one full test run: from
+ * 2026-12-28 to 12-31, 30 builds and tests ended with a lock timeout behind a run that worked as it should, and had to
+ * be started again by hand.
  */
 export function appBuildSlotWait(report: (line: string) => void = (line) => p.log.info(line)): FileLockWait {
     return {
-        timeoutMs: APP_TEST_TIMEOUT_MS,
-        onWait: (holder) => {
+        timeoutMs: 3 * APP_TEST_TIMEOUT_MS,
+        onWait: (holder, between = 0) => {
             const by = holder
                 ? ` pid ${holder.pid} has it${holder.command ? `: ${holder.command.slice(-120)}` : ""}.`
                 : "";
-            report(`waiting for the app build slot.${by} This starts by itself; do not start it again`);
+            const others = between > 0 ? ` ${between} more ${between === 1 ? "comes" : "come"} before this one.` : "";
+            report(`waiting for the app build slot.${by}${others} This starts by itself; do not start it again`);
         },
     };
 }
@@ -635,7 +669,7 @@ export function withAppBuildSlot<T>(
     folder?: string
 ): Promise<T> {
     const locked = (begin: () => void) =>
-        withFileLock(
+        withQueuedFileLock(
             appBuildLockPath(),
             () => {
                 begin();
@@ -687,7 +721,7 @@ export async function buildApp(options?: BuildAppOptions): Promise<BuildResult> 
     const caller = process.argv.slice(1).join(" ");
     const say = options?.onProgress ?? options?.onStep ?? ((line: string) => p.log.info(line));
     const build = (begin: () => void) =>
-        withFileLock(
+        withQueuedFileLock(
             lockPath,
             async () => {
                 begin();

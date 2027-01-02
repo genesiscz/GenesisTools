@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { EMPTY_HOLDER_GRACE_MS, type PidRecord, serializePidRecord } from "@genesiscz/utils/process/pidfile";
-import { LockTimeoutError, withFileLock, withQueuedFileLock, withRecoverablePathArbitrationSync } from "./file-lock";
+import {
+    LockTimeoutError,
+    putNext,
+    queuedCallers,
+    withFileLock,
+    withQueuedFileLock,
+    withRecoverablePathArbitrationSync,
+} from "./file-lock";
 
 // The race cases (N racers, a fresh claim during arbitration, a steal that finds new bytes) are in
 // src/utils/process/claim-takeover.test.ts, with every other caller of the shared takeover.
@@ -291,5 +298,102 @@ describe("file-lock: the arrival-order queue", () => {
 
         await expect(withQueuedFileLock(lockPath, async () => "never", 300)).rejects.toBeInstanceOf(LockTimeoutError);
         expect(readdirSync(`${lockPath}.queue`)).toEqual(["000000000000001-000000001-1"]);
+    });
+
+    describe("a line with more than one process", () => {
+        let other: Bun.Subprocess;
+        let lockPath: string;
+        const ticketOf = (at: number, pid: number): string => `${String(at).padStart(15, "0")}-000000001-${pid}`;
+
+        beforeEach(() => {
+            lockPath = join(dir, "app.lock");
+            mkdirSync(`${lockPath}.queue`, { recursive: true });
+            other = Bun.spawn(["sleep", "30"], { env: env.getProcessEnv(), stdio: ["ignore", "ignore", "ignore"] });
+            writeFileSync(
+                join(`${lockPath}.queue`, ticketOf(1, other.pid)),
+                `{"pid":${other.pid},"at":${Date.now() + 1000},"until":${Date.now() + 60_000},"cwd":"/shop","command":"build"}`
+            );
+        });
+
+        afterEach(async () => {
+            other.kill();
+            await other.exited;
+        });
+
+        it("a caller that somebody put in front goes before an older one, and its mark ends with it", async () => {
+            let served = false;
+            const waiting = withQueuedFileLock(
+                lockPath,
+                async () => {
+                    served = true;
+                },
+                10_000
+            );
+            await Bun.sleep(300);
+            expect(served).toBe(false);
+            expect(queuedCallers(lockPath).map(({ pid, isNext }) => [pid, isNext])).toEqual([
+                [other.pid, false],
+                [process.pid, false],
+            ]);
+
+            expect(putNext(lockPath, process.pid)).toBe(true);
+            expect(queuedCallers(lockPath).map(({ pid, isNext }) => [pid, isNext])).toEqual([
+                [process.pid, true],
+                [other.pid, false],
+            ]);
+            await waiting;
+
+            expect(served).toBe(true);
+            expect(readdirSync(`${lockPath}.queue`)).toEqual([ticketOf(1, other.pid)]);
+        });
+
+        it("who has the lock keeps it when another one is put in front", async () => {
+            const order: string[] = [];
+            await withFileLock(lockPath, async () => {
+                expect(putNext(lockPath, other.pid)).toBe(true);
+                const waiting = withQueuedFileLock(lockPath, async () => order.push("waited"), 10_000);
+                await Bun.sleep(300);
+                order.push("holder is done");
+                other.kill();
+                await other.exited;
+                return { waiting };
+            }).then(({ waiting }) => waiting);
+
+            expect(order).toEqual(["holder is done", "waited"]);
+            // The dead one left a ticket and a mark; the next caller removed both.
+            expect(readdirSync(`${lockPath}.queue`)).toEqual([]);
+        });
+
+        it("a process that does not wait is not put in front, and a list removes nothing", async () => {
+            const queue = `${lockPath}.queue`;
+            expect(putNext(lockPath, process.pid)).toBe(false);
+            expect(queuedCallers(lockPath)).toMatchObject([{ pid: other.pid, cwd: "/shop", command: "build" }]);
+            other.kill();
+            await other.exited;
+
+            expect(queuedCallers(lockPath)).toEqual([]);
+            expect(readdirSync(queue)).toEqual([ticketOf(1, other.pid)]);
+            expect(queuedCallers(join(dir, "never-used.lock"))).toEqual([]);
+            expect(putNext(join(dir, "never-used.lock"), other.pid)).toBe(false);
+        });
+
+        it("tells a waiting caller who has the lock and how many come between, and a signal ends the wait", async () => {
+            const told: [number | undefined, number | undefined][] = [];
+            const stop = new AbortController();
+            await withFileLock(lockPath, async () => {
+                const waiting = withQueuedFileLock(lockPath, async () => "never", {
+                    timeoutMs: 10_000,
+                    signal: stop.signal,
+                    onWait: (holder, between) => {
+                        told.push([holder?.pid, between]);
+                        stop.abort(new Error("gave up"));
+                    },
+                });
+                await expect(waiting).rejects.toThrow("gave up");
+            });
+
+            expect(told).toEqual([[process.pid, 1]]);
+            expect(readdirSync(`${lockPath}.queue`)).toEqual([ticketOf(1, other.pid)]);
+        });
     });
 });
