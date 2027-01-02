@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { snapshot } from "./screens-runner";
+import { type Entry, earlier, snapshot } from "./screens-runner";
 
 /** A program in place of the app: it writes the picture behind `--snapshot` and prints `text`. */
 function app(text: string): string {
@@ -11,6 +11,38 @@ function app(text: string): string {
     chmodSync(file, 0o755);
     return file;
 }
+
+describe("a run of a few steps", () => {
+    const step = (id: string) => ({ id, chapter: "c", title: id, sentence: id });
+    const entry = (number: number, id: string, file: string): Entry => ({
+        ...step(id),
+        step: number,
+        file,
+        size: null,
+        commit: "abc",
+        seconds: 1,
+        ok: true,
+        reason: null,
+    });
+
+    test("keeps the other pictures when a step came in between", () => {
+        const kept = earlier(
+            [entry(1, "a", "a.png"), entry(2, "c", "c.png")],
+            ["a", "b", "c"].map(step),
+            (s) => `${s.id}.png`
+        );
+        expect(kept.map((e) => [e.step, e.id])).toEqual([
+            [1, "a"],
+            [3, "c"],
+        ]);
+    });
+
+    test("drops a picture whose name holds its old number, and one whose step is gone", () => {
+        const before = [entry(1, "a", "1-a.png"), entry(2, "c", "2-c.png"), entry(3, "old", "3-old.png")];
+        const kept = earlier(before, ["a", "b", "c"].map(step), (s, number) => `${number}-${s.id}.png`);
+        expect(kept.map((e) => e.id)).toEqual(["a"]);
+    });
+});
 
 describe("one run of the app for a picture", () => {
     const shoot = async (text: string) => {

@@ -260,15 +260,30 @@ async function commitOfCheckout(): Promise<string> {
     return text.trim();
 }
 
-/** An `--only` run keeps the entries of the run before for the steps that it did not make. */
-function earlier(file: string, steps: readonly ScreenStep[], only: string | undefined): Entry[] {
-    if (!only || !existsSync(file)) {
+/**
+ * An `--only` run keeps the entries of the run before for the steps that it did not make. A list that changed moved
+ * the numbers, so an entry gets the number of today, and it goes only when its picture would have another name now.
+ */
+export function earlier<S extends ScreenStep>(
+    entries: readonly Entry[],
+    steps: readonly S[],
+    fileName: (step: S, number: number) => string
+): Entry[] {
+    return entries.flatMap((entry) => {
+        const index = steps.findIndex((step) => step.id === entry.id);
+        const step = steps[index];
+        const stale = entry.file && step && basename(fileName(step, index + 1)) !== entry.file;
+        return step && !stale ? [{ ...entry, step: index + 1, chapter: step.chapter, title: step.title }] : [];
+    });
+}
+
+function entriesOf(file: string): Entry[] {
+    if (!existsSync(file)) {
         return [];
     }
 
     const data: { steps?: Entry[] } = SafeJSON.parse(readFileSync(file, "utf8"), { strict: true });
-    // A list that changed moved the numbers: an entry whose step stands elsewhere now would name a stale file.
-    return (data.steps ?? []).filter((entry) => steps[entry.step - 1]?.id === entry.id);
+    return data.steps ?? [];
 }
 
 export interface Journey<S extends ScreenStep> {
@@ -316,7 +331,8 @@ export async function runJourney<S extends ScreenStep>(run: Journey<S>): Promise
     const work = mkdtempSync(join(tmpdir(), "screens-"));
     const journey = join(folder, run.journey ?? "journey.json");
     const commit = options.commit ?? (await commitOfCheckout());
-    const entries = new Map(earlier(journey, steps, options.only).map((entry) => [entry.id, entry]));
+    const before = only ? earlier(entriesOf(journey), steps, run.fileName) : [];
+    const entries = new Map(before.map((entry) => [entry.id, entry]));
     const { binary, make } = await run.prepare(folder);
 
     if (!existsSync(binary)) {
