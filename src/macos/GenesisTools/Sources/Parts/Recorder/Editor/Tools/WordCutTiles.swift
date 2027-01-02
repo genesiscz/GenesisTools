@@ -31,7 +31,7 @@ struct WordCutTiles: View {
     }
 
     private func row(_ tiles: [Tile]) -> some View {
-        ToolTiles(tiles, chosen: nil, columns: max(2, tiles.count), height: 50, title: \.title, pick: { tile in
+        ToolTiles(tiles, chosen: nil, columns: tiles.count, height: 50, title: \.title, pick: { tile in
             guard let kind = tile.kind else { return model.splitAtPlayhead() }
             guard let cuts else {
                 if model.lineWordsFailure != nil, !model.isReadingLineWords { return model.readLineWords() }

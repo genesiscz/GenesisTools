@@ -27,6 +27,7 @@ extension KitCatalog {
                 CatalogVariant("Value") { AgentTextField("Name", text: .constant("Design review"), identifier: "catalog.agent-field.value").frame(width: 320) },
                 CatalogVariant("Long value in a narrow field") { AgentTextField("Name", text: .constant("A recording with a much longer descriptive title")).frame(width: 190) },
                 CatalogVariant("Disabled") { AgentTextField("Name", text: .constant("Read only")).disabled(true).frame(width: 320) },
+                CatalogVariant("In a box of the caller") { AgentTextField("Name", text: .constant("Design review"), isPlain: true).frame(width: 320, height: 18) },
             ])])
     }
 

@@ -1,3 +1,4 @@
+import GenesisKitEditing
 import SwiftUI
 
 /// Parts that nobody may read, and spotlights on one place.
@@ -136,6 +137,7 @@ private struct HiddenLook: View {
             DraftTextField(title: "Name (what it hides)", stored: part.label ?? "", refuse: { model.show($0, error: true) }) { value in
                 model.updateRedaction(id) { $0.label = value.isEmpty ? nil : String(value.prefix(60)) }
             }
+            .pageField()
             .accessibilityIdentifier("recorder.hide.name")
             if part.style == .pixelate {
                 let own = Looks.pixelCell(part, pictureHeight: CGFloat(model.project.source.height))

@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKitEditing
 import SwiftUI
 
 /// A matching OCR line where the proxy movie shows it: fractions of the movie's picture from its top left, the same
@@ -259,11 +260,10 @@ struct ScreenFindBox: View {
     private var searchBox: some View {
             HStack(spacing: 6) {
                 // An AppKit field: an agent's accessibility write reaches the query and searches, as typing does.
-                AgentTextField("A name, an error, a link…", text: $model.screenQuery, identifier: "recorder.find.query",
-                               focusOnAppear: true, onCancel: { model.screenQuery = "" }) {
+                PageField("A name, an error, a link…", text: $model.screenQuery, identifier: "recorder.find.query",
+                          focusOnAppear: true, onCancel: { model.screenQuery = "" }) {
                     model.goToScreenHit(0)
                 }
-                .frame(height: 22)
                 if !model.screenQuery.isEmpty {
                     IconButton(systemName: "xmark.circle.fill", tooltip: "Clear the search (Esc)", size: 11) { model.screenQuery = "" }
                 }
@@ -311,17 +311,17 @@ struct ScreenFindResults: View {
                             .font(.system(size: 11)).foregroundStyle(RecorderPalette.dim)
                     } else {
                         let lines = hit.boxes.count == 1 ? "this line" : "these \(hit.boxes.count) lines"
-                        GhostButton("Hide this text", symbol: "eye.slash",
-                                    tooltip: "Blur \(lines) while the frame shows; the preview outlines them",
-                                    fullWidth: true, identifier: "recorder.find.hide") { model.hideScreenText(hit) }
-                        GhostButton("Mark it", symbol: "square.dashed",
-                                    tooltip: "Draw a box round \(lines) while the frame shows",
-                                    fullWidth: true, identifier: "recorder.find.mark") { model.markScreenText(hit) }
+                        PageKey("Hide this text", symbol: "eye.slash",
+                                tooltip: "Blur \(lines) while the frame shows; the preview outlines them",
+                                fullWidth: true, identifier: "recorder.find.hide") { model.hideScreenText(hit) }
+                        PageKey("Mark it", symbol: "square.dashed",
+                                tooltip: "Draw a box round \(lines) while the frame shows",
+                                fullWidth: true, identifier: "recorder.find.mark") { model.markScreenText(hit) }
                     }
                     if !hit.ops.cut.isEmpty {
-                        GhostButton("Cut this moment", symbol: "scissors",
-                                    tooltip: "Cut the \(String(format: "%.1f s", hit.untilSec - hit.sec)) this frame shows from the movie",
-                                    fullWidth: true, identifier: "recorder.find.cut") { model.cutScreenMoment(hit) }
+                        PageKey("Cut this moment", symbol: "scissors",
+                                tooltip: "Cut the \(String(format: "%.1f s", hit.untilSec - hit.sec)) this frame shows from the movie",
+                                fullWidth: true, identifier: "recorder.find.cut") { model.cutScreenMoment(hit) }
                     }
                 }
             }

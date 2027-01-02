@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import GenesisKitEditing
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -215,7 +216,7 @@ struct CardsSection: View {
 
     private func field(_ title: String, _ value: String, _ words: EditLimits.Words, set: @escaping (String) -> Void) -> some View {
         DraftTextField(title: title, stored: value, words: words, refuse: { model.show($0, error: true) }, set: set)
-            .textFieldStyle(.roundedBorder)
+            .pageField()
             .accessibilityLabel(title)
     }
 

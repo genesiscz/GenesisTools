@@ -1,3 +1,4 @@
+import GenesisKitEditing
 import SwiftUI
 
 // fx B (round 4): the inspector controls of private data (Hide tab), the smooth cursor (Cursor tab) and the typing and
@@ -107,19 +108,12 @@ struct PrivateDataSection: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Hide a text everywhere")
             HStack(spacing: 6) {
-                TextField("Words on the screen", text: $phrase)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { hideText() }
-                    .accessibilityIdentifier("recorder.hide.textField")
-                Button("Hide") { hideText() }
+                PageField("Words on the screen", text: $phrase, identifier: "recorder.hide.textField") { hideText() }
+                PageKey("Hide", tooltip: "Finds every place the words show (OCR on this Mac) and blurs each one while it shows; the blur follows a scroll",
+                        identifier: "recorder.hide.textButton") { hideText() }
                     .disabled(busy || phrase.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .buttonStyle(.genHoverPlain())
-                    .instantTooltip("Finds every place the words show (OCR on this Mac) and blurs each one while it shows; the blur follows a scroll")
-                    .accessibilityIdentifier("recorder.hide.textButton")
             }
-            Toggle("Leave fixed areas visible", isOn: $keepFixedAreas)
-                .toggleStyle(.checkbox)
-                .font(.system(size: 11.5))
+            SwitchRow("Leave fixed areas visible", isOn: $keepFixedAreas)
                 .instantTooltip("On: a header or bar that stays still while the page scrolls keeps the text. Leave it off when such an area can show a name or a number")
                 .accessibilityIdentifier("recorder.hide.keepFixed")
             SectionLabel(text: "Private data", value: hits.map { Plural.count($0.count, "hit") })

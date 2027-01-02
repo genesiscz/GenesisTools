@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import GenesisKitEditing
 import SwiftUI
 
 struct PreviewView: View {
@@ -135,10 +136,10 @@ private struct PreviewProblemView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 420)
             HStack(spacing: 8) {
-                GhostButton("Try again", symbol: "arrow.clockwise", tooltip: "Read the movie again and rebuild the preview",
-                            identifier: "recorder.preview.retry") { model.retryPreview() }
-                GhostButton("Show in Finder", symbol: "folder", tooltip: "Show the movie file in Finder",
-                            identifier: "recorder.preview.reveal") {
+                PageKey("Try again", symbol: "arrow.clockwise", tooltip: "Read the movie again and rebuild the preview",
+                        identifier: "recorder.preview.retry") { model.retryPreview() }
+                PageKey("Show in Finder", symbol: "folder", tooltip: "Show the movie file in Finder",
+                        identifier: "recorder.preview.reveal") {
                     PathOpener.reveal(model.project.source.video)
                 }
             }

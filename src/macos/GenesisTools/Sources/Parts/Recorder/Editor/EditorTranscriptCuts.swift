@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKitEditing
 import SwiftUI
 
 /// One transcript line as `tools recorder words` prints it: the words as the `cutWords` op splits, folds and times them
@@ -200,9 +201,9 @@ struct FillerCutRow: View {
             GenSegmentedTabs("Fillers", items: FillerLevel.allCases.map { .init($0, $0.title) }, selection: $level,
                              minSegmentWidth: 60, identifier: "recorder.captions.fillerLevel", fillsWidth: true)
                 .instantTooltip("Sounds: ehm, hm, um, uh. Sounds and words: also jako, jakože and like, which are real words too")
-            GhostButton(model.isCuttingTranscript ? "Cutting…" : "Cut fillers", symbol: "scissors",
-                        tooltip: "Cut every \(level == .sounds ? "filler sound" : "filler sound and word") of the transcript in one step; ⌘Z brings them back",
-                        fullWidth: true, identifier: "recorder.captions.cutFillers") { model.cutFillers() }
+            PageKey(model.isCuttingTranscript ? "Cutting…" : "Cut fillers", symbol: "scissors",
+                    tooltip: "Cut every \(level == .sounds ? "filler sound" : "filler sound and word") of the transcript in one step; ⌘Z brings them back",
+                    fullWidth: true, identifier: "recorder.captions.cutFillers") { model.cutFillers() }
                 .disabled(model.isCuttingTranscript)
         }
         .padding(.bottom, 4)

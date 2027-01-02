@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKitEditing
 import SwiftUI
 
 struct StyleInspector: View {
@@ -104,10 +105,10 @@ struct FrameValues: View {
             }
         }
         HStack(spacing: 8) {
-            GhostButton("Desktop picture", symbol: "photo", tooltip: "The picture of the main display's desktop",
-                        identifier: "recorder.style.desktopPicture") { model.useDesktopPicture() }
-            GhostButton("Choose an image…", symbol: "folder", tooltip: "A picture file for the frame's background",
-                        identifier: "recorder.style.chooseImage") { model.chooseBackgroundImage() }
+            PageKey("Desktop picture", symbol: "photo", tooltip: "The picture of the main display's desktop",
+                    identifier: "recorder.style.desktopPicture") { model.useDesktopPicture() }
+            PageKey("Choose an image…", symbol: "folder", tooltip: "A picture file for the frame's background",
+                    identifier: "recorder.style.chooseImage") { model.chooseBackgroundImage() }
         }
         if frame.background.kind == .image {
             // The picture in use, as a selected tile, so the swatches above read as "not chosen".

@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import GenesisKit
+import GenesisKitEditing
 import GenesisKitTestSupport
 import SwiftUI
 import Vision
@@ -1524,6 +1525,32 @@ final class RecorderEditTests: XCTestCase {
         found.setAccessibilityValue("misheard")
         XCTAssertEqual(text, "misheard", "the write reaches the binding, so Replace All can enable")
         XCTAssertEqual(found.accessibilityLabel(), "Find words", "VoiceOver reads its placeholder as its name")
+    }
+
+    // The box of a page is drawn around the same field, so an agent's write, the keys and the ring have to work there too.
+    func testTheFieldOfAPageSaysWhenItHasTheKeysAndTakesAnAccessibilityWrite() throws {
+        var text = "", typing: [Bool] = []
+        let host = NSHostingView(rootView: VStack {
+            PageField("Find words", text: Binding(get: { text }, set: { text = $0 }), identifier: "page")
+            AgentTextField("Plain", text: .constant(""), identifier: "plain", isPlain: true, onTyping: { typing.append($0) })
+        }.environment(\.editorSkin, .cutout))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 90), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        func field(_ id: String, in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.accessibilityIdentifier() == id { return field }
+            return view.subviews.lazy.compactMap { field(id, in: $0) }.first
+        }
+        let page = try XCTUnwrap(field("page", in: host)), plain = try XCTUnwrap(field("plain", in: host))
+        XCTAssertFalse(page.isBezeled, "the page draws the box")
+        page.setAccessibilityValue("misheard")
+        XCTAssertEqual(text, "misheard")
+        XCTAssertTrue(window.makeFirstResponder(plain))
+        XCTAssertEqual(typing, [true])
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(typing, [true, false])
     }
 
     // Regression test: deep test 2026-11-07 R2-RE4 — an agent's write into Find on Screen never searched, because the

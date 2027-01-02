@@ -1,4 +1,5 @@
 import AppKit
+import GenesisKitEditing
 import SwiftUI
 
 /// One click for a common destination: it sets every choice below (format, codec, size, subtitle file, chapters),
@@ -70,9 +71,9 @@ struct ExportIssues: View {
                          value: Plural.count(model.issues.count, "thing"))
             let fixable = model.issues.filter { $0.actionOps != nil }.count
             if fixable > 1 {
-                GhostButton("Fix all", symbol: "wand.and.stars",
-                            tooltip: "Run the \(fixable) fixes below in one step (⌘Z undoes them all)",
-                            identifier: "recorder.export.issue.fixAll") { model.fixAll() }
+                PageKey("Fix all", symbol: "wand.and.stars",
+                        tooltip: "Run the \(fixable) fixes below in one step (⌘Z undoes them all)",
+                        identifier: "recorder.export.issue.fixAll") { model.fixAll() }
             }
             ForEach(Array(model.issues.enumerated()), id: \.element.id) { index, issue in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -92,16 +93,16 @@ struct ExportIssues: View {
                         if shownAt != nil || removable || action != nil {
                             HStack(spacing: 6) {
                                 if let out = shownAt {
-                                    GhostButton("Show", symbol: "arrow.right.circle", tooltip: "Move the playhead there",
-                                                identifier: "recorder.export.issue.show.\(index + 1)") { model.seek(out) }
+                                    PageKey("Show", symbol: "arrow.right.circle", tooltip: "Move the playhead there",
+                                            identifier: "recorder.export.issue.show.\(index + 1)") { model.seek(out) }
                                 } else if removable {
-                                    GhostButton("Remove", symbol: "trash", tooltip: "Remove it: it never shows (⌘Z brings it back)",
-                                                identifier: "recorder.export.issue.remove.\(index + 1)") { model.remove(issue) }
+                                    PageKey("Remove", symbol: "trash", tooltip: "Remove it: it never shows (⌘Z brings it back)",
+                                            identifier: "recorder.export.issue.remove.\(index + 1)") { model.remove(issue) }
                                 }
                                 if let action {
-                                    GhostButton(action.label, symbol: action.label == "Remove" ? "trash" : "wand.and.stars",
-                                                tooltip: "\(issue.fix.map { "Runs \($0)" } ?? action.label) (⌘Z undoes it)",
-                                                identifier: "recorder.export.issue.action.\(index + 1)") { model.runAction(issue) }
+                                    PageKey(action.label, symbol: action.label == "Remove" ? "trash" : "wand.and.stars",
+                                            tooltip: "\(issue.fix.map { "Runs \($0)" } ?? action.label) (⌘Z undoes it)",
+                                            identifier: "recorder.export.issue.action.\(index + 1)") { model.runAction(issue) }
                                 }
                             }
                         }
@@ -202,14 +203,19 @@ struct ExportFormatValues: View {
                              minSegmentWidth: 110, identifier: "recorder.export.codec", fillsWidth: true)
         }
         if settings.format != .gif {
-            SectionLabel(text: "Size")
             // A size at or above the recording's own is the same as Source, so it is not offered.
             let side = EditRenderer.canvasSide(source: CGSize(width: model.project.source.width, height: model.project.source.height),
                                                aspect: model.project.frame?.aspect)
             let offered = heights.filter { $0 == 0 || CGFloat($0) < side || $0 == settings.maxHeight }
-            GenSegmentedTabs("Size", items: offered.map { .init($0, $0 == 0 ? "Source" : ($0 == 2160 ? "4K" : "\($0)p")) },
-                             selection: Binding(get: { settings.maxHeight }, set: { value in model.setExport { $0.maxHeight = value } }),
-                             minSegmentWidth: 36, identifier: "recorder.export.size", fillsWidth: true)
+            if offered.count > 1 {
+                SectionLabel(text: "Size")
+                GenSegmentedTabs("Size", items: offered.map { .init($0, $0 == 0 ? "Source" : ($0 == 2160 ? "4K" : "\($0)p")) },
+                                 selection: Binding(get: { settings.maxHeight }, set: { value in model.setExport { $0.maxHeight = value } }),
+                                 minSegmentWidth: 36, identifier: "recorder.export.size", fillsWidth: true)
+            } else {
+                // A small movie has no smaller size, and one key alone is no choice.
+                SectionLabel(text: "Size", value: "As recorded")
+            }
             // A fixed size (the exportSettings op) wins over Size and the presets, so it says so and can be cleared.
             if let fixed = settings.size, fixed.width != nil || fixed.height != nil {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -319,8 +325,8 @@ struct ExportRun: View {
                 Text(verbatim: "Exporting… \(Int(progress * 100))%").font(.system(size: 12).monospacedDigit()).foregroundStyle(RecorderPalette.dim)
                 Spacer()
                 if model.canCancelExport {
-                    GhostButton("Cancel", symbol: "xmark.circle", tooltip: "Stop the export; no file is written (Esc)",
-                                identifier: "recorder.export.cancel") { model.cancelExport() }
+                    PageKey("Cancel", symbol: "xmark.circle", tooltip: "Stop the export; no file is written (Esc)",
+                            identifier: "recorder.export.cancel") { model.cancelExport() }
                         .keyboardShortcut(.cancelAction)
                 }
             }
@@ -357,10 +363,7 @@ private struct ExportFileRow: View {
             IconButton(systemName: "folder", tooltip: "Show the folder in Finder", size: 12) {
                 PathOpener.finder(url.deletingLastPathComponent().path)
             }
-            Button("Change…") { model.chooseExportFile() }
-                .buttonStyle(.genHoverPlain())
-                .font(.system(size: 12, weight: .medium))
-                .accessibilityIdentifier("recorder.export.change")
+            PageKey("Change…", tooltip: "Another name or another folder", identifier: "recorder.export.change") { model.chooseExportFile() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Exports to \(url.path)")
