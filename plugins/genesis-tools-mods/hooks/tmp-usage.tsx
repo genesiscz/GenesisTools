@@ -509,10 +509,12 @@ export function noteTouched(e: ToolCallInput, trees: readonly string[], cwd: str
         return;
     }
 
-    const named = namedPaths(e, trees);
+    // The one it runs in too: `touch here.ts /other/worktree/new.ts` changes both.
+    const here = trees.filter((tree) => cwd === tree || cwd.startsWith(`${tree}/`));
 
-    for (const path of named.length > 0 ? named : trees.filter((tree) => cwd === tree || cwd.startsWith(`${tree}/`))) {
-        touchedAt.set(path, at);
+    for (const path of new Set([...namedPaths(e, trees), ...here])) {
+        // Calls of one turn can arrive here out of order: the newest touch stays.
+        touchedAt.set(path, Math.max(at, touchedAt.get(path) ?? 0));
     }
 }
 

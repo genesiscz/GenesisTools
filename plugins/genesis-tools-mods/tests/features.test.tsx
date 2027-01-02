@@ -444,6 +444,16 @@ test("session files: a worktree's status is as old as its size until a call of t
     // A call that names no worktree touches the one it runs in.
     noteTouched(call("Bash", { command: "bun run build" }), trees, "/work/other-wt/src");
     expect(statusMaxAge("/work/other-wt")).toBeLessThan(1000);
+
+    // A call that names another worktree can still write where it runs.
+    const pair = ["/work/here-wt", "/work/there-wt"];
+    const at = Date.now();
+    noteTouched(call("Bash", { command: "touch a.ts /work/there-wt/b.ts" }), pair, "/work/here-wt", at);
+    expect(statusMaxAge("/work/here-wt", at + 100)).toBe(100);
+    expect(statusMaxAge("/work/there-wt", at + 100)).toBe(100);
+    // An earlier call that finishes its notes later does not move the touch back.
+    noteTouched(call("Bash", { command: "bun run build" }), pair, "/work/here-wt", at - 60_000);
+    expect(statusMaxAge("/work/here-wt", at + 100)).toBe(100);
 });
 
 test("session files restore measured sizes, persist new sizes and pace known worktrees", async () => {
