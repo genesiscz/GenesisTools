@@ -37,6 +37,8 @@ const yesSchema = z.looseObject({
     via: z.string(),
     /** The one run of a "once". */
     takenBy: z.string().nullable(),
+    /** What a "once" was given for ({@link sendsKeyOf}). Absent: an older program saved it, and no run takes it. */
+    sends: z.string().optional(),
 });
 export type Yes = z.infer<typeof yesSchema>;
 
@@ -46,7 +48,7 @@ const useSchema = z.looseObject({
     /** Binds an agent and the background only. */
     no: z.looseObject({ at: z.string(), until: z.string().nullable() }).nullable(),
     /** Asked and not answered yet. */
-    open: z.looseObject({ request: z.string(), at: z.string() }).nullable(),
+    open: z.looseObject({ request: z.string(), at: z.string(), sends: z.string().optional() }).nullable(),
     /** When a person last took the answers back: a run that still holds an older yes stops there. */
     takenBackAt: z.string().optional(),
 });
@@ -146,10 +148,18 @@ export function stillHolds(entry: UseEntry | undefined, held: Yes, now: Date): b
     return !entry.takenBackAt || Date.parse(entry.takenBackAt) < Date.parse(held.givenAt);
 }
 
-export function stateOf(file: ConsentFile, tool: string, use: string, now: Date): UseState {
+/** A "once" is for what its question showed; a yes with a length is for the whole use. */
+export function isFor(yes: Yes, sends: string): boolean {
+    return yes.howLong !== "once" || yes.sends === sends;
+}
+
+/** With `sends`, a "once" that was given for something else is passed over, as if nobody had given it. */
+export function stateOf(file: ConsentFile, tool: string, use: string, now: Date, sends?: string): UseState {
     const entry = file.tools[tool]?.uses[use];
-    if (entry?.yes && isLive(entry.yes, now)) {
-        return { kind: "yes", yes: entry.yes };
+    const yes = entry?.yes ?? null;
+    const isOver = yes !== null && !isLive(yes, now);
+    if (yes && !isOver && (sends === undefined || isFor(yes, sends))) {
+        return { kind: "yes", yes };
     }
 
     if (entry?.no?.until && Date.parse(entry.no.until) > now.getTime()) {
@@ -160,7 +170,7 @@ export function stateOf(file: ConsentFile, tool: string, use: string, now: Date)
         return { kind: "open", request: entry.open.request, at: entry.open.at };
     }
 
-    return { kind: "none", over: Boolean(entry?.yes) };
+    return { kind: "none", over: isOver };
 }
 
 export { endOf };
@@ -208,7 +218,8 @@ function useEntry(file: ConsentFile, use: AiUse): UseEntry {
     return tool.uses[use.use];
 }
 
-export async function saveOpen(use: AiUse, request: string): Promise<void> {
+/** `sends`: what the question shows, for a "once" that answers it. */
+export async function saveOpen(use: AiUse, request: string, sends?: string): Promise<void> {
     await change((file) => {
         const entry = useEntry(file, use);
         // The answer to a question that is replaced no longer counts, so its text goes.
@@ -216,7 +227,7 @@ export async function saveOpen(use: AiUse, request: string): Promise<void> {
             removeSendsFile(sendsPathOf(entry.open.request));
         }
 
-        entry.open = { request, at: new Date().toISOString() };
+        entry.open = { request, at: new Date().toISOString(), ...(sends ? { sends } : {}) };
     });
 }
 
@@ -247,6 +258,7 @@ export async function saveAnswer(
         }
 
         const now = new Date();
+        const shown = entry.open?.sends;
         entry.open = null;
         if ("no" in answer) {
             entry.no = { at: now.toISOString(), until: answer.no.until };
@@ -269,6 +281,7 @@ export async function saveAnswer(
             capUsd,
             via,
             takenBy: null,
+            ...(howLong === "once" && shown ? { sends: shown } : {}),
         };
         entry.yes = yes;
         entry.no = null;

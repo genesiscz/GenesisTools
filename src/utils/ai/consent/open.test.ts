@@ -19,9 +19,9 @@ import type { NotificationEvent } from "@genesiscz/utils/notifications/types";
 import { APICallError } from "ai";
 import { clockTime, consentNotice } from "./notice";
 import { type AiUseDeps, AiUseStopped, openAiUse } from "./open";
-import { removeSendsFile, sendsFolder, sweepSendsFiles, writeSendsFile } from "./sends-file";
+import { removeSendsFile, sendsFolder, sendsKeyOf, sweepSendsFiles, writeSendsFile } from "./sends-file";
 import { startedHere } from "./started-here";
-import { readConsent, saveAnswer, saveOpen, setPool, takeBack } from "./store";
+import { consentPath, readConsent, saveAnswer, saveOpen, setPool, takeBack } from "./store";
 import type { AiUse, Asker, ConsentAsk, ConsentRequest, ModelChoice, StartedBy } from "./types";
 
 let home: string;
@@ -149,6 +149,12 @@ const asking = (asker: Asker, extra: Partial<ConsentAsk> = {}): ConsentAsk => ({
     ...extra,
 });
 
+/** A "just this once" that answers a question of `asking`, which its run did not wait for. */
+async function saveOnce(accounts: string[], capUsd: number | null = null): Promise<void> {
+    await saveOpen(use, "asked-before", sendsKeyOf(asking("person")));
+    await saveAnswer(use, { yes: { accounts, howLong: "once", capUsd, via: "dialog" } }, "asked-before");
+}
+
 /** What the shared core does for a call: one row in the log with the run's tag. */
 async function spend(resolved: ResolvedBinding, tag: UsageTag, costUsd = 0.01): Promise<string> {
     await recordUsage({
@@ -210,6 +216,60 @@ describe("asking before the first bind", () => {
         });
         const session = await openAiUse(asking("agent"), { deps: w.deps });
         expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("personal");
+        expect(w.asked).toHaveLength(1);
+    });
+
+    const lateOnce = (w: World, question: number) =>
+        w.journal.settle(w.asked[question].request.id, "done", null, {
+            via: "app-window",
+            picked: ["acc_work"],
+            remember: "once",
+        });
+    const text = (words: string | { later: string }) => ({ sends: { sources: [], text: words } });
+
+    test("a late 'just this once' goes only to a run that sends the text it was given for", async () => {
+        const w = world();
+        const run = (words: string) => openAiUse(asking("agent", text(words)), { deps: w.deps });
+        await stopOf(run("Text A."));
+        await lateOnce(w, 0);
+
+        expect((await stopOf(run("Text B."))).code).toBe("waiting");
+        expect((await stopOf(run("Text B."))).code).toBe("waiting");
+        expect(w.asked.map((asked) => asked.request.why.kind)).toEqual(["first", "first"]);
+        expect(w.log).toEqual(["ask", "ask"]);
+
+        const session = await run("Text A.");
+        expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("work");
+        expect(readFileSync(consentPath(), "utf8")).not.toContain("Text A.");
+    });
+
+    test("a question without a text yet is told apart by the case at hand", async () => {
+        const w = world();
+        const later = text({ later: "The text is written when the video is read." });
+        const run = (purpose: string) => openAiUse(asking("agent", { ...later, purpose }), { deps: w.deps });
+        await stopOf(run("It measures the first video."));
+        await lateOnce(w, 0);
+        expect((await stopOf(run("It measures the second video."))).code).toBe("waiting");
+        await run("It measures the first video.");
+        expect(w.asked).toHaveLength(2);
+    });
+
+    test("a 'just this once' that an older program saved without its text is asked again", async () => {
+        const w = world();
+        await saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "once", capUsd: null, via: "dialog" } });
+        expect((await stopOf(openAiUse(asking("agent"), { deps: w.deps }))).code).toBe("waiting");
+        expect(w.log).toEqual(["ask"]);
+    });
+
+    test("a late yes with a length is for every text", async () => {
+        const w = world();
+        await stopOf(openAiUse(asking("agent", text("Text A.")), { deps: w.deps }));
+        await w.journal.settle(w.asked[0].request.id, "done", null, {
+            via: "app-window",
+            picked: ["acc_work"],
+            remember: "7d",
+        });
+        await openAiUse(asking("agent", text("Text B.")), { deps: w.deps });
         expect(w.asked).toHaveLength(1);
     });
 
@@ -655,12 +715,10 @@ describe("accounts in turn", () => {
 
     test("a spent money cap leaves the newer yes of another run", async () => {
         const w = world([entry("api", "anthropic"), entry("work")]);
-        const once = (account: string, capUsd: number | null) =>
-            saveAnswer(use, { yes: { accounts: [account], howLong: "once", capUsd, via: "dialog" } });
-        await once("acc_api", 1);
+        await saveOnce(["acc_api"], 1);
         const paid = await openAiUse(asking("background"), { deps: w.deps });
         await paid.call((resolved, tag) => spend(resolved, tag, 0.99));
-        await once("acc_work", null);
+        await saveOnce(["acc_work"]);
         const other = await openAiUse(asking("background"), { deps: w.deps });
         expect((await stopOf(paid.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
         await other.call((resolved, tag) => spend(resolved, tag));
@@ -684,18 +742,16 @@ describe("a yes that ends while the session is open", () => {
 
     test("two runs with a yes for one run each work side by side, and a take back stops both", async () => {
         const w = world();
-        const once = () =>
-            saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "once", capUsd: null, via: "dialog" } });
-        await once();
+        await saveOnce(["acc_work"]);
         const first = await openAiUse(asking("background"), { deps: w.deps });
-        await once();
+        await saveOnce(["acc_work"]);
         const second = await openAiUse(asking("background"), { deps: w.deps });
         await first.call((resolved, tag) => spend(resolved, tag));
         await second.call((resolved, tag) => spend(resolved, tag));
         expect(w.log).toEqual(["bind work", "bind work"]);
 
         await takeBack("clips");
-        await once();
+        await saveOnce(["acc_work"]);
         const third = await openAiUse(asking("background"), { deps: w.deps });
         expect((await stopOf(first.call((resolved, tag) => spend(resolved, tag)))).code).toBe("waiting");
         await third.call((resolved, tag) => spend(resolved, tag));
