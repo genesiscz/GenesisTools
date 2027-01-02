@@ -52,7 +52,13 @@ const bestStart = (lines: string[], needle: string[]): number => {
     for (const [index, line] of lines.entries()) {
         const key = line.trim();
         if (key.length > 3) {
-            places.set(key, [...(places.get(key) ?? []), index]);
+            const at = places.get(key);
+            if (at === undefined) {
+                places.set(key, [index]);
+            } else if (at.length <= 5) {
+                // A line that stands more often than that casts no vote, so no more positions are kept.
+                at.push(index);
+            }
         }
     }
 
@@ -110,14 +116,13 @@ export const nearestText = (content: string, needle: string): { line: number; te
         return null;
     }
 
-    const present = new Set(wanted);
     const window = lines
         .slice(start, start + Math.max(wanted.length, 1) + (wanted.length > 1 ? 1 : 2))
         .map((line, index) => ({
             line,
             number: start + index + 1,
             // What follows the needle is there for the eye, and no difference.
-            differs: index < wanted.length && line.trim() !== "" && !present.has(line),
+            differs: index < wanted.length && line.trim() !== "" && line !== wanted[index],
         }));
     // A long needle: only the lines around the first difference are news.
     const first = Math.max(0, window.findIndex(({ differs }) => differs) - 2);

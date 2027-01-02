@@ -52,6 +52,22 @@ describe("a find that differs in white space only", () => {
         }
     });
 
+    test("operators, strings around the find and the end of a line comment keep their white space", () => {
+        expect(edit("const n = a++ + b;\n", { find: "const n = a + ++b;", replace: "x" }).status).toBe("MISS");
+        expect(edit('const v = "hello  world";\n', { find: "hello world", replace: "x" }).status).toBe("MISS");
+        expect(edit("run(`a\n   b`);\n", { find: "a\n b", replace: "x" }).status).toBe("MISS");
+        expect(edit("go(); // see\nstop();\n", { find: "// see stop();", replace: "x" }).status).toBe("MISS");
+        expect(edit('Use "a  b" here.\n', { find: 'Use "a b" here.', replace: "x" }, "/repo/a.md").status).toBe("MISS");
+        expect(edit('Say "a\nb" now.\n', { find: 'Say "a b" now.', replace: "x" }, "/repo/a.md").status).toBe("OK");
+        expect(edit("/**\n     * a\n     */\n", { find: "/**\n * a\n */", replace: "x" }).status).toBe("OK");
+        expect(edit('let s = "a  b"\n', { find: "a b", replace: "x" }, "/repo/a.swift").status).toBe("MISS");
+    });
+
+    test("a re-run in a file with CR LF is said, not written as a change", () => {
+        const result = edit("f(a,\r\n  b);\r\n", { find: "f( a,b );", replace: "f(a,\n  b);" });
+        expect(result.status).toBe("MISS");
+    });
+
     test("only a plain edit of one place is loose: a count, an optional op and a re-run are not", () => {
         expect(edit("f(a,\n  b);\n", { find: "f(a, b);", replace: "x", count: "all" }).status).toBe("MISS");
         expect(edit("f(a,\n  b);\n", { find: "f(a, b);", replace: "x", optional: true }).status).toBe("SKIP");
@@ -60,6 +76,14 @@ describe("a find that differs in white space only", () => {
 });
 
 describe("a refusal shows what stands there", () => {
+    test("lines in the wrong order are marked, and a line repeated in a big file costs no quadratic copy", () => {
+        const { reason } = edit("const a = 1;\nconst b = 2;\n", { find: "const b = 2;\nconst a = 1;", replace: "x" });
+        expect(reason).toContain("> 1| const a = 1;\n> 2| const b = 2;");
+        const started = performance.now();
+        edit("same line here\n".repeat(29_000), { find: "not in the file\nsame line here", replace: "x" });
+        expect(performance.now() - started).toBeLessThan(1500);
+    });
+
     const CODE = [
         "function parseRow(line) {",
         "    const end = rest.search(/[;}]/);",

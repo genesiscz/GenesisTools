@@ -313,6 +313,88 @@ describe("a section of a Markdown file", () => {
     });
 });
 
+describe("a name and its parts are read with their context", () => {
+    test("a comment or a string that holds a delimiter moves nothing", () => {
+        const text = "// `\nconst message = `first\n    keep\n`;";
+        const after = swapped("function f() {\n    old();\n}\n", { symbol: "f", part: "body", replace: text });
+        expect(after).toBe("function f() {\n    // `\n    const message = `first\n    keep\n`;\n}\n");
+        const swift = swapped(
+            "func parseRow(line: String) {\n}\n",
+            {
+                symbol: "parseRow",
+                part: "params",
+                replace: '(line: String = ")")',
+            },
+            "/repo/a.swift"
+        );
+        expect(swift).toContain('func parseRow(line: String = ")") {');
+    });
+
+    test("params are the parentheses of the function, not the ones around it", () => {
+        const op = { symbol: "inc", part: "params" } as const;
+        expect(put("const inc = (x => x + 1);\n", { ...op, replace: "y", was: "x" }).result.status).toBe("MISS");
+        expect(showPlace("const inc = ((x) => x + 1);\n", op, "/repo/a.ts").text).toBe("x");
+    });
+
+    test("a protocol requirement and its default are two declarations, not one range", () => {
+        const swift = "protocol P {\n    func load()\n}\n\nextension P {\n    func load() {\n    }\n}\n";
+        expect(() => showPlace(swift, { symbol: "load" }, "/repo/a.swift")).toThrow("load is declared 2 times");
+        expect(showPlace(swift, { symbol: "load", atLine: 6, part: "whole" }, "/repo/a.swift").lines).toBe("6-7");
+        const overloads = "function g(a: string): void;\nfunction g(a: number): void;\nfunction g(a: unknown) {}\n";
+        expect(showPlace(overloads, { symbol: "g" }, "/repo/a.ts").lines).toBe("1-3");
+    });
+
+    test("a Swift same-type constraint is no initializer", () => {
+        const swift = "extension Box where Item == Double {\n    func sum() {\n    }\n}\n";
+        expect(showPlace(swift, { symbol: "Box.sum", part: "body" }, "/repo/a.swift").name).toBe("Box.sum");
+    });
+
+    test("the proof may be a text that looks like a token, and a whole file with a line that picks one of two", () => {
+        const md = "## A\n\n12345678\n";
+        expect(
+            put(md, { heading: "## A", part: "body", replace: "9", was: "12345678" }, "/repo/a.md").result.status
+        ).toBe("OK");
+        const swift =
+            "struct A {\n    func go() {\n        a()\n    }\n}\nstruct B {\n    func go() {\n        b()\n    }\n}\n";
+        const result = put(
+            swift,
+            { symbol: "go", atLine: 7, part: "body", replace: "c()", was: swift },
+            "/repo/a.swift"
+        );
+        expect([result.result.status, result.result.reason]).toEqual(["OK", undefined]);
+    });
+
+    test("a property of an object literal gets its comma on the side that has none", () => {
+        const api =
+            "const api = {\n    one() {\n        return 1;\n    },\n    two() {\n        return 2;\n    }\n};\n";
+        const added = "extra() {\n    return 0;\n}";
+        const cases = [
+            put(api, { symbol: "api.one", after: added }),
+            put(api, { symbol: "api.two", after: `${added} // last` }),
+            put(api, { symbol: "api.two", before: `${added} // first` }),
+        ];
+        for (const { content, result } of cases) {
+            expect(result.status).toBe("OK");
+            expect(content).not.toMatch(/\}\s*\n\s*(?:extra|two)\(\)/);
+            expect(new Bun.Transpiler({ loader: "ts" }).transformSync(content)).toContain("extra()");
+        }
+    });
+
+    test("four columns in front of a Markdown text are a code block and stay", () => {
+        const md = "## A\n\nold\n";
+        const replaced = put(md, { heading: "## A", part: "body", replace: "    example()", was: "old" }, "/repo/a.md");
+        expect(replaced.content).toBe("## A\n\n    example()\n");
+        expect(put(md, { heading: "## A", append: "    more()" }, "/repo/a.md").content).toContain("\n\n    more()");
+    });
+
+    test("an empty heading ends a section, and an indented comment mark starts no comment", () => {
+        const empty = "# A\none\n#\ntwo\n";
+        expect(showPlace(empty, { heading: "A" }, "/repo/a.md").text).toBe("# A\none");
+        const indented = "# A\n\n    <!--\n\n# B\ntwo\n";
+        expect(showPlace(indented, { heading: "B" }, "/repo/a.md").text).toBe("# B\ntwo");
+    });
+});
+
 describe("a refused batch is repaired in one part", () => {
     let dir = "";
     beforeAll(() => {

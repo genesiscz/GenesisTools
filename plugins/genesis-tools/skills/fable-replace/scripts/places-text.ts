@@ -4,11 +4,23 @@
  */
 
 import { createHash } from "node:crypto";
+import { literalSpans } from "./lexical";
 
 export const indentOf = (line: string): string => /^[ \t]*/.exec(line)?.[0] ?? "";
 
 /** Whether each line starts inside a string that spans lines: its spaces are content, and no shift may touch them. */
-const insideString = (lines: string[]): boolean[] => {
+const insideString = (lines: string[], file: string | undefined): boolean[] => {
+    const spans = file === undefined ? null : literalSpans(lines.join("\n"), file);
+    if (spans !== null) {
+        let offset = 0;
+        return lines.map((line) => {
+            const newline = offset - 1;
+            offset += line.length + 1;
+            return spans.some((one) => one.kind === "string" && one.start <= newline && newline < one.end);
+        });
+    }
+
+    // No scanner for this language: a count of the delimiters that may span lines.
     let ticks = 0;
     let triples = 0;
     return lines.map((line) => {
@@ -19,13 +31,13 @@ const insideString = (lines: string[]): boolean[] => {
     });
 };
 
-const shift = (text: string, from: string, to: string): string => {
+const shift = (text: string, from: string, to: string, file?: string): string => {
     if (from === to) {
         return text;
     }
 
     const lines = text.split("\n");
-    const inside = insideString(lines);
+    const inside = insideString(lines, file);
     return lines
         .map((line, index) =>
             inside[index] || line.trim() === "" || !line.startsWith(from) ? line : `${to}${line.slice(from.length)}`
@@ -34,16 +46,33 @@ const shift = (text: string, from: string, to: string): string => {
 };
 
 /** `text` with its least indented line at `indent`; line ends as LF, without empty lines around it. */
-export const fitTo = (text: string, indent: string): string => {
+export const fitTo = (text: string, indent: string, file?: string): string => {
     const lines = text
         .replace(/\r\n/g, "\n")
         .replace(/^(?:[ \t]*\n)+/, "")
         .replace(/\s+$/, "")
         .split("\n");
-    const inside = insideString(lines);
+    const inside = insideString(lines, file);
     const depths = lines.flatMap((line, index) => (line.trim() === "" || inside[index] ? [] : [indentOf(line)]));
     const least = depths.reduce((min, one) => (one.length < min.length ? one : min), depths[0] ?? "");
-    return shift(lines.join("\n"), least, indent);
+    return shift(lines.join("\n"), least, indent, file);
+};
+
+/**
+ * A new text of a Markdown section. Four columns or more in front of every line make a code block, so they stay. A common
+ * indentation of a heading is the caller's habit and goes, as does one of fewer columns.
+ */
+export const fitSection = (text: string): string => {
+    const body = text
+        .replace(/\r\n/g, "\n")
+        .replace(/^(?:[ \t]*\n)+/, "")
+        .replace(/\s+$/, "");
+    const depths = body
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => indentOf(line).replace(/\t/g, "    ").length);
+    const dedented = fitTo(body, "");
+    return depths.length > 0 && Math.min(...depths) >= 4 && !/^#{1,6}(?:[ \t]|$)/m.test(dedented) ? body : dedented;
 };
 
 /** `text` was written for a place at `from` and goes to one at `to`. */

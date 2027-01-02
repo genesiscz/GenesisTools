@@ -35,7 +35,7 @@ const headingsOf = (lines: string[]): Heading[] => {
             continue;
         }
 
-        if (comment || /^\s*<!--/.test(line)) {
+        if (comment || /^ {0,3}<!--/.test(line)) {
             comment = !line.includes("-->");
             continue;
         }
@@ -45,9 +45,9 @@ const headingsOf = (lines: string[]): Heading[] => {
             continue;
         }
 
-        const found = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*\r?$/.exec(line);
+        const found = /^ {0,3}(#{1,6})(?:[ \t]+(.*?)(?:[ \t]+#+)?)?[ \t]*\r?$/.exec(line);
         if (found !== null) {
-            headings.push({ line: index, level: found[1].length, title: found[2].trim() });
+            headings.push({ line: index, level: found[1].length, title: (found[2] ?? "").trim() });
         }
     }
 

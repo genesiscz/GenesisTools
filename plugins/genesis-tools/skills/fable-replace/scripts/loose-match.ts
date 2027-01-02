@@ -2,17 +2,22 @@
  * fable-replace — A NEEDLE THAT DIFFERS ONLY IN WHITE SPACE. A formatter breaks or joins a line after an edit, and the next
  * batch is refused although its text is right. When the exact text is not there and exactly one place holds the same
  * tokens, that place is taken, and the run says so with a warning. Where white space carries meaning the needle stays exact:
- * in Python, YAML and Make files, and inside of quotes.
+ * in Python, YAML and Make files, inside of strings and quotes, and where a line end closes a line comment.
  */
 
 import * as path from "node:path";
 import { dominantEol } from "./internal";
+import { type LiteralSpan, literalSpans } from "./lexical";
 import { indentOf, reindent } from "./places-text";
 
 const EXACT_FILE = /\.(?:py|pyi|pyx|ya?ml|mk|haml|pug|sass|styl|coffee|nim|diff|patch|tsv|csv|feature)$/i;
 const EXACT_NAME = /^(?:GNU)?makefile$/i;
 const PROSE = /\.(?:md|mdx|markdown|mdc|txt)$/i;
-const TOKENS = /[\p{L}\p{N}_$]+|\S/gu;
+/** A word, an operator of several characters, or one character: `a++ + b` is not `a + ++b`. */
+const TOKENS =
+    /[\p{L}\p{N}_$]+|>>>=|===|!==|\*\*=|<<=|>>=|&&=|\|\|=|\?\?=|\.\.\.|\.\.<|<=>|>>>|\+\+|--|->|=>|==|!=|<=|>=|&&|\|\||\?\?|\?\.|\?:|\+=|-=|\*=|\/=|%=|&=|\|=|\^=|<<|>>|\*\*|::|:=|\/\/|\/\*|\*\/|\S/gu;
+/** A quotation in prose may break over lines, but not over an empty one. */
+const PROSE_QUOTED = /"(?:[^"\n]|\n(?![ \t]*\n))*"|`(?:[^`\n]|\n(?![ \t]*\n))*`/g;
 const QUOTED = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
 
 export interface LooseMatch {
@@ -26,6 +31,63 @@ export interface LooseMatch {
 
 const same = (a: string[] | null, b: string[] | null): boolean =>
     (a ?? []).length === (b ?? []).length && (a ?? []).every((one, index) => one === b?.[index]);
+
+/** What stands between the quotes of each match. */
+const between = (text: string, pattern: RegExp): LiteralSpan[] =>
+    [...text.matchAll(pattern)].map((match) => ({
+        start: match.index + 1,
+        end: match.index + match[0].length - 1,
+        kind: "string",
+    }));
+
+/**
+ * Whether a place where the white space differs means something else there. The two lists hold where each character of the
+ * needle stands in the file and in the find.
+ */
+const meansSpace = ({
+    content,
+    find,
+    file,
+    inFile,
+    inFind,
+}: {
+    content: string;
+    find: string;
+    file: string;
+    inFile: number[];
+    inFind: number[];
+}): boolean => {
+    const prose = PROSE.test(file);
+    const spans = prose ? between(content, PROSE_QUOTED) : (literalSpans(content, file) ?? between(content, QUOTED));
+    for (let index = 1; index < inFile.length; index++) {
+        const a = inFile[index - 1];
+        const b = inFile[index];
+        const was = content.slice(a + 1, b);
+        const said = find.slice(inFind[index - 1] + 1, inFind[index]);
+        if (was === said) {
+            continue;
+        }
+
+        const lineEnd = was.includes("\n") !== said.includes("\n");
+        // Prose is reflowed, so a line end for a space inside of a quotation is no change of it.
+        if (prose && (was.includes("\n") || said.includes("\n"))) {
+            continue;
+        }
+
+        if (!prose && content[a] === content[b] && /["'`]/.test(content[a])) {
+            return true;
+        }
+
+        const touches = (span: LiteralSpan): boolean => span.start <= b && a + 1 <= span.end;
+        if (
+            spans.some((span) => touches(span) && (span.kind === "string" || (span.kind === "line-comment" && lineEnd)))
+        ) {
+            return true;
+        }
+    }
+
+    return false;
+};
 
 /** The text without its white space, and where each of its characters stands. */
 const squash = (text: string): { text: string; at: number[] } => {
@@ -56,7 +118,8 @@ export const looseMatch = ({
         return null;
     }
 
-    const needle = squash(find).text;
+    const wanted = squash(find);
+    const needle = wanted.text;
     const all = squash(content);
     const hit = needle === "" ? -1 : all.text.indexOf(needle);
     if (hit === -1 || all.text.indexOf(needle, hit + 1) !== -1) {
@@ -66,10 +129,11 @@ export const looseMatch = ({
     let from = all.at[hit];
     let to = all.at[hit + needle.length - 1] + 1;
     const found = content.slice(from, to);
-    // "a b" is not "ab", and what stands in quotes is a value.
+    // "a b" is not "ab", and what stands in quotes is a value, also when the quotes are outside of the find.
     if (
         !same(found.match(TOKENS), find.match(TOKENS)) ||
-        (!PROSE.test(file) && !same(found.match(QUOTED), find.match(QUOTED)))
+        (!PROSE.test(file) && !same(found.match(QUOTED), find.match(QUOTED))) ||
+        meansSpace({ content, find, file, inFile: all.at.slice(hit, hit + needle.length), inFind: wanted.at })
     ) {
         return null;
     }
@@ -84,7 +148,7 @@ export const looseMatch = ({
 
     if (lead !== "" && before.trim() === "") {
         from = lineStart;
-        text = reindent(text, lead, before);
+        text = reindent(text, lead, before, file);
     } else if (lead !== "") {
         // In the middle of a line the spaces in front are no indentation: the new text goes without them too.
         if (!text.startsWith(lead)) {
@@ -95,7 +159,12 @@ export const looseMatch = ({
     } else if (find.includes("\n")) {
         // The needle starts in its line, so its later lines show how deep the caller believed it to be.
         const inner = find.split("\n").at(-1) ?? "";
-        text = reindent(text, indentOf(inner), indentOf(content.slice(content.lastIndexOf("\n", to - 1) + 1, to)));
+        text = reindent(
+            text,
+            indentOf(inner),
+            indentOf(content.slice(content.lastIndexOf("\n", to - 1) + 1, to)),
+            file
+        );
     }
 
     if (/\n\s*$/.test(find)) {
@@ -108,7 +177,8 @@ export const looseMatch = ({
     }
 
     // The text is there already in the form that is asked for: a re-run, and the caller should hear that.
-    if (content.slice(from, to) === text) {
+    const written = text.replace(/\n/g, dominantEol(content));
+    if (content.slice(from, to) === written) {
         return null;
     }
 
@@ -116,7 +186,7 @@ export const looseMatch = ({
     return {
         from,
         to,
-        text: text.replace(/\n/g, dominantEol(content)),
+        text: written,
         lines: [lineOf(all.at[hit]), lineOf(all.at[hit + needle.length - 1])],
     };
 };

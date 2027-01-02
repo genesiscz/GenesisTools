@@ -5,7 +5,6 @@
  */
 
 import type * as TS from "typescript";
-import { maskNonCode } from "./move-imports-ts";
 import type { NamedDeclaration } from "./places-code";
 
 const scriptKind = (ts: typeof TS, file: string): TS.ScriptKind => {
@@ -18,7 +17,6 @@ const scriptKind = (ts: typeof TS, file: string): TS.ScriptKind => {
 
 export const tsDeclarations = (ts: typeof TS, text: string, file: string): NamedDeclaration[] => {
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
-    const masked = maskNonCode(text);
     const found: NamedDeclaration[] = [];
     const trimmed = (end: number): number => text.slice(0, end).trimEnd().length;
 
@@ -32,9 +30,11 @@ export const tsDeclarations = (ts: typeof TS, text: string, file: string): Named
     };
 
     const paramsOf = (fn: TS.SignatureDeclaration): NamedDeclaration["params"] => {
-        const from = fn.parameters.pos;
-        const to = masked.indexOf(")", fn.parameters.end);
-        return text[from - 1] === "(" && to !== -1 ? { from, to } : undefined;
+        // The parentheses of the function itself. In `(x => x + 1)` the ones around it are not its parameter list.
+        const children = fn.getChildren(source);
+        const open = children.find((child) => child.kind === ts.SyntaxKind.OpenParenToken);
+        const close = children.find((child) => child.kind === ts.SyntaxKind.CloseParenToken);
+        return open === undefined || close === undefined ? undefined : { from: open.end, to: close.getStart(source) };
     };
 
     const push = (
@@ -124,9 +124,11 @@ export const tsDeclarations = (ts: typeof TS, text: string, file: string): Named
 
             if (ts.isMethodDeclaration(property)) {
                 push(property, { name, scope, kind: "method", fn: property });
+                found[found.length - 1].listed = true;
             } else if (ts.isPropertyAssignment(property)) {
                 const fn = functionOf(property.initializer);
                 const path = push(property, { name, scope, kind: "property", fn }, property.name.end);
+                found[found.length - 1].listed = true;
                 visitObject(property.initializer, path);
             }
         }

@@ -5,6 +5,7 @@
  */
 
 import * as path from "node:path";
+import { codeMask } from "./lexical";
 import { attributesStart, blockEnd, docCommentStart } from "./move-blocks";
 import { maskPhp } from "./move-imports-php";
 import { importLanguage } from "./move-imports-shared";
@@ -28,6 +29,8 @@ export interface NamedDeclaration {
     params?: { from: number; to: number };
     body?: { from: number; to: number; expression: boolean };
     end: number;
+    /** A property of an object literal: a comma stands between it and its neighbour. */
+    listed?: boolean;
 }
 
 const SWIFT_DECLARATION = new RegExp(
@@ -59,7 +62,10 @@ const bodyOpen = (masked: string, from: number, isNext: (line: string) => boolea
             depth -= 1;
         } else if (depth === 0 && char === "{") {
             return at;
-        } else if (depth === 0 && (char === "}" || char === ";" || char === "=")) {
+        } else if (depth === 0 && (char === "}" || char === ";")) {
+            return -1;
+        } else if (depth === 0 && char === "=" && masked[at - 1] !== "=" && masked[at + 1] !== "=") {
+            // The `==` of a Swift same-type constraint is no initializer.
             return -1;
         } else if (depth === 0 && char === "\n") {
             const end = masked.indexOf("\n", at + 1);
@@ -207,7 +213,13 @@ export const findDeclaration = ({
     // the first of them, and nothing may come between them.
     let first = hits[0];
     const bodies = hits.filter((one) => one.body !== undefined);
-    if (hits.length > 1 && bodies.length === 1 && new Set(hits.map((one) => one.path)).size === 1) {
+    const masked = codeMask(text, file) ?? text;
+    /** Only comments, `;` and attributes between them: one container, and nothing else in the range. */
+    const together = hits.every(
+        (one, index) =>
+            index === 0 || /^(?:[\s;]|@[\w.]+(?:\([^)]*\))?)*$/.test(masked.slice(hits[index - 1].end, one.outer))
+    );
+    if (hits.length > 1 && bodies.length === 1 && together && new Set(hits.map((one) => one.path)).size === 1) {
         hits = bodies;
     } else {
         first = hits[0];
@@ -261,7 +273,14 @@ export const findDeclaration = ({
         parts.whole = { from: lineStart(docLine), to: hit.end, indent, mode: "lines" };
     }
 
-    return { name: hit.path, kind: hit.kind, line, lastLine: lineOf(hit.end), parts };
+    return {
+        name: hit.path,
+        kind: hit.kind,
+        line,
+        lastLine: lineOf(hit.end),
+        parts,
+        ...(hit.listed === true ? { listed: true } : {}),
+    };
 };
 
 const blockRange = (text: string, { from, to }: { from: number; to: number }, indent: string): PartRange => {

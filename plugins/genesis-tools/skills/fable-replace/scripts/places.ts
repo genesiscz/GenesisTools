@@ -17,9 +17,10 @@
 
 import * as path from "node:path";
 import { opDesc } from "./internal";
+import { codeMask } from "./lexical";
 import { findDeclaration } from "./places-code";
 import { findSection } from "./places-headings";
-import { changedLines, countLines, fitTo, settled, tokenOf } from "./places-text";
+import { changedLines, countLines, fitSection, fitTo, settled, tokenOf } from "./places-text";
 import type { AppliedOp, PlaceOp, PlacePart } from "./types";
 
 /** How a new text is written into a part. */
@@ -44,6 +45,8 @@ export interface FoundPlace {
     line: number;
     lastLine: number;
     parts: Partial<Record<PlacePart, PartRange>>;
+    /** A property of an object literal: a comma stands between it and its neighbour. */
+    listed?: boolean;
 }
 
 const MARKDOWN = /\.(?:md|mdx|markdown|mdc)$/i;
@@ -123,23 +126,29 @@ const guard = (
         return `a replace by name needs was, the proof that you know what stands in ${what} now. ${current}`;
     }
 
+    // The text itself is a proof, also one that looks like a token.
+    if (settled(op.was) === settled(now)) {
+        return null;
+    }
+
     if (TOKEN.test(op.was)) {
         return token.startsWith(op.was.toLowerCase().slice(0, 8))
             ? null
             : `${what} is not the text that was "${op.was}" stands for: somebody changed it. ${current}`;
     }
 
-    if (settled(op.was) === settled(now)) {
-        return null;
-    }
-
     let then = op.was;
-    try {
-        const place = findPlace(op.was, { ...op, atLine: undefined }, file);
-        const range = partOf(place, part);
-        then = op.was.slice(range.from, range.to);
-    } catch {
-        // Not a whole file that holds the name: then it is the text of the part itself, and it differs.
+    // A whole file as the caller read it. The line may have moved, so the name alone is tried first, then the line that
+    // picks one of several declarations.
+    for (const atLine of [undefined, op.atLine]) {
+        try {
+            const place = findPlace(op.was, { ...op, atLine }, file);
+            const range = partOf(place, part);
+            then = op.was.slice(range.from, range.to);
+            break;
+        } catch {
+            // Not a whole file that holds the name: then it is the text of the part itself, and it differs.
+        }
     }
 
     if (settled(then) === settled(now)) {
@@ -149,15 +158,17 @@ const guard = (
     return `${what} changed after you read it (- as you read it, + now):\n${changedLines(then, now)}\nKeep that change in your new text, then send was: "${token}"`;
 };
 
-const unwrapped = (text: string, open: string, close: string): string => {
+const unwrapped = (text: string, open: string, close: string, file: string): string => {
     const body = text.trim();
     if (!body.startsWith(open) || !body.endsWith(close)) {
         return text;
     }
 
+    // A delimiter in a string or a comment opens and closes nothing.
+    const code = codeMask(body, file) ?? body;
     let depth = 0;
     for (let at = 0; at < body.length; at++) {
-        depth += body[at] === open ? 1 : body[at] === close ? -1 : 0;
+        depth += code[at] === open ? 1 : code[at] === close ? -1 : 0;
         if (depth === 0) {
             return at === body.length - 1 ? body.slice(1, -1) : text;
         }
@@ -166,20 +177,24 @@ const unwrapped = (text: string, open: string, close: string): string => {
     return text;
 };
 
-const render = (range: PartRange, part: PlacePart, text: string): string => {
+const render = (
+    range: PartRange,
+    { part, text, file, section }: { part: PlacePart; text: string; file: string; section: boolean }
+): string => {
+    const fit = (body: string): string => (section ? fitSection(body) : fitTo(body, range.indent, file));
     switch (range.mode ?? "lines") {
         case "block": {
-            const body = unwrapped(text, "{", "}");
-            return body.trim() === "" ? "" : `\n${fitTo(body, range.indent)}\n${range.closing ?? ""}`;
+            const body = unwrapped(text, "{", "}", file);
+            return body.trim() === "" ? "" : `\n${fit(body)}\n${range.closing ?? ""}`;
         }
         case "inline": {
-            const body = part === "params" ? unwrapped(text, "(", ")") : text.replace(/\s*\{\s*$/, "");
-            return fitTo(body, range.indent).trimStart();
+            const body = part === "params" ? unwrapped(text, "(", ")", file) : text.replace(/\s*\{\s*$/, "");
+            return fit(body).trimStart();
         }
         case "doc":
-            return text.trim() === "" ? "" : `${fitTo(text, range.indent)}\n`;
+            return text.trim() === "" ? "" : `${fit(text)}\n`;
         default:
-            return text.trim() === "" ? "" : `${range.empty ?? ""}${fitTo(text, range.indent)}`;
+            return text.trim() === "" ? "" : `${range.empty ?? ""}${fit(text)}`;
     }
 };
 
@@ -204,10 +219,17 @@ const splice = (content: string, from: number, to: number, text: string): Placed
     added: text.length,
 });
 
-const insert = (content: string, place: FoundPlace, op: PlaceOp): Placed => {
+/** The property with a comma after its last character of code, so it is not lost in a comment. */
+const withComma = (text: string, file: string): string => {
+    const code = (codeMask(text, file) ?? text).trimEnd().length;
+    return code === 0 || text[code - 1] === "," ? text : `${text.slice(0, code)},${text.slice(code)}`;
+};
+
+const insert = (content: string, place: FoundPlace, op: PlaceOp, file: string): Placed => {
     const whole = partOf(place, "whole");
     const { indent } = whole;
-    const text = fitTo(op.before ?? op.after ?? op.append ?? "", indent);
+    const given = op.before ?? op.after ?? op.append ?? "";
+    const text = place.kind === "section" ? fitSection(given) : fitTo(given, indent, file);
     if (op.append !== undefined) {
         const above = content.slice(whole.from, whole.to).split("\n").at(-1) ?? "";
         const gap = sameKind(above, text.split("\n")[0]) ? "\n" : "\n\n";
@@ -218,6 +240,17 @@ const insert = (content: string, place: FoundPlace, op: PlaceOp): Placed => {
     const tight =
         !text.includes("\n") && place.kind !== "section" && !content.slice(whole.from, whole.to).includes("\n");
     const gap = tight ? "\n" : "\n\n";
+    if (place.listed === true) {
+        if (op.before !== undefined) {
+            return splice(content, whole.from, whole.from, `${withComma(text, file)}${gap}`);
+        }
+
+        const comma = /^[ \t]*,/.exec(content.slice(whole.to))?.[0].length;
+        return comma === undefined
+            ? splice(content, whole.to, whole.to, `,${gap}${text}`)
+            : splice(content, whole.to + comma, whole.to + comma, `${gap}${withComma(text, file)}`);
+    }
+
     return op.before === undefined
         ? splice(content, whole.to, whole.to, `${gap}${text}`)
         : splice(content, whole.from, whole.from, `${text}${gap}`);
@@ -275,7 +308,7 @@ const replace = (content: string, place: FoundPlace, op: PlaceOp, file: string):
     const part = op.part ?? "whole";
     const range = partOf(place, part);
     const now = content.slice(range.from, range.to);
-    const text = render(range, part, op.replace ?? "");
+    const text = render(range, { part, text: op.replace ?? "", file, section: place.kind === "section" });
     let { to } = range;
     // A part of whole lines that goes away takes its line end and one empty line along.
     if (text === "" && (range.mode ?? "lines") === "lines") {
@@ -373,7 +406,7 @@ export const applyPlace = (content: string, op: PlaceOp, file: string | undefine
         }
 
         const crlf = content.includes("\r\n");
-        const placed = op.replace === undefined ? insert(content, place, op) : replace(content, place, op, file);
+        const placed = op.replace === undefined ? insert(content, place, op, file) : replace(content, place, op, file);
         const added = placed.content.slice(placed.at, placed.at + placed.added);
         const text = crlf ? added.replace(/\r?\n/g, "\r\n") : added;
         return {
