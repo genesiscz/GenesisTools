@@ -355,7 +355,7 @@ export function SettingsPage({ query, onQueryChange }: { query: string; onQueryC
                         : "Kept in this browser until the work store answers; the first change copies them there."}{" "}
                     A change shows at once.
                 </p>
-                <span className="ml-auto flex flex-wrap items-center gap-1">
+                <span className="ml-auto flex flex-wrap items-center gap-2">
                     <Button
                         variant="quiet"
                         size="sm"

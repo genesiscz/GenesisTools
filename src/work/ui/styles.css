@@ -97,6 +97,13 @@
     --mobile-offset-bottom: calc(var(--work-status-h) + 1rem) !important;
 }
 
+/* On a phone "Clear" wraps to its own line; the rule before it would stand alone at the end of the line above. */
+@media (width < 40rem) {
+    .kit-bulk-bar > span[aria-hidden="true"]:nth-last-child(2) {
+        display: none;
+    }
+}
+
 /* While the bulk bar shows, the toasts stand above it too: a refusal would else cover its right end. */
 :root:has([data-e2e="work-bulk-bar"]) [data-sonner-toaster] {
     --offset-bottom: 4.5rem !important;

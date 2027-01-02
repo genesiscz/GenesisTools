@@ -295,7 +295,7 @@ public enum AiUsageText {
         case "done": return "Done"
         case "running": return "Running"
         case "failed": return "Failed"
-        case "waits": return "Waits"
+        case "waits": return "Waiting"
         default: return outcome
         }
     }
