@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { speechEngineFor } from "../providers/speech-engines";
+import { toldStream } from "../providers/speech-request";
 import { queryUsage } from "../usage";
 import { queryCalls } from "../usage/calls";
 import { bookSpeech } from "./speech-booking";
@@ -93,6 +94,42 @@ describe("a row for each paid request", () => {
         expect(paid?.costUsd).toBeCloseTo((TEXT.length / 1000) * 0.015, 10);
         expect(paid?.meta?.run).toBe(lost?.meta?.run);
     }, 20_000);
+
+    test("OpenAI: a refused stream keeps its status, and nothing of the answer", async () => {
+        answers = [() => new Response("key sk-secret is not allowed", { status: 401 })];
+        const booking = bookSpeech({ app: "say", provider: "openai", accountId: "acc_o", text: TEXT });
+        const stream = engineOf("openai").synthesizeStream?.(TEXT, { onRequest: booking.onRequest });
+        const read = async () => {
+            for await (const chunk of stream?.audio ?? []) {
+                expect(chunk).toBeUndefined();
+            }
+        };
+        await expect(read()).rejects.toThrow("sk-secret");
+        await booking.done();
+
+        expect(rows()[0]?.meta?.failed).toBe("The service answered 401.");
+    });
+
+    test("an error that a service sends in its stream does not reach the row", async () => {
+        const booking = bookSpeech({ app: "say", provider: "xai", accountId: "acc_x", text: TEXT });
+        const refused = toldStream(
+            { model: "xai-tts", characters: 3, before: async () => {}, onRequest: booking.onRequest },
+            async function* () {
+                yield* [];
+                throw new Error("xAI TTS error: key sk-secret is over its limit");
+            }
+        );
+        const read = async () => {
+            for await (const chunk of refused) {
+                expect(chunk).toBeUndefined();
+            }
+        };
+        await expect(read()).rejects.toThrow("sk-secret");
+        await booking.done();
+
+        expect(rows()[0]?.meta?.failed).toBe("The request failed, and the service named no status.");
+        expect(SafeJSON.stringify(rows()[0])).not.toContain("secret");
+    });
 
     test("the marks of the cues are counted, because the service gets them too", async () => {
         answers = [sound()];

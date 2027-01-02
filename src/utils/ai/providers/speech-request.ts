@@ -10,14 +10,16 @@ export interface SpeechAsk extends Pick<SpeechRequest, "model" | "characters">, 
 /** What the service says about its own bill, filled in while the answer is read. */
 export type SpeechBill = Pick<SpeechRequest, "credits">;
 
-/** A status says enough. The body of an answer may repeat a part of the key, and the usage log keeps its rows for good. */
+/**
+ * Our own words only, for every voice service: a status says enough. The text of an error can hold the answer of the
+ * service, which may repeat a part of the key, and the usage log keeps its rows for good. The caller gets the error.
+ */
 function reasonOf(error: unknown): string {
     if (APICallError.isInstance(error) && error.statusCode !== undefined) {
         return `The service answered ${error.statusCode}.`;
     }
 
-    const text = error instanceof Error ? error.message : String(error);
-    return text.replace(/\s+/g, " ").slice(0, 160);
+    return "The request failed, and the service named no status.";
 }
 
 function clock({ model, characters, onRequest }: SpeechAsk) {

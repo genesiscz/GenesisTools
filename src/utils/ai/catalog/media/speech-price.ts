@@ -1,18 +1,9 @@
+import { ELEVENLABS_SAY_ONLY_USD } from "./elevenlabs";
 import { mediaOffers } from "./index";
 
-/**
- * Dollars for 1,000 characters of the voice models that `tools say` can name and the Studio does not offer.
- * elevenlabs.io/pricing/api, read 2027-01-01. A model that is not here has no price, which is never "free".
- */
+/** The rows of each provider that the Studio does not offer. A model in no row has no price, which is never "free". */
 const OTHER_MODELS: Readonly<Record<string, Readonly<Record<string, number>>>> = {
-    elevenlabs: {
-        eleven_v3: 0.08,
-        eleven_multilingual_v2: 0.08,
-        eleven_flash_v2_5: 0.04,
-        eleven_flash_v2: 0.04,
-        eleven_turbo_v2_5: 0.04,
-        eleven_turbo_v2: 0.04,
-    },
+    elevenlabs: ELEVENLABS_SAY_ONLY_USD,
 };
 
 /** The list price of a spoken text, or undefined when nobody has read one. */
