@@ -92,7 +92,7 @@ const blankSpans = (text: string, spans: Array<{ start: number; end: number }>):
 };
 
 const STATEMENT =
-    /^(import|export)([ \t]+type)?[ \t]+((?:[\w$]+[ \t]*,[ \t]*)?(?:\{[^}]*\}|\*(?:[ \t]+as[ \t]+[\w$]+)?)|[\w$]+)\s*from\s*(['"])([^'"\n]+)\4(?:[ \t]+((?:with|assert)[ \t]*\{[^}]*\}))?([ \t]*;)?/gm;
+    /^(import|export)([ \t]+type)?[ \t]+((?:[\p{ID_Continue}$]+[ \t]*,[ \t]*)?(?:\{[^}]*\}|\*(?:[ \t]+as[ \t]+[\p{ID_Continue}$]+)?)|[\p{ID_Continue}$]+)\s*from\s*(['"])([^'"\n]+)\4(?:[ \t]+((?:with|assert)[ \t]*\{[^}]*\}))?([ \t]*;)?/gmu;
 
 const parseNamed = (inner: string): NamedSpecifier[] =>
     inner
@@ -100,7 +100,7 @@ const parseNamed = (inner: string): NamedSpecifier[] =>
         .map((entry) => entry.trim())
         .filter((entry) => entry.length > 0)
         .map((raw) => {
-            const match = raw.match(/^(?:type\s+)?([\w$]+)(?:\s+as\s+([\w$]+))?$/);
+            const match = raw.match(/^(?:type\s+)?([\p{ID_Continue}$]+)(?:\s+as\s+([\p{ID_Continue}$]+))?$/u);
             return match === null
                 ? { raw, imported: raw, local: raw }
                 : { raw, imported: match[1], local: match[2] ?? match[1] };
@@ -179,7 +179,7 @@ export const parseImports = (text: string, masked: string = maskNonCode(text)): 
         const clauseAt = start + whole.indexOf(clause, keyword.length);
         const rawInner =
             inner === undefined ? undefined : text.slice(clauseAt + braceAt + 1, clauseAt + braceAt + 1 + inner.length);
-        const namespace = head.match(/^\*\s+as\s+([\w$]+)$/)?.[1];
+        const namespace = head.match(/^\*\s+as\s+([\p{ID_Continue}$]+)$/u)?.[1];
         const star = head === "*";
         const defaultName = namespace === undefined && !star && head.length > 0 ? head : undefined;
         const firstEntryLine = inner?.split("\n").find((line, k) => k > 0 && line.trim().length > 0);

@@ -32,9 +32,18 @@ export const handledBy = (edits: FileEdit[], cwd: string): ((abs: string, needle
                 return false;
             }
 
-            return typeof op.find === "string"
-                ? op.find.includes(needle)
-                : new RegExp(op.find.source, op.find.flags.replace("g", "")).test(needle);
+            if (typeof op.find === "string") {
+                return op.find.includes(needle);
+            }
+
+            // A pattern handles the needle when it rewrites it. One that only matches it, such as `^` to add a line,
+            // leaves the import as it was.
+            const pattern = new RegExp(op.find.source, op.find.flags);
+            if (!("replace" in op) || typeof op.replace !== "string") {
+                return pattern.test(needle);
+            }
+
+            return !needle.replace(pattern, op.replace).includes(needle);
         });
 };
 

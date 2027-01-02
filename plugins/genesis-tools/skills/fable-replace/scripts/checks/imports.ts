@@ -1310,6 +1310,10 @@ export const mergeImports = ({
     );
     const additions: Addition[] = [];
     const bare: string[] = [];
+    const code = maskNonCode(text);
+    const sideEffects = [...text.matchAll(/^[ \t]*import[ \t]*(['"])([^'"\n]+)\1/gm)].flatMap((match) =>
+        code[match.index + match[0].indexOf("import")] === "i" ? [match[2]] : []
+    );
     const upgraded = new Set<string>();
     for (const { from, names = [], types = [], default: defaultName, namespace } of requests) {
         const module = moduleAt(from);
@@ -1323,8 +1327,18 @@ export const mergeImports = ({
             })),
             ...types.map((name) => ({ name, kind: "named" as const, typeOnly: true })),
         ];
-        if (wanted.length === 0 && !statements.some((statement) => moduleAt(statement.specifier) === module)) {
-            bare.push(from);
+        if (wanted.length === 0) {
+            // A type statement is gone at run time, so it loads nothing.
+            const loaded =
+                statements.some(
+                    (statement) =>
+                        !statement.typeOnly &&
+                        (hasValue(statement) || statement.star || !statement.named?.length) &&
+                        moduleAt(statement.specifier) === module
+                ) || sideEffects.some((specifier) => moduleAt(specifier) === module);
+            if (!loaded) {
+                bare.push(from);
+            }
         }
 
         for (const { name: written, kind, typeOnly } of wanted) {

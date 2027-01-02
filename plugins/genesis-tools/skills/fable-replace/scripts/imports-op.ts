@@ -53,7 +53,19 @@ const mergeSwiftImports = (text: string, requests: ImportRequest[]): MergedImpor
         }
 
         const present = swiftImportLines(maskSwift(content));
-        if (present.some((found) => found.module === module)) {
+        const there = present.find((found) => found.module === module);
+        if (there !== undefined) {
+            // `@testable Kit` asks for more than `import Kit` gives, so the line gets what it lacks.
+            const lines = content.split("\n");
+            const has: string[] = lines[there.line].match(/@\w+/g) ?? [];
+            const missing = (attributes.match(/@\w+(?:\([^)\n]*\))?/g) ?? []).filter(
+                (one) => !has.includes(one.split("(")[0])
+            );
+            if (missing.length > 0) {
+                lines[there.line] = lines[there.line].replace(/^[ \t]*/, (indent) => `${indent}${missing.join(" ")} `);
+                content = lines.join("\n");
+            }
+
             continue;
         }
 

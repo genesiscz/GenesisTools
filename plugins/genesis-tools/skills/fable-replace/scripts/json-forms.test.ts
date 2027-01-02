@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { applyOps } from "./edit-one-file";
 import { FableReplaceError } from "./internal";
-import { editsOfRequest } from "./move-batch";
+import { editsOfRequest, handledBy } from "./move-batch";
 import { editsFromJson, requestFromJson } from "./report-json";
 import { run } from "./sweep-many-files";
 import type { ImportRequest } from "./types";
@@ -124,6 +124,22 @@ describe("imports: what a file takes from which module", () => {
         expect(merged([{ from: "Kit", names: ["A"] }], swift, "/repo/M.swift").reason).toContain("names a module only");
     });
 
+    test("a type statement loads no module, a Unicode alias is read again, and @testable is added to a plain import", () => {
+        const typed = 'import type { Config } from "pkg";\n\nexport const u = 1;\n';
+        expect(merged([{ from: "pkg" }], typed).after).toContain('import "pkg";');
+        const loaded = 'import "pkg";\n\nexport const u = 1;\n';
+        expect(merged([{ from: "pkg" }], loaded).after).toBe(loaded);
+        const once = merged([{ from: "pkg", names: ["foo as ž"] }], "export const u = 1;\n").after;
+        expect(merged([{ from: "pkg", names: ["foo as ž"] }], once).after).toBe(once);
+        const swift = "public import Kit\n\nstruct M {}\n";
+        expect(merged([{ from: "@testable Kit" }], swift, "/repo/M.swift").after).toBe(
+            "@testable public import Kit\n\nstruct M {}\n"
+        );
+        expect(merged([{ from: "@testable Kit" }], "@testable import Kit\n", "/repo/M.swift").after).toBe(
+            "@testable import Kit\n"
+        );
+    });
+
     test("the key stands beside the edits of its file, also of a new one, and keeps CRLF", async () => {
         const dir = project({ "a.ts": 'import { b } from "./b";\r\n\r\nexport const a = b;\r\n' });
         await send(dir, [
@@ -143,6 +159,46 @@ describe("move: a block that goes to another file", () => {
         "a.ts": 'import { join } from "node:path";\n\n/** Where notes live. */\nexport function notesDir(): string {\n    return join("a", "notes");\n}\n\nexport const has = (): boolean => notesDir() !== "";\n',
         "user.ts": 'import { has, notesDir } from "./a";\n\nexport const u = [has(), notesDir()];\n',
     };
+
+    test("a file that the moves empty, but for a broken import over several lines, goes", async () => {
+        const dir = project({
+            "dep.ts": "export const token = 1;\n",
+            "a.ts": 'import {\n    token,\n} from "./dep";\n\nexport const use = (): number => token;\n',
+        });
+        await send(dir, [
+            { move: { from: "a.ts", symbol: "use" }, to: "b.ts" },
+            { file: "a.ts", delete: true },
+        ]);
+        expect(fs.existsSync(path.join(dir, "a.ts"))).toBe(false);
+    });
+
+    test("a pattern that only adds a line leaves the importer in the warning", () => {
+        const handled = (find: RegExp, replace: string): boolean =>
+            handledBy([{ file: "a.ts", ops: [{ kind: "regex", find, replace }] }], "/repo")("/repo/a.ts", 'from "./a"');
+        expect(handled(/^/, "// moved\n")).toBe(false);
+        expect(handled(/from "\.\/a"/, 'from "./b"')).toBe(true);
+    });
+
+    test("a rename onto a lockfile is refused, and one out of the folder is said", async () => {
+        const dir = project({ "in/next.json": "{}\n", "in/package-lock.json": "{}\n" });
+        const cwd = path.join(dir, "in");
+        const lock = [{ file: "next.json", renameTo: "package-lock.json", overwrite: true }];
+        await expect(run({ cwd, edits: lock, verbose: false })).rejects.toThrow("lockfile");
+        const warned: string[] = [];
+        const original = console.warn;
+        console.warn = (text: unknown) => warned.push(String(text));
+        try {
+            const report = await run({
+                cwd,
+                edits: [{ file: "next.json", renameTo: "../next.json" }],
+                verbose: false,
+                dryRun: true,
+            });
+            expect(report.warnings?.join(" ")).toContain("../next.json: outside of cwd");
+        } finally {
+            console.warn = original;
+        }
+    });
 
     test("the imports and every importer follow, and an edit of the target sees the block", async () => {
         const dir = project(FILES);
