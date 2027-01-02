@@ -19,6 +19,22 @@ final class RecorderHuntAddtextRangeLeadTests: XCTestCase {
                        7_000_000 - fade, "inside a clip the lead stays")
     }
 
+    func testANewItemPlaysAlsoAtTheEndAndRightBeforeACut() {
+        var project = cutProject()
+        let inside = TimelineMap.newSpan(atOutput: 500_000, lengthUs: 1_000_000, in: project)
+        XCTAssertEqual([inside.startUs, inside.endUs], [500_000, 1_500_000])
+        let cut = TimelineMap.newSpan(atOutput: 1_900_000, lengthUs: 2_000_000, in: project)
+        XCTAssertEqual([cut.startUs, cut.endUs], [1_900_000, 7_900_000], "two seconds as the movie plays, on both sides of the cut")
+        let end = TimelineMap.newSpan(atOutput: 6_000_000, lengthUs: 2_000_000, in: project)
+        XCTAssertEqual([end.startUs, end.endUs], [8_000_000, 10_000_000], "it ends with the movie")
+        project.clips[1].toUs = 8_000_000
+        let text = EditorModel.textSpan(project: project, atOutput: 4_000_000, lengthUs: 1_000_000, lead: true)
+        XCTAssertEqual([text.startUs, text.endUs], [7_000_000, 8_000_000], "the recording goes on after the last clip, and nobody sees it there")
+        project.clips = [EditProject.Clip(id: "b", fromUs: 6_000_000, toUs: 8_000_000), EditProject.Clip(id: "a", fromUs: 0, toUs: 2_000_000)]
+        let back = TimelineMap.newSpan(atOutput: 1_900_000, lengthUs: 1_000_000, in: project)
+        XCTAssertEqual([back.startUs, back.endUs], [7_900_000, 8_900_000], "a later clip shows an earlier part, and a range cannot go back")
+    }
+
     func testFromARangeTheTextStartsWhereTheRangeDoes() {
         let project = cutProject()
         XCTAssertEqual(EditorModel.textStart(project: project, atOutput: 3_000_000, lengthUs: 1_000_000, lead: false), 7_000_000)

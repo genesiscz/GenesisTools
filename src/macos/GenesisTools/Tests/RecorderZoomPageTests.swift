@@ -40,6 +40,15 @@ final class RecorderZoomPageTests: XCTestCase {
         XCTAssertNil(link.sentOps[0]["follow"])
     }
 
+    func testANewZoomAtTheVeryEndEndsWithTheMovieAndIsSeen() {
+        let (model, link) = link([])
+        model.seek(20_000_000)
+        model.takeZoom(ZoomPreset.all(hasCursor: false)[1], for: nil)
+        XCTAssertEqual(link.sentOps[0]["from"] as? Double, 16)
+        XCTAssertEqual(link.sentOps[0]["to"] as? Double, 20)
+        XCTAssertEqual(model.clock.outUs, 18_000_000, "the playhead goes into it")
+    }
+
     func testTheFrameSaysHowCloseAndStaysInThePicture() {
         let size = CGSize(width: 400, height: 200), aimed = ZoomAim.aimed(CGRect(x: 300, y: 150, width: 200, height: 100), in: size)
         XCTAssertEqual(aimed.scale, 2)

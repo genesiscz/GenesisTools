@@ -5,26 +5,45 @@ extension EditorModel {
     /// What a new zoom has to take. Layers that show the movie lie over the picture, so only a zoom of the whole canvas is seen there.
     var seenZoomTarget: EditProject.ZoomTarget? { project.layers?.media.contains { $0.source == .movie } == true ? .canvas : nil }
 
+    /// The playhead goes into an item that was just added at it and does not play there: at the end of the movie the item
+    /// ends with it, and the last picture shows nothing of it.
+    func goInto(_ span: (startUs: Int64, endUs: Int64)) {
+        guard !(span.startUs..<span.endUs).contains(TimelineMap.sourceTime(atOutput: clock.outUs, in: project)),
+              let shown = TimelineMap.shown(fromUs: span.startUs, toUs: span.endUs, in: project) else { return }
+        seek((shown.startOut + shown.endOut) / 2)
+    }
+
     /// A zoom from the playhead, two seconds long by default; the service places it after any zoom it would meet.
     func addZoom(atOutput outUs: Int64? = nil, durationUs: Int64 = 2_000_000, lane: String? = nil) {
-        let start = TimelineMap.sourceTime(atOutput: outUs ?? clock.outUs, in: project)
-        edit([.zoom(EditOp.Zoom(from: EditOpDiff.seconds(start), to: EditOpDiff.seconds(start + durationUs), lane: lane, target: seenZoomTarget))]) { [weak self] before, after in
+        let span = TimelineMap.newSpan(atOutput: outUs ?? clock.outUs, lengthUs: durationUs, in: project)
+        edit([.zoom(EditOp.Zoom(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), lane: lane, target: seenZoomTarget))]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { $0.zooms.map(\.id) }) else { return }
             self.selection = .zoom(id)
             self.tool = .zoom
+            if outUs == nil { self.goInto(span) }
         }
     }
 
     /// A text at the top middle for 3 s from the playhead; the Text tab then writes and places it.
     func addText(_ text: String = "Title", atOutput outUs: Int64? = nil, durationUs: Int64 = 3_000_000, lane: String? = nil,
                  lead: Bool = true) {
-        let start = Self.textStart(project: project, atOutput: outUs ?? clock.outUs, lengthUs: durationUs, lead: lead)
-        let op = EditOp.Text(from: EditOpDiff.seconds(start), to: EditOpDiff.seconds(start + durationUs), text: text, lane: lane)
+        let span = Self.textSpan(project: project, atOutput: outUs ?? clock.outUs, lengthUs: durationUs, lead: lead)
+        let op = EditOp.Text(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), text: text, lane: lane)
         edit([.text(op)]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { ($0.texts ?? []).map(\.id) }) else { return }
             self.selectedText = id
             self.tool = .text
+            if outUs == nil { self.goInto(span) }
         }
+    }
+
+    /// The source range of a text added at output time `outUs`: from `textStart`, or where `newSpan` puts an item that
+    /// would hardly play.
+    nonisolated static func textSpan(project: EditProject, atOutput outUs: Int64, lengthUs: Int64, lead: Bool) -> (startUs: Int64, endUs: Int64) {
+        let at = TimelineMap.sourceTime(atOutput: outUs, in: project), span = TimelineMap.newSpan(atOutput: outUs, lengthUs: lengthUs, in: project)
+        guard span.startUs == at, span.endUs == at + lengthUs else { return span }
+        let start = textStart(project: project, atOutput: outUs, lengthUs: lengthUs, lead: lead)
+        return (start, start + lengthUs)
     }
 
     /// Where a text added at output time `outUs` starts in source time. At the playhead (`lead`) it fades in from its
@@ -85,12 +104,13 @@ extension EditorModel {
     /// A 3 s arrow, box or circle from the playhead; the service places it where the pointer is then (an arrow
     /// points at it, a box or circle goes round it), else in the middle.
     func addShape(_ kind: EditProject.ShapeKind, atOutput outUs: Int64? = nil, durationUs: Int64 = 3_000_000, lane: String? = nil) {
-        let start = TimelineMap.sourceTime(atOutput: outUs ?? clock.outUs, in: project)
-        let op = EditOp.Shape(from: EditOpDiff.seconds(start), to: EditOpDiff.seconds(start + durationUs), kind: kind, lane: lane)
+        let span = TimelineMap.newSpan(atOutput: outUs ?? clock.outUs, lengthUs: durationUs, in: project)
+        let op = EditOp.Shape(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), kind: kind, lane: lane)
         edit([.shape(op)]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { ($0.shapes ?? []).map(\.id) }) else { return }
             self.selectedShape = id
             self.tool = .mark
+            if outUs == nil { self.goInto(span) }
         }
     }
 
@@ -137,8 +157,8 @@ extension EditorModel {
     /// the playhead; the Hide tab then moves and sizes it.
     func addRedaction(rect: CGRect = CGRect(x: 0.35, y: 0.42, width: 0.3, height: 0.16), style: EditProject.RedactionStyle = .blur,
                       follow: Bool = false, atOutput outUs: Int64? = nil, durationUs: Int64 = 3_000_000, lane: String? = nil) {
-        let start = TimelineMap.sourceTime(atOutput: outUs ?? clock.outUs, in: project)
-        let from = EditOpDiff.seconds(start), to = EditOpDiff.seconds(start + durationUs)
+        let span = TimelineMap.newSpan(atOutput: outUs ?? clock.outUs, lengthUs: durationUs, in: project)
+        let from = EditOpDiff.seconds(span.startUs), to = EditOpDiff.seconds(span.endUs)
         let op: EditOp = style == .spotlight
             ? .spotlight(EditOp.Spotlight(from: from, to: to, rect: EditOp.Rect(rect), follow: follow ? true : nil, lane: lane))
             : .redact(EditOp.Redact(from: from, to: to, rect: EditOp.Rect(rect), style: style, follow: follow ? true : nil, lane: lane))
@@ -146,6 +166,7 @@ extension EditorModel {
             guard let self, let id = Self.addedID(before, after, { ($0.redactions ?? []).map(\.id) }) else { return }
             self.selectedRedaction = id
             self.tool = .hide
+            if outUs == nil { self.goInto(span) }
         }
     }
 

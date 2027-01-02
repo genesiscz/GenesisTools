@@ -99,12 +99,13 @@ extension EditorModel {
     /// Takes a preset for the chosen zoom, or draws a new one from the playhead.
     func takeZoom(_ preset: ZoomPreset, for id: String?) {
         if let id { return updateZoom(id) { preset.put(on: &$0) } }
-        let start = TimelineMap.sourceTime(atOutput: clock.outUs, in: project), length = Int64(preset.seconds * 1_000_000)
-        let op = EditOp.Zoom(from: EditOpDiff.seconds(start), to: EditOpDiff.seconds(start + length), scale: preset.scale, follow: preset.follows ? true : nil, target: preset.follows ? nil : seenZoomTarget,
+        let span = TimelineMap.newSpan(atOutput: clock.outUs, lengthUs: Int64(preset.seconds * 1_000_000), in: project)
+        let op = EditOp.Zoom(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(span.endUs), scale: preset.scale, follow: preset.follows ? true : nil, target: preset.follows ? nil : seenZoomTarget,
                              easeInMs: preset.inMs ?? Int(preset.seconds * 1000), easeOutMs: preset.outMs)
         edit([.zoom(op)]) { [weak self] before, after in
             guard let id = Self.addedID(before, after, { $0.zooms.map(\.id) }) else { return }
             self?.selection = .zoom(id)
+            self?.goInto(span)
         }
     }
 

@@ -158,10 +158,9 @@ extension EditorModel {
 
     /// A 2 s lens from the playhead's source time, kept inside the movie; it follows the cursor when there is one.
     func addLensAtPlayhead() {
-        let durationUs = project.source.durationUs
-        let startUs = min(max(0, TimelineMap.sourceTime(atOutput: clock.outUs, in: project)), max(0, durationUs - 200_000))
-        let endUs = min(durationUs, startUs + 2_000_000)
-        edit([.lens(EditOp.Lens(from: EditOpDiff.seconds(startUs), to: EditOpDiff.seconds(endUs), follow: cursor != nil))])
+        let span = TimelineMap.newSpan(atOutput: clock.outUs, lengthUs: 2_000_000, in: project)
+        let end = min(project.source.durationUs, span.endUs)
+        edit([.lens(EditOp.Lens(from: EditOpDiff.seconds(span.startUs), to: EditOpDiff.seconds(end), follow: cursor != nil))])
     }
 
     func changeLens(_ id: String, _ change: (inout EditProject.LensItem) -> Void) {

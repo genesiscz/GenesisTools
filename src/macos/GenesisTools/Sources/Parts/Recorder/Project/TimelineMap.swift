@@ -97,6 +97,21 @@ enum TimelineMap {
         return Shown(startOut: first.fromUs, endOut: last.toUs, playedUs: spans.reduce(0) { $0 + $1.toUs - $1.fromUs })
     }
 
+    /// The source range of a new item that plays from output time `outUs`. Where less than half a second of it would play, at
+    /// the end of the movie or right before a cut, it takes its length in the movie as it plays: it goes on after the cut,
+    /// and at the end it begins earlier and ends with the movie. A zoom added at the end lay whole in the cut part, unseen.
+    static func newSpan(atOutput outUs: Int64, lengthUs: Int64, in project: EditProject) -> (startUs: Int64, endUs: Int64) {
+        let start = sourceTime(atOutput: outUs, in: project), plain = (start, start + lengthUs)
+        let played = shown(fromUs: plain.0, toUs: plain.1, in: project)?.playedUs ?? 0
+        guard played < min(500_000, lengthUs) else { return plain }
+        let whole = project.outputDurationUs, fromOut = max(0, min(outUs, whole - lengthUs))
+        let from = sourceTime(atOutput: fromOut, in: project)
+        // The end of a clip belongs to it, and one microsecond before it is still inside.
+        let to = sourceTime(atOutput: min(whole, fromOut + lengthUs) - 1, in: project) + 1
+        // A later clip may show an earlier part of the recording, and a range cannot go back.
+        return to > from ? (from, to) : plain
+    }
+
     /// The output time where the unbroken stretch of the movie playing at `outUs` began: the movie's start, or the start
     /// of the clip after the last cut before it (a split alone breaks nothing). A look that runs on from a moment, as a
     /// click's disc does, ends at a cut, where the picture it sits on is gone.
