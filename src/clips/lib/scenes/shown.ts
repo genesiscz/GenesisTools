@@ -230,7 +230,7 @@ function warningsOf(
         )
     );
     return [
-        ...under.map(({ name }) => `The face stands under ${name} of the apps.`),
+        ...under.map(({ name }) => `In the apps, the face is behind ${name}.`),
         ...(isCut ? ["His head is wider than the picture, so his cap or his headphones are cut."] : []),
         ...(times > SOFT_TIMES ? [`The camera is drawn ${times.toFixed(0)} times larger, so it looks soft.`] : []),
     ];

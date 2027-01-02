@@ -68,7 +68,7 @@ export const UPRIGHT_LAYOUTS: readonly LayoutRow[] = [
         id: "camera-wide",
         formats: UPRIGHT,
         elsewhere: { "16x9": "face-fills" },
-        title: "Face with room",
+        title: "Whole camera",
         about: "The camera with room around the head, on a soft copy of it. Nothing moves and no cap is cut.",
         bands: [{ parts: ["camera"], height: "whole" }],
         cards: [],
@@ -113,7 +113,7 @@ export const UPRIGHT_LAYOUTS: readonly LayoutRow[] = [
     {
         id: "round-camera",
         formats: UPRIGHT,
-        title: "Round corner",
+        title: "Round camera",
         about: "The game fills the picture, and the face stands in a circle on it.",
         bands: [{ parts: ["game"], height: 1 }],
         cards: [{ part: "camera", shape: "circle", width: 0.38, place: CARD_PLACE }],

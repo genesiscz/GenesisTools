@@ -23,9 +23,40 @@ final class ClipsLayoutTests: ClipsWindowCase {
         XCTAssertEqual(model.scene?.layout, "round-camera", "the tile answers in the same frame")
         await model.changing?.value
         XCTAssertEqual(model.scenes.map(\.layout), ["camera-full", "round-camera", "camera-full"])
-        XCTAssertEqual(model.undoTitle, "Undo Layout: Round corner")
+        XCTAssertEqual(model.undoTitle, "Undo Layout: Round camera")
         model.undo()
         try await until("the old layout") { model.scene?.layout == "split" }
+    }
+
+    /// The control "Place of the face" said "Or drag it on the picture", and nothing could be dragged there.
+    func testTheSmallFaceGoesWithTheHandAndKeepsItsPlaceWhenItGrows() async throws {
+        let backend = try fixture()
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.openLayouts(at: 13)
+        try await until("the layouts") { !model.layout.layouts.isEmpty && model.player.second > 12 }
+        XCTAssertFalse(model.hasCard, "two halves are no card")
+        model.choose(layout: try layout("round-camera", model))
+        await model.changing?.value
+        XCTAssertTrue(model.hasCard)
+        let size = CGSize(width: 360, height: 640), card = try XCTUnwrap(model.layoutShown?.card)
+
+        let (moved, _) = card.moved(CGSize(width: 0, height: 64), in: size, isFree: true)
+        model.settle(card.name(of: moved), values: moved)
+        let there = try XCTUnwrap(model.layoutShown?.card)
+        XCTAssertEqual(there.box.middle.y - card.box.middle.y, 0.1, accuracy: 1e-9, "a tenth of the picture is a tenth of the picture")
+        XCTAssertEqual(there.box.middle.x, card.box.middle.x, accuracy: 1e-9)
+        await model.changing?.value
+        XCTAssertEqual(model.undoTitle, "Undo Move the Face")
+        XCTAssertEqual((((backend.asked["layout.set"]?["values"] as? [String: Any])?["place"]) as? [String: Any])?["y"] as? Double ?? 0, there.box.middle.y, accuracy: 1e-9)
+
+        let larger = there.pulled(.bottomRight, CGSize(width: 18, height: 18), in: size)
+        XCTAssertEqual(try XCTUnwrap(larger["width"]?.number), there.box.width + 0.1, accuracy: 0.011, "both sides of the card grow")
+        XCTAssertEqual(larger["place"]?.place, there.box.middle, "a card that grows stays where it is")
+        XCTAssertEqual(there.name(of: larger), "Face Larger")
+
+        let (far, _) = there.moved(CGSize(width: 900, height: 900), in: size, isFree: true)
+        let edge = try XCTUnwrap(far["place"]?.place)
+        XCTAssertEqual(edge.x, 1 - there.box.width / 2, accuracy: 1e-9, "no part of it leaves the picture")
     }
 
     /// A scene with a layout of its own has its own height. The line wrote the height of the whole clip once, and jumped back.

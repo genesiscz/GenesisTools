@@ -7199,7 +7199,7 @@
    },
    {
     "id": "round-camera",
-    "title": "Round corner",
+    "title": "Round camera",
     "about": "The game fills the picture, and the face stands in a circle on it.",
     "needs": [
      "camera",
@@ -7528,7 +7528,7 @@
      "height": 0.38
     },
     "warnings": [
-     "The face stands under the caption of the post of the apps."
+     "In the apps, the face is behind the caption of the post."
     ]
    },
    {
@@ -7803,7 +7803,7 @@
    },
    {
     "id": "round-camera",
-    "title": "Round corner",
+    "title": "Round camera",
     "about": "The game fills the picture, and the face stands in a circle on it.",
     "needs": [
      "camera",
