@@ -133,6 +133,7 @@ struct BrowseAddresses: View {
         .background(skin(isOn ? .chosenRow : .field), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture { model.click(address.url, shift: NSEvent.modifierFlags.contains(.shift), command: NSEvent.modifierFlags.contains(.command)) }
+        .accessibilityElement(children: .contain).accessibilityLabel(address.title)
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityAction { model.click(address.url, shift: false, command: true) }
     }

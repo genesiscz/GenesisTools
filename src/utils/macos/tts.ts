@@ -2,8 +2,12 @@ import { existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rememberVoice } from "@genesiscz/utils/ai/media/voice-prints";
+import type { SpokenWord } from "@genesiscz/utils/ai/types";
+import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage/storage.ts";
+import { z } from "zod";
+import { genesisAppLauncherPath, installedAppAccepts } from "./genesis-app";
 import { detectLanguage } from "./nlp";
 
 const storage = new Storage("say");
@@ -163,7 +167,7 @@ export async function playAudioFile(path: string, options?: PlayAudioOptions): P
  * same AITextToSpeechProvider interface as cloud providers.
  */
 export async function renderToBuffer(text: string, options?: { voice?: string; rate?: number }): Promise<Buffer> {
-    const tmpFile = join(tmpdir(), `genesis-say-render-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.aiff`);
+    const tmpFile = soundFile();
     const args = ["say"];
 
     let voiceName = options?.voice ?? null;
@@ -189,20 +193,85 @@ export async function renderToBuffer(text: string, options?: { voice?: string; r
         throw new Error("macOS `say` failed to produce output file");
     }
 
+    return takeSound(tmpFile, voiceName);
+}
+
+const soundFile = () =>
+    join(tmpdir(), `genesis-say-render-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.aiff`);
+
+async function takeSound(path: string, voice: string | null): Promise<Buffer> {
     try {
         // Its licence goes with its sound, into whatever file it is put later.
-        await rememberVoice({
-            path: tmpFile,
-            provider: "macos",
-            model: "system",
-            name: voiceName ?? "",
-            scope: null,
-        }).catch((error) => logger.warn({ error }, "macOS say: the sound of this voice could not be noted"));
-        const file = Bun.file(tmpFile);
-        return Buffer.from(await file.arrayBuffer());
+        await rememberVoice({ path, provider: "macos", model: "system", name: voice ?? "", scope: null }).catch(
+            (error) => logger.warn({ error }, "macOS say: the sound of this voice could not be noted")
+        );
+        return Buffer.from(await Bun.file(path).arrayBuffer());
     } finally {
-        cleanupTmpFile(tmpFile);
+        cleanupTmpFile(path);
     }
+}
+
+const SPEAK_FILE_DEADLINE_MS = 60_000;
+const spokenSchema = z.object({
+    words: z.array(z.object({ word: z.string(), start: z.number(), end: z.number() })).min(1),
+});
+
+/**
+ * The same sound as `renderToBuffer`, with the time of each word, from the face `--speak-file` of GenesisTools.app. Null
+ * when the installed app cannot do it, and for a text with speech commands ("[[slnc 300]]"), which only `say` reads.
+ */
+export async function renderWithWords(
+    text: string,
+    { voice, face = speakFileFace() }: { voice?: string; face?: readonly string[] | null } = {}
+): Promise<{ audio: Buffer; words: SpokenWord[] } | null> {
+    const name = voice ?? (await detectVoiceForText(text));
+
+    if (!face || !name || text.includes("[[")) {
+        return null;
+    }
+
+    const path = soundFile();
+    let said: string;
+    let exitCode: number;
+
+    try {
+        const proc = Bun.spawn([...face, "--voice", name, "--text", text, "--into", path], {
+            stdout: "pipe",
+            stderr: "ignore",
+            timeout: SPEAK_FILE_DEADLINE_MS,
+        });
+        said = await new Response(proc.stdout).text();
+        exitCode = await proc.exited;
+    } catch (error) {
+        // A rebuild moves the installed app away for a moment. `say` still speaks, without the times.
+        logger.warn({ error, voice: name }, "macOS voice: the app did not start, so there are no word times");
+        cleanupTmpFile(path);
+        return null;
+    }
+
+    const words = exitCode === 0 && existsSync(path) ? wordsIn(said) : null;
+
+    if (!words) {
+        logger.warn({ voice: name, exitCode, said: said.slice(0, 300) }, "macOS voice: no word times");
+        cleanupTmpFile(path);
+        return null;
+    }
+
+    return { audio: await takeSound(path, name), words };
+}
+
+function wordsIn(said: string): SpokenWord[] | null {
+    try {
+        return spokenSchema.parse(SafeJSON.parse(said, { strict: true })).words;
+    } catch (error) {
+        logger.debug({ error }, "macOS voice: the answer of the app holds no words");
+        return null;
+    }
+}
+
+function speakFileFace(): string[] | null {
+    const launcher = genesisAppLauncherPath();
+    return installedAppAccepts("speak-file") === true && existsSync(launcher) ? [launcher, "--speak-file"] : null;
 }
 
 async function detectVoiceForText(text: string): Promise<string | null> {

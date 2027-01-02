@@ -1,9 +1,10 @@
 import { ai } from "@genesiscz/utils/ai/tasks/facade";
+import { bookSpeech } from "@genesiscz/utils/ai/tasks/speech-booking";
 import { type SayVoice, saySpeaker } from "@genesiscz/utils/ai/voices/say-voice";
 import { logger } from "@genesiscz/utils/logger";
 import { SayConfigManager } from "@genesiscz/utils/macos/SayConfigManager";
 import { normalizeVolume } from "@genesiscz/utils/macos/tts";
-import { checkSayAccountCredential, findSayAccount, recordSayAccountUsage } from "./credential";
+import { checkSayAccountCredential, findSayAccount } from "./credential";
 
 export interface SpeakWithProfileOptions {
     text: string;
@@ -22,7 +23,7 @@ async function speakLearned(text: string, learned: SayVoice, how: How, onAudio: 
         throw new Error(credential.reason);
     }
 
-    let isPaid = false;
+    const booking = bookSpeech({ app: "say", provider: learned.provider, accountId: account?.entry.id, text });
 
     try {
         await ai.speak(text, {
@@ -32,17 +33,11 @@ async function speakLearned(text: string, learned: SayVoice, how: How, onAudio: 
             model: learned.model,
             language: "auto",
             apiKey: credential?.apiKey,
-            onAudio: () => {
-                isPaid = account !== null;
-                onAudio();
-            },
+            onAudio,
+            onRequest: booking.onRequest,
         });
     } finally {
-        if (account && isPaid) {
-            await recordSayAccountUsage({ account, model: learned.model, characters: text.length }).catch((error) =>
-                logger.warn({ error }, "[say] could not record the account's usage; speech goes on")
-            );
-        }
+        await booking.done();
     }
 }
 

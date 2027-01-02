@@ -133,9 +133,12 @@ function withFakeWs(provider: AIXAITextToSpeechProvider): FakeWebSocket {
     return fake;
 }
 
+/** The key is asked for before the socket opens, so these tests bring their own and need none of the machine. */
+const keyedProvider = () => new AIXAITextToSpeechProvider({ apiKey: "test-key" });
+
 describe("AIXAITextToSpeechProvider.synthesizeStream", () => {
     test("sends text.delta + text.done and yields decoded audio.delta until audio.done", async () => {
-        const provider = new AIXAITextToSpeechProvider();
+        const provider = keyedProvider();
         const fake = withFakeWs(provider);
 
         const { audio, contentType } = provider.synthesizeStream("hello world", { voice: "eve", language: "en" });
@@ -168,7 +171,7 @@ describe("AIXAITextToSpeechProvider.synthesizeStream", () => {
     });
 
     test("splits text > 5000 chars into multiple text.delta frames", async () => {
-        const provider = new AIXAITextToSpeechProvider();
+        const provider = keyedProvider();
         const fake = withFakeWs(provider);
 
         const long = "x".repeat(12_500);
@@ -192,14 +195,14 @@ describe("AIXAITextToSpeechProvider.synthesizeStream", () => {
     });
 
     test("uses audio/wav content type when format=wav", () => {
-        const provider = new AIXAITextToSpeechProvider();
+        const provider = keyedProvider();
         withFakeWs(provider);
         const { contentType } = provider.synthesizeStream("hi", { format: "wav" });
         expect(contentType).toBe("audio/wav");
     });
 
     test("surfaces error frames as iterator throw", async () => {
-        const provider = new AIXAITextToSpeechProvider();
+        const provider = keyedProvider();
         const fake = withFakeWs(provider);
 
         const { audio } = provider.synthesizeStream("test");
@@ -218,7 +221,7 @@ describe("AIXAITextToSpeechProvider.synthesizeStream", () => {
     });
 
     test("flags unexpected close (code 1006) before audio.done", async () => {
-        const provider = new AIXAITextToSpeechProvider();
+        const provider = keyedProvider();
         const fake = withFakeWs(provider);
 
         const { audio } = provider.synthesizeStream("test");

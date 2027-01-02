@@ -1,5 +1,5 @@
 import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
-import { listVoicesStructured, renderToBuffer } from "@genesiscz/utils/macos/tts";
+import { listVoicesStructured, renderToBuffer, renderWithWords } from "@genesiscz/utils/macos/tts";
 import type { AITask, AITextToSpeechProvider, TTSOptions, TTSResult, TTSVoice } from "../types";
 import { MACOS_CUES } from "./macos-cues";
 
@@ -22,8 +22,9 @@ export class AIMacOSTextToSpeechProvider implements AITextToSpeechProvider {
     }
 
     async synthesize(text: string, options?: TTSOptions): Promise<TTSResult> {
-        const audio = await renderToBuffer(text, { voice: options?.voice });
-        return { audio, contentType: "audio/x-aiff" };
+        const spoken = options?.words ? await renderWithWords(text, { voice: options.voice }) : null;
+        const audio = spoken?.audio ?? (await renderToBuffer(text, { voice: options?.voice }));
+        return { audio, contentType: "audio/x-aiff", ...(spoken ? { words: spoken.words } : {}) };
     }
 
     /**

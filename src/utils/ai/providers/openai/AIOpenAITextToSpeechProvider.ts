@@ -4,6 +4,7 @@ import type { AIProviderType } from "@genesiscz/utils/config/ai.types";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { providerApiKey } from "../resolve";
+import { type SpeechAsk, toldRequest, toldStream } from "../speech-request";
 import { shouldRetrySynthesize, speechRefused } from "../synthesize-retry";
 
 const BASE_URL = "https://api.openai.com/v1";
@@ -97,11 +98,20 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
             );
         }
 
-        return retry(() => this.synthesizeOnce(text, options), {
+        return retry(() => toldRequest(this.askOf(text, options), () => this.synthesizeOnce(text, options)), {
             maxAttempts: options?.tries ?? 3,
             getDelay: SYNTHESIZE_RETRY_DELAY,
             shouldRetry: shouldRetrySynthesize,
         });
+    }
+
+    private askOf(text: string, options?: TTSOptions & { model?: string }): SpeechAsk {
+        return {
+            model: resolveModel(options?.model ?? this.modelId),
+            characters: text.length,
+            onRequest: options?.onRequest,
+            before: () => this.readApiKey(),
+        };
     }
 
     private async synthesizeOnce(text: string, options?: TTSOptions & { model?: string }): Promise<TTSResult> {
@@ -156,7 +166,7 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
         };
 
         const readKey = () => this.readApiKey();
-        const audio = (async function* iter(): AsyncIterable<Uint8Array> {
+        const speak = async function* (): AsyncIterable<Uint8Array> {
             const apiKey = await readKey();
             const response = await fetch(`${BASE_URL}/audio/speech`, {
                 method: "POST",
@@ -169,8 +179,9 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
 
             if (!response.ok) {
                 const errBody = await response.text().catch(() => "");
-                throw new Error(
-                    `OpenAI TTS failed: ${response.status} ${response.statusText} — ${errBody.slice(0, 500)}`
+                throw speechRefused(
+                    `OpenAI TTS failed: ${response.status} ${response.statusText} — ${errBody.slice(0, 500)}`,
+                    response
                 );
             }
 
@@ -199,9 +210,9 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
                     logger.debug(`OpenAI TTS reader release: ${err}`);
                 }
             }
-        })();
+        };
 
-        return { audio, contentType: pickContentType(format) };
+        return { audio: toldStream(this.askOf(text, options), speak), contentType: pickContentType(format) };
     }
 
     async listVoices(options?: { model?: string }): Promise<TTSVoice[]> {

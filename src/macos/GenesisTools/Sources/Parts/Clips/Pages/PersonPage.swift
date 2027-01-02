@@ -53,7 +53,7 @@ struct PersonPage: View {
             Toggle(isOn: Binding(get: { named }, set: { shell.nameClippers(page.row.slug, $0) })) {
                 Text("Name who clipped it").font(ClipsFont.name(14)).foregroundStyle(skin(.text)).lineLimit(1)
             }
-            .toggleStyle(.switch).controlSize(.small).fixedSize()
+            .toggleStyle(.switch).controlSize(.small).fixedSize().accessibilityLabel("Name who clipped it")
             .instantTooltip("A note of a clip or a video may name the viewer who clipped the moment")
         }
         // Without the method nobody knows what happens, so nothing is said.

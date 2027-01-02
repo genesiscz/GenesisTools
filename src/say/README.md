@@ -303,8 +303,9 @@ write is logged and the speech goes on.
   a rate change keeps the pitch. A peak limiter guards the xAI loudness boost on the `--stream` path only. Without it,
   cloud audio plays through `afplay`, which ignores the rate.
 - xAI, OpenAI and ElevenLabs bill each synthesis to the key's account. The audio cache and text overrides cut that
-  cost. With `--account`, each paid synthesis adds a usage row for the app `say` with its character count; a cache hit
-  adds none.
+  cost. Each request that goes out adds a row to the usage log: the account, the model, the characters, the credits that
+  ElevenLabs names, the time, and the list price when one is known. A request that failed has its reason and no price,
+  and a cache hit adds no row. Read them with `tools ai usage calls --tool say`.
 - Fire-and-forget playback, macOS speech, the call log and the cache are local and free.
 
 ## Configuration
@@ -502,7 +503,7 @@ call with `--wait` to see the error on the terminal.
 "voice not found"). This error does not fall back to macOS. Pick a voice from `tools say --provider <name> voices`.
 
 **`--model gpt-4o-mini-tts` sounds the same.** The model is dropped before synthesis (the same function drops
-`--rate`), so OpenAI always uses `tts-1`. The call still gets its own cache entry and a usage row with the wrong model.
+`--rate`), so OpenAI always uses `tts-1`. The call still gets its own cache entry. Its usage row names the model that spoke.
 
 **Nothing is heard with a macOS `--voice`.** The name is not in `say -v '?'`. `tools say` cannot detect it: the log
 shows `spoken` and the exit code is 0. With `--output` it fails with ``macOS `say` failed to produce output file``.

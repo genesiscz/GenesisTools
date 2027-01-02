@@ -695,6 +695,16 @@ describe("a person changes a clip", () => {
         ]);
     });
 
+    test("a drawn video shows its whole picture, where a stream without a face shows only the game", async () => {
+        saveFacts({ ...factsWith([]), movie });
+        const state = await openClip(movie);
+        const clip = readClip("streamer-a-1");
+        const layoutOf = (origin: typeof clip.origin) => shownScenes({ ...state, clip: { ...clip, origin } })[0].layout;
+        expect(layoutOf({ kind: "moment", momentId: "m1" })).toBe("game-full");
+        expect(layoutOf({ kind: "studio", video: "v1" })).toBe("whole");
+        expect(layoutOf({ kind: "compilation", compilation: "c1" })).toBe("whole");
+    });
+
     test("a layout for one stretch is one change with one undo, and a layout made in the editor is not lost", async () => {
         await acceptProposals(movie, [(await only("face-over-game")).id]);
         const face = () => edit().layers?.media.find((layer) => layer.name === "Face");

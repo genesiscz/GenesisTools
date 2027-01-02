@@ -212,7 +212,7 @@ extension StudioModel {
 
     /// The chosen sentence as its voice spoke it for the movie.
     private var spokenFile: String? { studio?.needs.first { $0.scene == chosen && $0.part == "voice" && $0.isThere }?.path }
-    var canListen: Bool { studio?.video.series.voice.isOfThisMac == true || spokenFile != nil }
+    var canListen: Bool { studio?.video.scenes.isEmpty == false && (studio?.video.series.voice.isOfThisMac == true || spokenFile != nil) }
 
     func listen() {
         HubMainBusy.measure("clips.studio.listen")

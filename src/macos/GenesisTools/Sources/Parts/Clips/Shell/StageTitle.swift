@@ -40,7 +40,7 @@ struct StageTitle: View {
         ViewThatFits(in: .horizontal) {
             Text(verbatim: card.title).font(ClipsFont.part(20)).tracking(-0.2).lineLimit(1)
             Text(verbatim: card.title).font(ClipsFont.part(16.5)).lineLimit(1)
-            Text(verbatim: card.title).font(ClipsFont.part(14)).lineLimit(2).lineSpacing(-1).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+            Text(verbatim: ClipsWords.title(card.title)).font(ClipsFont.part(14)).lineLimit(2).lineSpacing(-1).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
         }
         .foregroundStyle(skin(.text))
         .accessibilityAddTraits(.isHeader)

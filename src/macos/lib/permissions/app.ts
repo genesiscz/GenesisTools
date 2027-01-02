@@ -194,8 +194,20 @@ export interface AppManifest extends AppSourceInfo {
  * - `launcher-config`: a bun caller's `--config=<checkout>/src/utils/bun/launcher.bunfig.toml` is the checkout's own
  *   (VaultUnlock.swift `ownConfig`), and a bun caller without any `--config=` can only be allowed once.
  * - `text-looks`: the recorder draws texts with a look, and `--recorder --looks <file>` makes pictures of looks.
+ * - `speak-file`: `--speak-file` writes a sentence of a macOS voice and prints when each of its words is spoken.
  */
-export const APP_ACCEPTS: readonly AppCapability[] = ["launcher-config", "text-looks"];
+export const APP_ACCEPTS: readonly AppCapability[] = ["launcher-config", "text-looks", "speak-file"];
+
+/** The rules that live in an optional part (parts.ts): a build without the part does not have them. */
+const CAPABILITY_PARTS: Partial<Record<AppCapability, string>> = { "speak-file": "voices" };
+
+/** What a build that links these parts accepts. */
+export function appAccepts(parts: readonly string[]): AppCapability[] {
+    return APP_ACCEPTS.filter((name) => {
+        const part = CAPABILITY_PARTS[name];
+        return part === undefined || parts.includes(part);
+    });
+}
 
 export interface SignatureInfo {
     /** "adhoc" or the certificate authority line */
@@ -1622,7 +1634,7 @@ async function stageAndInstall(options: StageAndInstallOptions): Promise<BuildRe
         signedWithHash,
         teamId: signature.teamId,
         parts: [...parts],
-        accepts: [...APP_ACCEPTS],
+        accepts: appAccepts(parts),
         rpcMethods: parseSwiftRpcMethods(readFileSync(join(APP_SOURCE_DIR, RPC_METHODS_SWIFT_FILE), "utf8")),
     };
     await Bun.write(join(staging, "manifest.json"), `${SafeJSON.stringify(manifest, null, 2)}\n`);

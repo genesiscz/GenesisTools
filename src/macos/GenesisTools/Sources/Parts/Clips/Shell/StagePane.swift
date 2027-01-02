@@ -139,7 +139,7 @@ struct PostKeys: View {
                 Button("I sent the link") { shell.sentLink(of: row) }.buttonStyle(.clipsKey(.main, .large, fills: true)).instantTooltip("\(shell.program(of: post.clipId) ?? "The programme") pays only for clips whose link you hand in")
             } else {
                 ForEach(acts.dropFirst().filter { ![.time, .move, .change].contains($0) }.prefix(1), id: \.self) { act in
-                    Button(act.title) { shell.posting.act(act, on: post) }.buttonStyle(.clipsKey(.room, .large, fills: true)).frame(width: part)
+                    Button { shell.posting.act(act, on: post) } label: { Text(act.title).lineLimit(1).minimumScaleFactor(0.7) }.buttonStyle(.clipsKey(.room, .large, fills: true)).frame(width: part)
                 }
                 Button { shell.open(clip: post.clipId) } label: { KeyLabel(title: "Change", letter: "E") }.buttonStyle(.clipsKey(.room, .large, fills: true)).frame(width: part)
                 if let likely { Button(likely.title) { shell.posting.act(likely, on: post) }.buttonStyle(.clipsKey(.main, .large, fills: true)) }

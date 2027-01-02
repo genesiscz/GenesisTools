@@ -479,7 +479,6 @@ final class ClipsWindowModel {
         media.load(detail.clip.movie, seconds: detail.clip.durationSec)
         if clip.value?.clip.durationSec != detail.clip.durationSec { timeline.show(duration: detail.clip.durationSec, gaps: detail.trim?.gaps ?? []) }
         clip = .loaded(filled(detail))
-        timeline.played = playedRange
         if detail.effects == nil { readChances(after: .milliseconds(700)) }
         if detail.transcript { wordsQuestion = nil }
         // An undo and the page of the whole clip change the look, too, and the styles come with another answer. With that page

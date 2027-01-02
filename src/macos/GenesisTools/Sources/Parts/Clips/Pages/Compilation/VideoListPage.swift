@@ -129,7 +129,7 @@ private struct MadeVideo: View {
                 .frame(width: size.width, height: size.height)
                 .overlay { if isChosen { RoundedRectangle(cornerRadius: 25, style: .continuous).inset(by: -5).strokeBorder(skin(.text), lineWidth: 3) } }
                 .scaleEffect(isPointed && moves.isFull ? 1.02 : 1)
-                Text(verbatim: row.title).font(ClipsFont.name(15)).foregroundStyle(skin(.text)).lineLimit(2).multilineTextAlignment(.leading).padding(.top, 8)
+                Text(verbatim: ClipsWords.title(row.title)).font(ClipsFont.name(15)).foregroundStyle(skin(.text)).lineLimit(2).multilineTextAlignment(.leading).padding(.top, 8)
                 Text(verbatim: "\(NumberWords.of(row.entries).capitalized) \(row.entries == 1 ? "clip" : "clips"), \(ClipsTime.clock(video?.durationSec ?? row.durationSec))\n\(Self.place(card, row, video?.made ?? row.made))").font(ClipsFont.label(12.5)).foregroundStyle(skin(.second)).lineSpacing(2).multilineTextAlignment(.leading)
             }
             .frame(width: size.width, alignment: .leading)

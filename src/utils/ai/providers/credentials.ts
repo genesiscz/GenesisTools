@@ -21,6 +21,8 @@ export interface ResolvedCredential {
     refreshToken?: string;
     authFile?: string;
     dataDir?: string;
+    /** The account that holds it, when the ladder of a provider found one. */
+    accountId?: string;
     /** Where the primary credential came from, for `doctor` and for logs. */
     source: CredentialSource;
     /** Set when `source` is "env", so a user can see which variable was spent. */

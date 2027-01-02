@@ -146,7 +146,7 @@ struct LookGalleryKeys: View {
         guard !title.isEmpty, let asked = asks else { return }
         (asks, name) = (nil, "")
         switch asked {
-        case .copy(let style): shelf.copy(style, as: title)
+        case .copy(let style): shelf.take(copyOf: style, as: title)
         case .rename(let style): shelf.rename(style, as: title)
         case .save: shelf.save(as: title, over: nil)
         }
@@ -179,6 +179,11 @@ struct LookGalleryKeys: View {
 }
 
 extension StyleShelf {
+    /// The copy is what stands in front of him: a value that he changed by hand since he took the style goes with it.
+    func take(copyOf style: LookStyle, as title: String) {
+        if style.id == chosenStyle?.id, isChanged { save(as: title, over: nil) } else { copy(style, as: title) }
+    }
+
     /// He changed something since he took the style.
     var isChanged: Bool {
         guard let style = chosenStyle, let look else { return false }

@@ -29,7 +29,7 @@ export function genesisAppDir(): string {
 }
 
 /** A rule of the app's Swift that callers must know about before they rely on it (app.ts `APP_ACCEPTS` says each). */
-export type AppCapability = "launcher-config" | "text-looks";
+export type AppCapability = "launcher-config" | "text-looks" | "speak-file";
 
 /**
  * Whether the installed GenesisTools.app accepts `capability`, from the manifest its build wrote beside the bundle

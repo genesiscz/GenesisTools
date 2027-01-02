@@ -301,6 +301,10 @@ private struct SentLine: View {
                     if record.can(.cancel) { Button(ClipsPostAct.cancel.title) { post.cancel(site.platform) }.buttonStyle(.clipsKey()) }
                     if record.can(.letgo) { Button(ClipsPostAct.letgo.title) { post.cancel(site.platform) }.buttonStyle(.clipsKey()) }
                 }
+                if record.state == "published", record.url == nil {
+                    Text("Paste its link, and the app counts the views.").font(ClipsFont.read(12.5)).foregroundStyle(skin(.second)).fixedSize(horizontal: false, vertical: true)
+                    PostLinkField { post.finish(site.platform, url: $0) }
+                }
             } else {
                 CutLine(share: nil).frame(height: 26)
             }

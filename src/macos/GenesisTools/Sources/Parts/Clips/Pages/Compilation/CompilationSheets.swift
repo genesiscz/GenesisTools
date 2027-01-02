@@ -221,7 +221,7 @@ struct PickCard: View {
                     .background { if number != nil { RoundedRectangle(cornerRadius: ClipsMeasure.cardCorner + 5, style: .continuous).inset(by: -5).strokeBorder(skin(.text), lineWidth: 3) } }
                     .overlay(alignment: .topLeading) { if let number { NumberTag(number: number, size: 31).offset(x: -10, y: -11).transition(moves.isFull ? .scale(scale: 1.7).combined(with: .opacity) : .opacity) } }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: card.title).font(ClipsFont.name(12.5)).foregroundStyle(skin(.text)).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+                    Text(verbatim: ClipsWords.title(card.title)).font(ClipsFont.name(12.5)).foregroundStyle(skin(.text)).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
                     Text(verbatim: ClipsTime.clock(card.stageSec)).font(ClipsFont.read(12)).monospacedDigit().foregroundStyle(skin(.second))
                     // A clip without a title and without a clear line has only its second as a name, and this says why it is here.
                     Text(verbatim: card.shortWords).font(ClipsFont.read(11.5)).foregroundStyle(skin(.second)).lineLimit(1).truncationMode(.tail)

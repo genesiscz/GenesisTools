@@ -34,6 +34,7 @@ const PARAMS = defineParams([
         default: 1,
         main: true,
         part: "size",
+        versions: ["circle"],
     },
     { id: "color", label: "Colour", kind: "color", default: YELLOW, main: true },
     {
@@ -56,6 +57,7 @@ const PARAMS = defineParams([
         step: 0.01,
         unit: "percent",
         default: 0.2,
+        versions: ["arrow"],
     },
     { id: "follow", label: "The view goes with it", kind: "switch", default: true },
     { id: "when", label: "When it shows", kind: "span", minSec: 0.3, maxSec: 60, default: null },

@@ -32,6 +32,7 @@ import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { skip } from "@genesiscz/utils/test/skip";
 import { ClickyLibraryUnavailableError, ensureClickyLibrary, unpackClickyLibrary } from "../clicky-library";
 import {
+    appAccepts,
     appBuildSdkProblem,
     appRebuildCommand,
     appStatus,
@@ -82,6 +83,14 @@ it("waits for a timed-out Swift command to exit before releasing its build slot"
     });
     await expect(waitForSwift(child, ["swift", "build"], 50)).rejects.toThrow("swift build did not finish");
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+});
+
+describe("appAccepts", () => {
+    it("names --speak-file only for a build that links the voices", () => {
+        expect(appAccepts(["hub"])).not.toContain("speak-file");
+        expect(appAccepts(["hub"])).toContain("launcher-config");
+        expect(appAccepts(["voices"])).toContain("speak-file");
+    });
 });
 
 describe("readAppFaceProcesses", () => {

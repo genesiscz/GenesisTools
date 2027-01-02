@@ -97,7 +97,7 @@ struct VideoPage: View {
                         VoiceMenu(model: model, voice: studio.video.series.voice, goneName: studio.voiceName)
                         Button { model.listen() } label: { Image(systemName: "speaker.wave.2.fill").font(.system(size: 12, weight: .bold)) }
                             .buttonStyle(.clipsKey()).disabled(!model.canListen)
-                            .instantTooltip(model.canListen ? "Hear the chosen sentence" : "Hear it after \"Make the video\"").accessibilityLabel("Hear the chosen sentence")
+                            .instantTooltip(model.canListen ? "Hear the chosen sentence" : model.rows.isEmpty ? "Write a sentence first" : "Hear it after \"Make the video\"").accessibilityLabel("Hear the chosen sentence")
                     }
                     .fixedSize()
                     Spacer(minLength: 0)
