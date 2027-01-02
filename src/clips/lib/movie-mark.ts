@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { movieMark } from "@genesiscz/utils/video/movie-mark";
 import { probeVideo } from "@genesiscz/utils/video/probe";
 import { VideoCommandExitError } from "@genesiscz/utils/video/process";
 import type { Clip } from "./clip";
@@ -11,11 +11,7 @@ import type { Clip } from "./clip";
 /** Two movies of this much the same length show the same seconds. */
 export const SAME_LENGTH_SEC = 0.5;
 
-/** Names the file that lies there now. Null: none. */
-export function movieMark(movie: string): string | null {
-    const file = statSync(movie, { throwIfNoEntry: false });
-    return file ? `${file.size}:${Math.round(file.mtimeMs)}` : null;
-}
+export { movieMark };
 
 /** The movie of the clip, and the seconds of the recording that it shows. */
 export const clipMark = ({ movie, durationSec, source }: Clip): string =>

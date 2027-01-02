@@ -1,7 +1,7 @@
 /** Half a second: the step of every number that is read over a whole recording. */
 export const STEP_SEC = 0.5;
 
-/** Read by our own code from the sound (Sensors/Measure/SoundMeasures.swift). */
+/** Read by our own code from the sound (GenesisKitVideo/Measure/SoundMeasures.swift). */
 const SOUND_COLUMNS = [
     "db",
     "peakDb",
@@ -15,7 +15,7 @@ const SOUND_COLUMNS = [
     "again",
     "againSec",
 ] as const;
-/** Heard by Apple's sound classifier in windows of 1.5 s, 0..1 (Sensors/Measure/ListenPass.swift). */
+/** Heard by Apple's sound classifier in windows of 1.5 s, 0..1 (GenesisKitVideo/Measure/ListenPass.swift). */
 const CLASS_COLUMNS = [
     "laughter",
     "scream",
@@ -32,7 +32,7 @@ const CLASS_COLUMNS = [
     "knock",
     "cough",
 ] as const;
-/** Seen in the smallest picture of the recording (Sensors/Measure/GlancePass.swift). */
+/** Seen in the smallest picture of the recording (GenesisKitVideo/Measure/PictureMeasures.swift). */
 const GLANCE_COLUMNS = ["light", "dark", "white", "color", "change", "cuts"] as const;
 
 export const COLUMNS = [...SOUND_COLUMNS, ...CLASS_COLUMNS, ...GLANCE_COLUMNS] as const;

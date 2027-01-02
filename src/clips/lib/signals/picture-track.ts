@@ -1,7 +1,7 @@
 import type { Box } from "../facts";
 import { usualOf } from "./series";
 
-/** The numbers of one face (Sensors/Measure/PictureFrame.swift), as shares of the face's own size. */
+/** The numbers of one face (GenesisKitVideo/Measure/PictureFrame.swift), as shares of the face's own size. */
 export interface FaceNumbers {
     box: Box;
     sure: number;
