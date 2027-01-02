@@ -904,17 +904,24 @@ static void *pacer(void *arg) {
         double busy = 0;
         int sampled = 0;
         if (read_ticks(after) == 0) {
-            double total = 0;
-            for (int i = 0; i < CPU_STATE_MAX; i++) total += (uint32_t)(after[i] - before[i]);
-            double idle = (uint32_t)(after[CPU_STATE_IDLE] - before[CPU_STATE_IDLE]);
-            // The counters stand still for up to a second: then keep the old reading and wait on.
-            if (have && total > 0) {
-                double t = now_s(), mine = own_cpu_s();
-                busy = 100.0 * (1.0 - idle / total) - 100.0 * (mine - own) / ((t - at) * cpu_count());
-                own = mine; at = t;
-                sampled = 1;
+            if (!have) {
+                // The first reading never came: this one is the start, and there is nothing to subtract from yet.
+                memcpy(before, after, sizeof before);
+                have = 1;
+                own = own_cpu_s(); at = now_s();
+            } else {
+                double total = 0;
+                for (int i = 0; i < CPU_STATE_MAX; i++) total += (uint32_t)(after[i] - before[i]);
+                double idle = (uint32_t)(after[CPU_STATE_IDLE] - before[CPU_STATE_IDLE]);
+                // The counters stand still for up to a second: then keep the old reading and wait on.
+                if (total > 0) {
+                    double t = now_s(), mine = own_cpu_s();
+                    busy = 100.0 * (1.0 - idle / total) - 100.0 * (mine - own) / ((t - at) * cpu_count());
+                    own = mine; at = t;
+                    sampled = 1;
+                    memcpy(before, after, sizeof before);
+                }
             }
-            if (!have || total > 0) { memcpy(before, after, sizeof before); have = 1; }
         }
         pthread_mutex_lock(&g_qmtx);
         if (cycle_ms) { sampled = 1; cycle = (cycle + 1) % 3; }
@@ -3108,7 +3115,7 @@ typedef struct {
     uint32_t flags;            // IDX_REC_* bits
 } IdxStateRec;
 #define IDX_REC_REUSABLE 1u    // stands in for the listing while the change time holds
-#define IDX_REC_SUMS     2u    // the sums fit their fields
+#define IDX_REC_SUMS     2u    // the sums of a whole listing, and they fit their fields
 /** A mapped state file and its lookup. `rec` stays NULL until the lookup stands, so a walk tests that one field. */
 typedef struct {
     const IdxStateHead *head;
@@ -3156,6 +3163,7 @@ static pthread_mutex_t g_idx_gatemtx = PTHREAD_MUTEX_INITIALIZER;
 static const char *g_idx_test_block = NULL;
 static const char *g_idx_test_block_prefix = NULL;
 static const char *g_idx_test_busy = NULL;   // CLONESIZE_TEST_BUSY_DIR: list this folder after 2.5 s of pure CPU
+static const char *g_idx_test_eio = NULL;    // CLONESIZE_TEST_EIO_DIR: the listing of this folder fails with EIO
 
 /** Flags a folder given up (watchdog or gate) and tells the caller on stderr. */
 static void idx_report_blocked(int node, const char *path, double waited_s) {
@@ -3503,11 +3511,16 @@ static void idx_take_rec(IdxOut *t, INode *me, const IdxStateRec *rec) {
     __atomic_add_fetch(&g_idx_reused, 1, __ATOMIC_RELAXED);
 }
 
+/** A record cannot stand in for a listing when a file of it reaches this walk's big-file floor: the walk reports those. */
+static int idx_holds_big(const IdxStateRec *rec) {
+    return rec->files && rec->max_file >= g_idx_big_floor;
+}
+
 /** The same for a child seen in its parent's listing, when it has no subdirectories. The caller holds the worker's lock. */
 static int idx_reuse_leaf(IdxOut *t, int node, int64_t ctime_ns) {
     INode *me = inode(node);
     int32_t r = dirstate_rec(&g_ist, me->fileid, IDX_REC_REUSABLE);
-    if (r < 0 || g_ist.first[r] >= 0 || g_ist.rec[r].ctime_ns != ctime_ns) return 0;
+    if (r < 0 || g_ist.first[r] >= 0 || g_ist.rec[r].ctime_ns != ctime_ns || idx_holds_big(&g_ist.rec[r])) return 0;
     idx_take_rec(t, me, &g_ist.rec[r]);
     return 1;
 }
@@ -3518,6 +3531,7 @@ static int idx_reuse_dir(IdxOut *t, const char *dirpath, int node) {
     int32_t r = dirstate_rec(&g_ist, me->fileid, IDX_REC_REUSABLE);
     if (r < 0) return 0;
     const IdxStateRec *rec = &g_ist.rec[r];
+    if (idx_holds_big(rec)) return 0;
     // One lstat() per subdirectory beats listing this one for their change times: 35 s against 51 s for 1.66 million
     // folders, because a listing pays for every file in it too (2026-12-29, benchmarks-du.md).
     struct stat st;
@@ -3558,7 +3572,9 @@ static int idx_save_state(const char *root, uint64_t fsid) {
             && n->files <= UINT32_MAX && n->max_file <= UINT32_MAX && n->newest_mtime_s <= INT32_MAX && n->newest_mtime_s >= INT32_MIN;
         IdxStateRec r = { n->fileid, n->ctime_ns, n->dlen, (uint32_t)ab, (uint32_t)pb, (uint32_t)n->files, (uint32_t)n->max_file,
                           (int32_t)n->newest_mtime_s, n->parent, at,
-                          (n->reusable && fits ? IDX_REC_REUSABLE : 0) | (fits ? IDX_REC_SUMS : 0) };
+                          (n->reusable && fits ? IDX_REC_REUSABLE : 0) |
+                          // A listing that stopped early summed part of the folder: its private sum is not one to carry on.
+                          (fits && !(n->flags & IDX_F_KEEP) ? IDX_REC_SUMS : 0) };
         at += (uint32_t)strlen(n->name) + 1;
         ok = fwrite(&r, sizeof r, 1, f) == 1;
     }
@@ -3616,6 +3632,7 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
         int n = with_priv ? getattrlistbulk(dfd, &g_idx_al, buf, sizeof buf, g_idx_alopt)
                           : getattrlistbulk(dfd, &g_idx_al_plain, buf, sizeof buf, g_idx_alopt_plain);
         int list_err = errno;
+        if (g_idx_test_eio && strcmp(dirpath, g_idx_test_eio) == 0) { n = -1; list_err = EIO; }
         if (!idx_claim(t)) { close(dfd); return 1; }
         if (n < 0) {
             if (is_denial(list_err)) { me->flags |= IDX_F_DENIED; __atomic_add_fetch(&g_idx_denied, 1, __ATOMIC_RELAXED); }
@@ -3968,6 +3985,12 @@ static int run_index(const char *root, int nthreads) {
     collect_foreign_mounts(root);
     int64_t root_mtime_ms = (int64_t)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000;
     int rootnode = idx_intern(-1, root, (uint64_t)st.st_ino, root_mtime_ms, 0);
+    // A region walk passes over the kept subfolders without recording them, and its state key would read as the
+    // whole tree's: it neither takes nor writes one.
+    if (g_idx_region) {
+        if (g_idx_state_in) g_idx_state_note = "region";
+        g_idx_state_in = g_idx_state_out = NULL;
+    }
     if (g_idx_state_in) idx_load_state(root, fsid);
 
     g_idx_walking = 1;
@@ -4201,6 +4224,7 @@ int main(int argc, char **argv) {
         g_profile = getenv("PROFILE") ? 1 : 0;
         g_idx_test_block = getenv("CLONESIZE_TEST_BLOCK_DIR");
         g_idx_test_busy = getenv("CLONESIZE_TEST_BUSY_DIR");
+        g_idx_test_eio = getenv("CLONESIZE_TEST_EIO_DIR");
         g_idx_test_block_prefix = getenv("CLONESIZE_TEST_BLOCK_NAME_PREFIX");
         if (getenv("CLONESIZE_TEST_MAX_STUCK") && atoi(getenv("CLONESIZE_TEST_MAX_STUCK")) > 0)
             g_idx_max_stuck = atoi(getenv("CLONESIZE_TEST_MAX_STUCK"));

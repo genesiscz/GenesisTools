@@ -1849,3 +1849,20 @@ Semantic control: candidate lists (path, size, mtime, inode) with and without st
 one file that was written between the two runs and one worktree that was checked out between them. The duplicate sets of
 the three walks are equal, by clone family: the representative of a family is the first path of the walk, and the native
 walk sorts. `dir-states.test.ts` covers every kind of change, and names the one that is missed on purpose.
+
+## 2027-01-02 07:38 — folder states: big-file floor, region walks, failed listings
+
+Four corrections of the `--index` walk. A folder with a file at or above the walk's `--big-file-floor` is listed
+again. A region walk takes and writes no state file. A folder whose listing failed gives its private size to no later
+walk. The pacer no longer subtracts from a first CPU reading that never came.
+
+Scratch tree: 3060 folders, 36000 files. `--index --min-dir-bytes 0`, the old and the new binary interleaved, 9 runs
+each. Load average 32 to 54, so read the spread, not the median alone. System CPU seconds, min / median / max:
+
+| walk | before | after |
+| --- | --- | --- |
+| full | 0.22 / 0.26 / 0.37 | 0.19 / 0.30 / 0.35 |
+| with its state | 0.00 / 0.00 / 0.00 | 0.00 / 0.00 / 0.01 |
+
+The two ranges overlap: no difference is measured. Files, folders, allocated, logical and private bytes and the count of
+reused folders (3061) are identical for both binaries.

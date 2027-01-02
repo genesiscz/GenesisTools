@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
     appendFileSync,
+    constants,
+    copyFileSync,
+    existsSync,
     mkdirSync,
     mkdtempSync,
     realpathSync,
@@ -14,6 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listBigFiles } from "../engine";
 import { buildIndex, statePathFor } from "../index/build";
+import { runIndexWalk, type WalkOptions } from "../index/walk";
 import { dirStatesCovering } from "./dir-states";
 import { FULL_WALK_OVERDUE_MS } from "./quiet";
 import type { GrowthRoot } from "./roots";
@@ -141,5 +145,58 @@ describe.if(process.platform === "darwin")("a listing that skips what a growth w
         await expect(
             listBigFiles({ roots: [tree], minBytes: FLOOR, keepPrefixes: [".cold-"], dirStates })
         ).rejects.toThrow("exited with 2");
+    });
+
+    const walk = (extra: Partial<WalkOptions>) =>
+        runIndexWalk({
+            root: tree,
+            minDirBytes: 0,
+            bigFileFloor: 1024 * KB * KB,
+            bigFileLimit: 100,
+            private: true,
+            excludes: [],
+            includeCloud: false,
+            ...extra,
+        });
+
+    it("reports big files of a folder its state could stand in for when this walk asks for smaller ones", async () => {
+        oldFile(join(tree, "repo/wide"), 150 * KB);
+        const state = join(base, "floor.state");
+        await walk({ stateOut: state });
+
+        const again = await walk({ stateIn: state, bigFileFloor: FLOOR });
+
+        expect(again.end.state).toBe("used");
+        expect(again.big.map((file) => file.p).sort()).toEqual(
+            ["big/lib.js", "repo/.git/pack", "repo/wide"].map((path) => join(tree, path))
+        );
+    });
+
+    it("neither takes nor writes a folder state in a region walk, which skips the kept folders", async () => {
+        const keep = join(base, "keep");
+        writeFileSync(keep, "");
+        const state = join(base, "region.state");
+
+        const region = await walk({ keepFile: keep, stateIn: statePathFor(root.db), stateOut: state });
+
+        expect(region.end).toMatchObject({ state: "region", state_saved: 0, reused: 0 });
+        expect(existsSync(state)).toBe(false);
+    });
+
+    it("does not carry the private size of a folder whose listing failed into the next walk", async () => {
+        const shared = join(tree, "shared");
+        mkdirSync(shared);
+        oldFile(join(shared, "one"), 400 * KB);
+        copyFileSync(join(shared, "one"), join(shared, "two"), constants.COPYFILE_FICLONE_FORCE);
+        utimesSync(join(shared, "two"), DAYS_AGO, DAYS_AGO);
+        const state = join(base, "eio.state");
+        const privateOf = (output: Awaited<ReturnType<typeof walk>>) =>
+            output.nodes.find((node) => node.n === "shared")?.v;
+        const truth = privateOf(await walk({}));
+
+        await walk({ stateOut: state, env: { CLONESIZE_TEST_EIO_DIR: shared } });
+        const again = await walk({ stateIn: state, stateOut: join(base, "eio.next") });
+
+        expect(privateOf(again)).toBe(truth);
     });
 });
