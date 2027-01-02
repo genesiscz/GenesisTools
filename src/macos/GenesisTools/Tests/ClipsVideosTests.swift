@@ -307,6 +307,7 @@ final class ClipsVideosTests: ClipsWindowCase {
     func testOnePressTakesTheMusicOutOfEveryClipWhoseVoiceCanStandAlone() async throws {
         let (model, _) = try await openVideo()
         var video = try XCTUnwrap(model.open)
+        video.compilation.clipMusic = nil
         XCTAssertTrue(WholeBar.clipMusicItems(video) { _ in }.isEmpty, "a service that cannot do it offers nothing")
         video.compilation.clipMusic = "keep"
         for index in video.entries.indices { video.entries[index].shows.music = ClipsCompilation.Entry.OwnMusic.none }
