@@ -5426,6 +5426,16 @@ test("the resident sources read a store again only after it changed, and always 
         expect(reads).toEqual(["inboxData"]);
         await read(stale + 2);
         expect(reads).toEqual([]);
+
+        // "Mark all read" moves no store: it is a time in the state of the widget, and the counts follow it at once.
+        appendEntry(entry("three", stale + 3));
+        const unread = await read(stale + 4);
+        await mutateWidgetState(directory, (state) => {
+            state.inboxClearedAt = stale + 5;
+        });
+        const cleared = await read(stale + 6);
+        expect(reads).toContain("inboxData");
+        expect(cleared.notifications).not.toEqual(unread.notifications);
     });
 });
 

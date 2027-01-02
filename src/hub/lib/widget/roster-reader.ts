@@ -54,8 +54,9 @@ const MAX_GAP_MS = 30_000;
 const AWAY_GAP_MS = 60_000;
 /**
  * The pause after a run is at least this many times the run's wall time (a loaded machine backs off) and its CPU
- * time: a steady stream of changes keeps the roster under 3.3% of a core. A warm run costs 0.15 to 0.3 s of CPU, so the
- * list is at most 5 to 9 s old. It was 20 times (5%) while a run read each finished rollout again and cost 0.65 s.
+ * time: a steady stream of changes keeps the roster under 3.3% of a core. A warm run costs 0.15 to 0.3 s of CPU, which is
+ * 5 to 9 s, so `MIN_GAP_MS` decides and the list is about 10 s old at most. A run that read each finished rollout again
+ * cost 0.65 s, and 20 times that was a pause of 13 s.
  */
 const GAP_PER_WALL = 10;
 const GAP_PER_CPU = 30;
