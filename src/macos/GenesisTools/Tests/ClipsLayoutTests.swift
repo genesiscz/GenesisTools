@@ -50,7 +50,9 @@ final class ClipsLayoutTests: ClipsWindowCase {
     /// over the face.
     func testTheHandsFollowAFaceBelowThatOnlyItsSceneHas() async throws {
         let model = try await openLayouts()
-        try await until("the playhead") { model.player.second > 12 }
+        // This clip has no movie on the disk. The playhead once went back to 0 when the player found that out.
+        try await until("the answer of the player") { if case .unavailable = model.player.status { true } else { false } }
+        XCTAssertEqual(model.player.second, 13)
         model.choose(layout: try layout("camera-below", model))
         await model.changing?.value
         let layout = try XCTUnwrap(model.layoutInHand), parts = try XCTUnwrap(model.partsInHand(of: layout))

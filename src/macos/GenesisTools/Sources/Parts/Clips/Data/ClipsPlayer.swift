@@ -108,7 +108,7 @@ final class ClipsPlayer {
         av.automaticallyWaitsToMinimizeStalling = true
         ticks = av.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
-                guard let self, self.seeks == 0, time.isNumeric else { return }
+                guard let self, self.seeks == 0, time.isNumeric, self.av.currentItem != nil else { return }
                 if self.plays, self.spans.isEmpty, let gap = self.gaps.first(where: { $0.lowerBound <= time.seconds && time.seconds < $0.upperBound - 0.05 }) { return self.seek(gap.upperBound) }
                 self.second = Self.sourceSecond(time.seconds, in: self.spans)
                 self.followTwin(playing: self.plays)
@@ -253,8 +253,11 @@ final class ClipsPlayer {
         status = .loading
     }
 
+    /// The playhead stays where the person put it: the pages beside the picture read it, and "Try again" starts there.
     func fail(_ sentence: String, page: URL?) {
+        let held = second
         clear()
+        second = held
         status = .unavailable(sentence, page: page)
     }
 
