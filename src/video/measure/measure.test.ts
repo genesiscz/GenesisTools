@@ -6,7 +6,9 @@ import { makeTempDir } from "@genesiscz/utils/paths";
 import { editProjectSchema } from "@genesiscz/utils/recording-editor/project";
 import type { Channel, SensorId } from "@genesiscz/utils/video/measure/channel";
 import { detector, type SaidWord, type Turn } from "@genesiscz/utils/video/measure/detector";
+import { Command } from "commander";
 import { measureHandlers } from "./api";
+import { registerMeasureCommands } from "./commands";
 import { FILM_DEFAULTS } from "./film";
 import { conclude } from "./judge";
 import type { ModelAsk, OpenDoor } from "./model/door";
@@ -26,7 +28,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 function movie(name: string): string {
     const path = join(dir, name);
-    writeFileSync(path, "not a movie");
+    writeFileSync(path, "not a video");
     return path;
 }
 
@@ -105,6 +107,19 @@ function fakeSensors(started: SensorId[]): Record<SensorId, Sensor> {
 
 const opened = (path: string, extra: { speakers?: number; from?: number; to?: number } = {}) =>
     openAnalysis({ target: path, ...extra }, async () => 60);
+
+test("the help has a place and a short line for every command", () => {
+    const program = new Command();
+    registerMeasureCommands(program);
+    const [readout] = program.commands;
+    expect(readout.commands.filter((one) => !one.helpGroup() || !one.summary()).map((one) => one.name())).toEqual([]);
+
+    const help = readout.helpInformation();
+    const places = ["Measure:", "run ", "preflight ", "Report and film:", "Say what you know:", "Parts of a run:"];
+    expect(places.map((place) => help.indexOf(place))).toEqual(
+        places.map((place) => help.indexOf(place)).sort((a, b) => a - b)
+    );
+});
 
 describe("a saved pass", () => {
     test("keeps a hole as a hole and rounds to what the channel can tell", () => {
@@ -266,6 +281,10 @@ describe("the sensors", () => {
 });
 
 describe("the preflight", () => {
+    test("says that there is no video, and not what the system says", async () => {
+        await expect(preflight(join(dir, "gone.mp4"))).rejects.toThrow("There is no video at");
+    });
+
     test("saves nothing", async () => {
         const before = listAnalyses().length;
         const answer = await preflight(movie("look.mp4"), {
@@ -348,7 +367,7 @@ function madeDoor(...answers: unknown[]): { door: OpenDoor; asked: ModelAsk[] } 
     return { door, asked };
 }
 
-describe("talk about a movie", () => {
+describe("talk about a video", () => {
     const interview = async (name: string) => {
         const analysis = await opened(movie(name), { speakers: 2 });
         return { analysis, options: { sensors: interviewSensors() } };

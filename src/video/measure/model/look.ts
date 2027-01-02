@@ -71,7 +71,7 @@ function promptOf(analysis: Analysis, talk: Talk, labels: ReadonlyMap<string, st
     );
     const words = (talk.words ?? []).map((word) => word.text).join(" ");
     return [
-        `The pictures are frames of the movie from ${sayTime(analysis.range.fromSec)} to ${sayTime(analysis.range.toSec)}, each with its time.`,
+        `The pictures are frames of the video from ${sayTime(analysis.range.fromSec)} to ${sayTime(analysis.range.toSec)}, each with its time.`,
         "",
         "Questions and answers:",
         asData(said.length > 0 ? said.join("\n") : words),

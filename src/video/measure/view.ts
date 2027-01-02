@@ -12,7 +12,7 @@ import { type Evidence, isMissing } from "@genesiscz/utils/video/measure/detecto
 import { QUANTITIES } from "@genesiscz/utils/video/measure/quantity";
 import type { Reading } from "@genesiscz/utils/video/measure/reading";
 import type { ReadingsFile } from "@genesiscz/utils/video/measure/run";
-import { sayValue } from "@genesiscz/utils/video/measure/say";
+import { sayValue, sentence } from "@genesiscz/utils/video/measure/say";
 import { sayStrength } from "@genesiscz/utils/video/measure/science";
 import { movieMark } from "@genesiscz/utils/video/movie-mark";
 import { z } from "zod";
@@ -270,8 +270,6 @@ function laneOf({ name, of, evidence, readings, range, who, places }: LaneInput)
         },
     ];
 }
-
-const sentence = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
 
 /** "The evidence is weak: a small difference …", or only the first part when no study compared lies with truths. */
 function evidenceOf({ strength, evidence }: Pick<Clue, "strength" | "evidence">): string {

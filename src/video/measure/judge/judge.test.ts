@@ -43,7 +43,7 @@ describe("the judge file", () => {
         expect(SafeJSON.stringify(sheet)).not.toContain("/made/");
     });
 
-    test("fewer moments are chosen by what is in them and never by the meter, in the order of the movie", () => {
+    test("fewer moments are chosen by what is in them and never by the meter, in the order of the video", () => {
         const few = sheetOf({ ...made, moments: 2 });
         expect(few.moments).toHaveLength(2);
         expect(few.left).toContain("the meter had no say");

@@ -665,27 +665,27 @@ had read 119, and two jumps on the Moon at 1.72 and 1.73 m/s2 (the Moon pulls wi
 
 | Command | What it does |
 |---------|--------------|
-| `readout preflight <movie>` | What can be measured (yes, weak or no, with the reason) and the time it takes; saves nothing |
-| `readout run <movie or id>` | Runs the passes that are missing, then the detectors |
-| `readout sense <movie or id> --passes words,turns` | Runs only these passes |
+| `readout preflight <video>` | What can be measured (yes, weak or no, with the reason) and the time it takes; saves nothing |
+| `readout run <video or id>` | Runs the passes that are missing, then the detectors |
+| `readout sense <video or id> --passes words,turns` | Runs only these passes |
 | `readout show <id>`, `readout list` | The readings of one analysis; all analyses |
 | `readout who <id> --speaker A --name <name>` | Who speaks: the number of people, a name, a face |
 | `readout follow`, `readout length` | Save a point to follow and a length that you know |
 | `readout baseline <id> --of speaker:A --from 10 --to 60` | Choose by hand what a subject is compared with |
 | `readout note <id> --reading <reading> --text <text>` | A possible meaning, kept apart from the measurement |
-| `readout clues [id or movie] [--id pitch]` | Every clue: what research says with its sources, how it is read here, and the values of one analysis with their times |
-| `readout exchanges <movie or id> --speakers 2` | Each question beside its answer, with times and marks |
-| `readout mark <movie or id> --property replies --quote <words>` | A mark on words; refused when nobody said them. `--id <mark> --agreed` agrees with one |
-| `readout fair <movie or id>` | Whether a speaker's moments may be compared; `--speaker A --question same-topic --answer no --because <why>` answers one question; `--agree` takes over what a model answered |
+| `readout clues [id or video] [--id pitch]` | Every clue: what research says with its sources, how it is read here, and the values of one analysis with their times |
+| `readout exchanges <video or id> --speakers 2` | Each question beside its answer, with times and marks |
+| `readout mark <video or id> --property replies --quote <words>` | A mark on words; refused when nobody said them. `--id <mark> --agreed` agrees with one |
+| `readout fair <video or id>` | Whether a speaker's moments may be compared; `--speaker A --question same-topic --answer no --because <why>` answers one question; `--agree` takes over what a model answered |
 | `readout meter <id>` | The lie meter of each moment: how far it leans, its range, what each clue adds, and which questions are open |
 | `readout truth <id> --moment <moment> --says lie --source <where from>` | A moment whose truth you know from outside the video; without arguments, how often the meter was right |
-| `readout look <movie or id>` | A model picks moments to measure closely, marks words and answers fairness questions |
+| `readout look <video or id>` | A model picks moments to measure closely, marks words and answers fairness questions |
 | `readout judge <id> [--to file.json]` | Writes one JSON file for any judging model: moments, values, clues, pictures, and empty fields to fill in |
 | `readout report <file or id> [--as md,html]` | Checks the filled-in fields and makes the report, as Markdown and as one HTML page |
 | `readout conclude <id>` | A model of your account fills in the same fields |
-| `readout open [movie or id]` | Opens the window: the video over its curves and moments, the lie meter of each moment, every clue, and the report |
+| `readout open [video or id]` | Opens the window: the video over its curves and moments, the lie meter of each moment, every clue, and the report |
 | `readout serve` | The service behind the window, which starts it by itself; it ends after 10 minutes without a window or a measurement |
-| `readout film <id>` | Writes an edit for the recorder: the movie with its curves, and the chosen moments again with their values. `tools recorder edit <file>` opens it. A film that you changed is kept when a new one is made |
+| `readout film <id>` | Writes an edit for the recorder: the video with its curves, and the chosen moments again with their values. `tools recorder edit <file>` opens it. A film that you changed is kept when a new one is made |
 
 ### The lie meter
 

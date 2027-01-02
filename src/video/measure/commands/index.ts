@@ -6,6 +6,7 @@ import type { Command } from "commander";
 import { MEASURE_METHODS, measureCalls } from "../api";
 import { READOUT } from "../name";
 import { measureAnswer } from "../render";
+import { arrangeHelp, inHelpOrder } from "./help";
 import { registerWindowCommands } from "./window";
 
 const PREFIX = `${READOUT.command}_`;
@@ -22,7 +23,7 @@ export function registerMeasureCommands(program: Command): void {
             global: "video",
             title: READOUT.title,
             summary: "Measure what happens in a video",
-            methods,
+            methods: inHelpOrder(methods),
         },
         measure,
         {
@@ -65,4 +66,5 @@ export function registerMeasureCommands(program: Command): void {
         }
     );
     registerWindowCommands(measure);
+    arrangeHelp(measure);
 }

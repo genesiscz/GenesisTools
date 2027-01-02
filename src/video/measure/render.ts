@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatDuration } from "@genesiscz/utils/format";
 import { formatTable } from "@genesiscz/utils/table";
@@ -97,11 +98,14 @@ function readingsText(result: Pick<z.output<typeof measureShow.result>, "reading
 
         for (const row of result.readings) {
             lines.push(
-                `${row.id}: ${row.rule}. Read from ${row.basis}.`,
-                ...(row.chance === null ? [] : [`  ${row.chance}`]),
+                `${row.id}: read from ${row.basis}.${row.chance === null ? "" : ` ${row.chance}`}`,
                 ...row.assumes.map((one) => `  Assumes: ${one}`)
             );
         }
+
+        // Ten pitches have one rule, which is a long text.
+        const rules = new Set(result.readings.map(({ title, rule }) => `Rule of ${title}: ${rule}.`));
+        lines.push("", ...rules, "");
     } else {
         lines.push("No reading.");
     }
@@ -214,7 +218,7 @@ function showText(result: z.output<typeof measureShow.result>): string {
     const { analysis, movieChanged, notes } = result;
     return [
         `${result.id}: ${analysis.movie.path}`,
-        ...(movieChanged ? ["The movie changed since this analysis was made. Run it again."] : []),
+        ...(movieChanged ? ["The video changed since this analysis was made. Run it again."] : []),
         readingsText(result),
         ...notes.map((note) => {
             const gone = note.readingGone ? " (its reading is gone)" : "";
@@ -266,7 +270,7 @@ function cluesText({ analysis, clues }: z.output<typeof measureClues.result>): s
             ...(clue.usualCauses.length > 0 ? [`Everyday causes: ${clue.usualCauses.join("; ")}`] : []),
             ...(clue.needs.length > 0 ? [`Needed before two moments are compared: ${clue.needs.join("; ")}`] : []),
             ...clue.rules.flatMap(({ title, say, proof }) => [`Rule of ${title}: ${say}`, ...proof]),
-            ...(analysis !== null && clue.because !== null ? [`In this movie: ${clue.because}`] : []),
+            ...(analysis !== null && clue.because !== null ? [`In this video: ${clue.because}`] : []),
             ...clue.rows.map((row) => `${row.at} ${row.value} (${row.error})${row.against ? `, ${row.against}` : ""}`),
             ...clue.sources.flatMap(({ authors, year, title, url, read, quotes }) => [
                 `- ${authors} (${year}). ${title}. ${url} (${read === "part" ? "read in part" : `read: ${read}`})`,
@@ -300,18 +304,33 @@ function meterText({ id, moments }: z.output<typeof measureMeter.result>): strin
         return `${id}: nobody said who speaks, so there is no moment to judge: ${readoutCommand("who")} ${id} --speakers <n>`;
     }
 
+    const open = new Map<string, { asks: string; because: string; moments: number }>();
+
+    for (const one of moments.flatMap((moment) => moment.open)) {
+        open.set(one.id, { asks: one.asks, because: one.because, moments: (open.get(one.id)?.moments ?? 0) + 1 });
+    }
+
     return [
         id,
-        ...moments.flatMap(({ id: moment, fromSec, toSec, question, said, meter, open, truth }) => [
+        ...moments.flatMap(({ id: moment, fromSec, toSec, question, said, meter, truth }) => [
             "",
             `${moment}, ${sayTime(fromSec)} to ${sayTime(toSec)}${truth === null ? "" : `, known as ${truth === "lie" ? "a lie" : "true"}`}`,
             ...(question === null ? [] : [`  asked: ${question}`]),
             ...(said === null ? [] : [`  said: ${said}`]),
             `  ${scaleText(meter)} ${meter.title}`,
             ...meter.lines.map((line) => `  ${line}`),
-            ...meter.shares.map((share) => `  - ${share.title}: ${share.says}, ${share.because}`),
-            ...open.map((one) => `  ? ${one.id}: ${one.asks} (${one.because})`),
+            ...meter.shares
+                .filter(({ counts }) => counts)
+                .map((share) => `  - ${share.title}: ${share.says}, ${share.because}`),
+            ...meter.shares
+                .filter(({ counts }) => !counts)
+                .map((share) => `  - ${share.title} counts for nothing: ${share.because}`),
         ]),
+        ...(open.size > 0 ? ["", "Questions about a fair comparison that only a person or a model can answer:"] : []),
+        ...[...open].map(
+            ([question, one]) =>
+                `? ${question}: ${one.asks} (${one.because}; ${one.moments} of ${moments.length} moments)`
+        ),
         "",
         moments[0].meter.means,
         moments[0].meter.tested,
@@ -385,12 +404,12 @@ const TEXT: Record<string, (result: unknown) => string> = {
         const { analyses } = measureList.result.parse(result);
         return analyses.length > 0
             ? table(
-                  ["ID", "RECIPE", "READINGS", "MOVIE"],
+                  ["ID", "RECIPE", "VALUES", "VIDEO"],
                   analyses.map((entry) => [
                       entry.id,
                       entry.recipe,
                       entry.readings === null ? "not run" : String(entry.readings),
-                      entry.movie,
+                      basename(entry.movie),
                   ])
               )
             : "No analysis is saved.";

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { median } from "@genesiscz/utils/math";
 import type { SensorId, Span } from "@genesiscz/utils/video/measure/channel";
@@ -47,6 +48,11 @@ export function frameRateOf(times: readonly number[]): { fps: number; evenSteps:
 
 export async function readMovie(movie: string, signal?: AbortSignal): Promise<MovieRead> {
     const path = resolve(movie);
+
+    if (!existsSync(path)) {
+        throw new Error(`There is no video at ${path}`);
+    }
+
     const [info, media, packets] = await Promise.all([
         probeVideo({ input: path, signal, hdr: "allow" }),
         readMediaFacts({ input: path, signal }),
@@ -192,7 +198,7 @@ export async function preflight(
         askFirst.push({
             id: "length",
             says: "How long is something in the picture that you know?",
-            command: readoutCommand("length", "<movie>"),
+            command: readoutCommand("length", "<video>"),
         });
     }
 
@@ -202,7 +208,7 @@ export async function preflight(
         askFirst.push({
             id: "range",
             says: "The video is long. Which part of it?",
-            command: readoutCommand("run", "<movie>", "--from <sec>", "--to <sec>"),
+            command: readoutCommand("run", "<video>", "--from <sec>", "--to <sec>"),
         });
     }
 

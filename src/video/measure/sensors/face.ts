@@ -97,7 +97,7 @@ function follow(frames: readonly FrameLine[]): Followed[] {
 /** The channels of each face, face 1 being the one that is seen longest. */
 export function channelsOfFaces(frames: readonly FrameLine[]): { clock: Clock; channels: Channel[] } {
     if (frames.length === 0) {
-        throw new Error("the movie has no picture that could be read");
+        throw new Error("the video has no picture that could be read");
     }
 
     const clock: Clock = {

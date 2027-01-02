@@ -57,7 +57,7 @@ const textsOf = (drawing: ReturnType<typeof film>["drawings"][string]) =>
     drawing.marks.flatMap((mark) => (mark.kind === "text" ? mark.spans.map(({ text }) => text) : []));
 
 describe("the film", () => {
-    test("plays all of the movie once, and each chosen moment again and then still", () => {
+    test("plays all of the video once, and each chosen moment again and then still", () => {
         const { clips } = film().edit;
         const played = clips.filter(({ id }) => id.startsWith("play-"));
         expect(played.map(({ fromUs, toUs }) => [fromUs, toUs])).toEqual([
@@ -181,7 +181,7 @@ describe("the film", () => {
         expect(way[0]?.[0][0]).toBeCloseTo(0.5, 1);
     });
 
-    test("is high enough to be read when the movie is small, and is not made with nothing to show", () => {
+    test("is high enough to be read when the video is small, and is not made with nothing to show", () => {
         const input = {
             movie: { path: "/movies/talk.mp4", width: 480, height: 360, durationSec: 60 },
             range: { fromSec: 0, toSec: 60 },

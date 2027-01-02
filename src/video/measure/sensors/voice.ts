@@ -10,7 +10,7 @@ export function channelsOfVoice(lines: readonly VoiceLine[]): Channel[] {
     const [first] = lines;
 
     if (!first) {
-        throw new Error("the movie has no sound that could be read");
+        throw new Error("the video has no sound that could be read");
     }
 
     const { fromSec, stepSec, windowSec } = first;

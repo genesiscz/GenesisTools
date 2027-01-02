@@ -42,19 +42,19 @@ export const WINDOW_METHODS = [
         params: z.object({ analysis, from: z.number().min(0), to: z.number().positive() }),
         result: z.object({ fromSec: z.number(), toSec: z.number(), lanes: z.array(laneSchema) }),
         effect: "read",
-        doc: "The curves of a part of the movie, with as many values as the whole has in the view.",
+        doc: "The curves of a part of the video, with as many values as the whole has in the view.",
     }),
     defineMethod({
         name: "open",
         params: z.object({ path: z.string().min(1).describe("a local video file") }),
         result: z.object({ analysis: z.string() }),
         effect: "reversible",
-        doc: "Save an analysis of a movie without a measurement, or answer the one that is there.",
+        doc: "Save an analysis of a video without a measurement, or answer the one that is there.",
     }),
     defineMethod({
         name: "start",
         params: z.object({
-            target: z.string().min(1).describe("an analysis id or the path of a movie"),
+            target: z.string().min(1).describe("an analysis id or the path of a video"),
             kind: z.enum(["run", "conclude"]).default("run"),
             speakers: z.number().int().min(1).max(6).optional(),
             from: z.number().min(0).optional(),

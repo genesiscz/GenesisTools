@@ -14,7 +14,7 @@ export function channelsOfPoints(
     lines: readonly PointsLine[]
 ): { clock: Clock; channels: Channel[] } {
     if (!followed || lines.length === 0) {
-        throw new Error("the movie has no picture that could be read");
+        throw new Error("the video has no picture that could be read");
     }
 
     const clock: Clock = {

@@ -48,12 +48,12 @@ const READER_FAIRNESS_IDS = Object.entries(FAIRNESS).flatMap(([id, { by }]) => (
     ...ReaderFairnessId[],
 ];
 const saidPartSchema = z.object({ speaker: z.string(), text: z.string(), fromSec: z.number(), toSec: z.number() });
-const target = z.string().min(1).describe("an analysis id (readout_list) or the path of a movie");
-const from = z.number().min(0).optional().describe("start of the part, in seconds of the movie");
-const to = z.number().positive().optional().describe("end of the part, in seconds of the movie");
+const target = z.string().min(1).describe("the id of an analysis, or the path of a video");
+const from = z.number().min(0).optional().describe("start of the part, in seconds of the video");
+const to = z.number().positive().optional().describe("end of the part, in seconds of the video");
 const speakers = z.number().int().min(1).max(6).optional().describe("how many people speak; it is never guessed");
 const words = z.string().optional().describe("a transcript that is already there (.json with segments)");
-const recipe = z.enum(RECIPE_IDS).optional().describe("what the movie shows (default speaker)");
+const recipe = z.enum(RECIPE_IDS).optional().describe("what the video shows (default speaker)");
 
 const readingRowSchema = z.object({
     id: z.string(),
@@ -148,7 +148,7 @@ export const measureSense = defineMethod({
     }),
     result: senseResult,
     effect: "reversible",
-    doc: "Run only these passes over a movie and save them. A saved pass is not made again. No transcription and no account is started.",
+    doc: "Run only these passes over a video and save them. A saved pass is not made again. No transcription and no account is started.",
 });
 
 export const measureRun = defineMethod({
@@ -202,7 +202,7 @@ export const measureFollow = defineMethod({
     params: z.object({
         target,
         name: z.string().min(1).describe("what the point is on: backpack"),
-        at: z.number().min(0).describe("the second of the movie at which the point was chosen"),
+        at: z.number().min(0).describe("the second of the video at which the point was chosen"),
         x: z.number().describe("pixels from the left of the picture"),
         y: z.number().describe("pixels from the top of the picture"),
         still: z.boolean().optional().describe("a point of the background, which tells how the camera moved"),
@@ -226,7 +226,7 @@ export const measureLength = defineMethod({
     params: z.object({
         target,
         of: z.string().min(1).describe("the thing that the length belongs to"),
-        at: z.number().min(0).describe("the second of the movie at which the line was drawn"),
+        at: z.number().min(0).describe("the second of the video at which the line was drawn"),
         line: z.array(z.number()).length(4).describe("x1,y1,x2,y2 in pixels of the picture"),
         metres: z.number().positive().describe("the known length"),
         error: z.number().min(0).describe("how much the known length can be wrong, in metres"),
@@ -310,7 +310,7 @@ const clueSchema = z.object({
 export const measureClues = defineMethod({
     name: "readout_clues",
     params: z.object({
-        target: target.optional().describe("an analysis id or a movie; absent: the clues without a value"),
+        target: target.optional().describe("an analysis id or a video; absent: the clues without a value"),
         id: z.string().optional().describe("one clue: pitch"),
     }),
     result: z.object({ analysis: z.string().nullable(), clues: z.array(clueSchema) }),
@@ -346,7 +346,7 @@ export const measureMark = defineMethod({
     }),
     result: saidSchema.extend({ marks: z.array(markSchema) }),
     effect: "reversible",
-    doc: "Mark words of the movie: whether an answer replies, what can be checked, which passages do not fit. A quote that nobody said is refused. A mark is no reading.",
+    doc: "Mark words of the video: whether an answer replies, what can be checked, which passages do not fit. A quote that nobody said is refused. A mark is no reading.",
 });
 
 const verdictSchema = z.enum(["yes", "no", "unknown"]);
@@ -428,7 +428,7 @@ export const measureJudge = defineMethod({
 export const measureReport = defineMethod({
     name: "readout_report",
     params: z.object({
-        target: z.string().min(1).describe("an analysis id, a movie, or a judge file (.json) that somebody filled in"),
+        target: z.string().min(1).describe("an analysis id, a video, or a judge file (.json) that somebody filled in"),
         to: z.string().optional().describe("the folder of the report; the folder of the analysis without it"),
         as: z.array(z.enum(REPORT_KINDS)).min(1).optional().describe("md, html or both (both)"),
     }),
@@ -490,7 +490,7 @@ export const measureTruth = defineMethod({
     params: z.object({
         target: target.optional(),
         moment: z.string().optional().describe("the id of a moment (readout_meter)"),
-        says: z.enum(["lie", "true"]).optional().describe("what the moment was, known from outside the movie"),
+        says: z.enum(["lie", "true"]).optional().describe("what the moment was, known from outside the video"),
         source: z.string().optional().describe("where that is known from"),
     }),
     result: z.object({
@@ -500,7 +500,7 @@ export const measureTruth = defineMethod({
         needs: z.object({ lies: z.number(), truths: z.number(), people: z.number() }),
     }),
     effect: "reversible",
-    doc: "Save a moment whose truth is known from outside the movie, and tell how often the lie meter was right on all saved ones. It gives no rate before there are enough of them.",
+    doc: "Save a moment whose truth is known from outside the video, and tell how often the lie meter was right on all saved ones. It gives no rate before there are enough of them.",
 });
 
 export const measureFilm = defineMethod({
@@ -524,7 +524,7 @@ export const measureFilm = defineMethod({
             .describe("where the last film went, when somebody may have changed it in the recorder"),
     }),
     effect: "reversible",
-    doc: "Write the film of an analysis: an edit for the recorder that plays the movie with its curves and shows the chosen moments again, with each value and its error. It renders nothing.",
+    doc: "Write the film of an analysis: an edit for the recorder that plays the video with its curves and shows the chosen moments again, with each value and its error. It renders nothing.",
 });
 
 export const MEASURE_METHODS = [

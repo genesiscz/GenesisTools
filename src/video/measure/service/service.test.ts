@@ -93,7 +93,7 @@ async function connected(name: string) {
 describe("the service", () => {
     const { analysis, file } = madeInterview();
     const movie = join(dir, "interview.mp4");
-    writeFileSync(movie, "not a movie");
+    writeFileSync(movie, "not a video");
     saveAnalysis({ ...analysis, movie: { ...analysis.movie, path: movie } });
     saveReadings(analysis.id, file);
 
@@ -152,8 +152,8 @@ describe("the runs", () => {
     test("a failure keeps its sentence", async () => {
         const ended = Promise.withResolvers<Run>();
         const runs = new Runs((run) => run.state === "failed" && ended.resolve(run));
-        runs.start("a", "run", () => Promise.reject(new Error("The movie is gone")));
-        expect(await ended.promise).toMatchObject({ state: "failed", message: "The movie is gone" });
+        runs.start("a", "run", () => Promise.reject(new Error("The video is gone")));
+        expect(await ended.promise).toMatchObject({ state: "failed", message: "The video is gone" });
         expect(runs.isBusy).toBe(false);
     });
 });

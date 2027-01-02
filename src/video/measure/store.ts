@@ -315,7 +315,7 @@ export async function openAnalysis(
     const mark = movieMark(path);
 
     if (mark === null) {
-        throw new Error(`${opening.target} is neither an analysis (${readoutCommand("list")}) nor a movie`);
+        throw new Error(`${opening.target} is neither an analysis (${readoutCommand("list")}) nor a video`);
     }
 
     const durationSec = await durationOf(path);
@@ -338,7 +338,7 @@ export async function openAnalysis(
 
     if (!range && durationSec > LONGEST_WITHOUT_RANGE_SEC) {
         throw new Error(
-            `The movie is ${Math.round(durationSec / 60)} minutes long. Choose a part of it with --from and --to`
+            `The video is ${Math.round(durationSec / 60)} minutes long. Choose a part of it with --from and --to`
         );
     }
 
