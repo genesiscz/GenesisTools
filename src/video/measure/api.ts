@@ -1,5 +1,7 @@
 import { defineMethod, type RpcHandlers, toRpcTable } from "@genesiscz/utils/api-descriptor";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import type { ProgressListener } from "@genesiscz/utils/progress";
+import { toTrash } from "@genesiscz/utils/rm";
 import { CLUE_STATES, clueOf, cluesOf } from "@genesiscz/utils/video/measure/clues";
 import { FAIRNESS, type ReaderFairnessId } from "@genesiscz/utils/video/measure/fairness";
 import { PROPERTY_IDS } from "@genesiscz/utils/video/measure/marks";
@@ -16,7 +18,7 @@ import { REPORT_KINDS } from "./judge/report";
 import { metersOfAnalysis, openOf, saveTruth, testedMeter } from "./meter";
 import type { OpenDoor } from "./model/door";
 import { look } from "./model/look";
-import { readoutCommand } from "./name";
+import { READOUT, readoutCommand } from "./name";
 import { preflight, readMovie } from "./preflight";
 import { RECIPE_IDS } from "./recipes";
 import { analyse, makeFilm, sense } from "./run";
@@ -35,13 +37,22 @@ import {
     type Opening,
     openAnalysis,
     openQuestionSchema,
+    SENSOR_IDS,
     saveAnalysis,
     saveNotes,
     watchSchema,
 } from "./store";
-import { addMark, agreeFair, answerFair, fairnessTable, marksOfExchange, type Talk, talkOf, wordsOrWhy } from "./talk";
-
-const SENSOR_IDS = ["voice", "face", "points", "words", "turns", "heard"] as const;
+import {
+    addMark,
+    agreeFair,
+    answerFair,
+    fairnessTable,
+    marksOfExchange,
+    measuredTalk,
+    type Talk,
+    talkOf,
+    wordsOrWhy,
+} from "./talk";
 
 const READER_FAIRNESS_IDS = Object.entries(FAIRNESS).flatMap(([id, { by }]) => (by === "reader" ? [id] : [])) as [
     ReaderFairnessId,
@@ -195,6 +206,20 @@ export const measureList = defineMethod({
     }),
     effect: "read",
     doc: "List the saved analyses, the newest first.",
+});
+
+export const measureForget = defineMethod({
+    name: "readout_forget",
+    params: z.object({ target }),
+    result: z.object({
+        id: z.string(),
+        movie: z.string(),
+        /** How to get it back, and until when. */
+        restore: z.string().nullable(),
+        until: z.string().nullable(),
+    }),
+    effect: "reversible",
+    doc: "Remove an analysis with its values, the answers of a person, its report and its film. The video stays. It goes into the trash of `tools rm`, where it can be brought back for a while.",
 });
 
 export const measureFollow = defineMethod({
@@ -358,7 +383,7 @@ export const measureFair = defineMethod({
         speaker: z.string().optional().describe("the id of a voice: A"),
         question: z.enum(READER_FAIRNESS_IDS).optional().describe("the question that you answer"),
         answer: verdictSchema.optional(),
-        because: z.string().optional().describe("why you answer so"),
+        because: z.string().optional().describe("why you answer so; a person can leave it out"),
         model: z.string().optional().describe("the model that answers; absent: a person"),
         agree: z.boolean().optional().describe("a person agrees with every answer that a model gave"),
     }),
@@ -541,6 +566,7 @@ export const MEASURE_METHODS = [
     measureRun,
     measureShow,
     measureList,
+    measureForget,
     measureBaseline,
     measureNote,
     measureClues,
@@ -706,6 +732,17 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
         };
     },
 
+    readout_forget: ({ target: of }) => {
+        const { id, movie } = existing(of);
+        const batch = toTrash([analysisDir(id)], READOUT.command);
+        return {
+            id,
+            movie: movie.path,
+            restore: batch && toolCommand("rm restore", batch.id),
+            until: batch?.drainAfter ?? null,
+        };
+    },
+
     readout_list: () => ({
         analyses: listAnalyses().map(({ id, movie, recipe }) => ({
             id,
@@ -770,8 +807,12 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
         saveAnalysis(analysis);
 
         if (question !== undefined || answer !== undefined) {
-            if (speaker === undefined || question === undefined || answer === undefined || !because) {
-                throw new Error("An answer needs --speaker, --question, --answer and --because");
+            if (speaker === undefined || question === undefined || answer === undefined) {
+                throw new Error("An answer needs --speaker, --question and --answer");
+            }
+
+            if (model && !because) {
+                throw new Error("An answer of a model needs --because");
             }
 
             answerFair(analysis, { speaker, question, answer, because, model });
@@ -787,7 +828,11 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
             throw new Error(`Nobody said how many people speak: ${readoutCommand("who")} <id> --speakers <n>`);
         }
 
-        return { ...said(analysis), speakers: fairnessTable(analysis, talk, speaker) };
+        // What the run heard can answer a question too, such as laughter under the speech.
+        return {
+            ...said(analysis),
+            speakers: fairnessTable(analysis, measuredTalk(analysis), speaker),
+        };
     },
 
     readout_look: async ({ target: of, ...opening }, { signal, progress, door }) => {
@@ -809,7 +854,7 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
 
     readout_meter: async ({ target: of, moment: only }) => {
         const analysis = existing(of);
-        const metered = await metersOfAnalysis(analysis);
+        const metered = metersOfAnalysis(analysis);
         const { truths } = loadNotes(analysis.id);
         const wanted = metered.filter(({ moment }) => only === undefined || moment.id === only);
 
@@ -834,10 +879,10 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
                 throw new Error("A known truth needs the analysis, --moment, --says and --source");
             }
 
-            await saveTruth(existing(of), { moment, truth: says, source });
+            saveTruth(existing(of), { moment, truth: says, source });
         }
 
-        return { ...(await testedMeter()), needs: { ...LEAST_KNOWN } };
+        return { ...testedMeter(), needs: { ...LEAST_KNOWN } };
     },
 
     readout_judge: async ({ target: of, to, moments }, { signal }) => {

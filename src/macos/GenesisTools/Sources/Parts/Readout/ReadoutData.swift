@@ -95,11 +95,14 @@ struct ReadoutData: Decodable, Equatable {
     }
 
     struct Question: Decodable, Equatable, Identifiable {
+        enum Answer: String, Decodable { case yes, no }
         let id: String
         let asks: String
         let because: String
         /// What a model answered and nobody agreed with yet.
         let offered: String?
+        /// nil: still open.
+        let answer: Answer?
     }
 
     /// What a model or a person wrote into the fields of the judge file.
@@ -125,10 +128,12 @@ struct ReadoutData: Decodable, Equatable {
         let question: String?
         let said: String?
         let meter: Meter
-        let open: [Question]
+        /// Every question for a person, the answered ones too, in an order that stays.
+        let questions: [Question]
         let rows: [String]
         let marks: [Mark]
         let judge: Blank
+        func holds(_ second: Double) -> Bool { fromSec <= second && second < toSec }
         /// "B" of "speaker:B/85.0", as the commands name a voice.
         var voice: String { String(id.prefix { $0 != "/" }.drop { $0 != ":" }.dropFirst()) }
     }
@@ -193,6 +198,8 @@ struct ReadoutData: Decodable, Equatable {
     let id: String
     let movie: Movie
     let speakers: Int?
+    /// The names that a person gave, by the letter of the voice.
+    let people: [String: String]
     let isMeasured: Bool
     let lanes: [Lane]
     let moments: [Moment]

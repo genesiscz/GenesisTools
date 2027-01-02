@@ -83,7 +83,6 @@ const bare = (text: string): string =>
 
 export const memory = detector({
     id: "memory",
-    title: "Says that something is not remembered",
     version: 3,
     group: "words",
     about: "speaker",

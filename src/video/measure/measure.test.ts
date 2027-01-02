@@ -7,7 +7,7 @@ import { editProjectSchema } from "@genesiscz/utils/recording-editor/project";
 import type { Channel, SensorId } from "@genesiscz/utils/video/measure/channel";
 import { detector, type SaidWord, type Turn } from "@genesiscz/utils/video/measure/detector";
 import { Command } from "commander";
-import { measureHandlers } from "./api";
+import { measureForget, measureHandlers } from "./api";
 import { registerMeasureCommands } from "./commands";
 import { FILM_DEFAULTS } from "./film";
 import { conclude } from "./judge";
@@ -20,8 +20,21 @@ import { analyse, makeFilm } from "./run";
 import { turnsSensor } from "./sensors/turns";
 import type { Sensed, Sensor, SensorAsk } from "./sensors/types";
 import { wordsSensor } from "./sensors/words";
-import { type Analysis, listAnalyses, loadNotes, loadPass, loadSaved, openAnalysis, passKey, savePass } from "./store";
+import {
+    type Analysis,
+    analysisDir,
+    listAnalyses,
+    loadAnalysis,
+    loadNotes,
+    loadPass,
+    loadSaved,
+    openAnalysis,
+    passKey,
+    saveAnalysis,
+    savePass,
+} from "./store";
 import { addMark, answerFair, fairnessTable, talkOf } from "./talk";
+import { viewOf } from "./view";
 
 const dir = makeTempDir("measure-");
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -54,7 +67,6 @@ const pitch: Channel = {
 
 const reads = detector({
     id: "test-reads",
-    title: "Reads",
     version: 1,
     science: "pause",
     group: "voice",
@@ -119,6 +131,19 @@ test("the help has a place and a short line for every command", () => {
     expect(places.map((place) => help.indexOf(place))).toEqual(
         places.map((place) => help.indexOf(place)).sort((a, b) => a - b)
     );
+});
+
+test("a removed analysis is out of the list and can be brought back, and its video stays", async () => {
+    const analysis = await opened(movie("remove.mp4"));
+    saveAnalysis(analysis);
+    const answer = measureForget.result.parse(await measureHandlers.readout_forget({ target: analysis.id }, {}));
+
+    expect(existsSync(analysisDir(analysis.id))).toBe(false);
+    expect(listAnalyses().map(({ id }) => id)).not.toContain(analysis.id);
+    expect(existsSync(analysis.movie.path)).toBe(true);
+    expect(answer.restore).toContain("rm restore ");
+    expect(measureAnswer("readout_forget", answer)).toContain("The video stays.\nTo get it back before ");
+    expect(() => measureHandlers.readout_forget({ target: analysis.id }, {})).toThrow("There is no analysis");
 });
 
 describe("a saved pass", () => {
@@ -295,8 +320,32 @@ describe("the preflight", () => {
         });
 
         expect(listAnalyses()).toHaveLength(before);
-        expect(answer.can).toEqual([{ detector: "test-reads", title: "Reads", answer: "yes", because: "" }]);
+        expect(answer.can).toEqual([{ detector: "test-reads", title: "Silent pauses", answer: "yes", because: "" }]);
         expect(answer.sensors.map((sensor) => sensor.id).sort()).toEqual(["turns", "voice"]);
+    });
+
+    test("of a saved video asks only what its own kind of run needs", async () => {
+        const analysis = await opened(movie("talk-only.mp4"), { speakers: 1 });
+        saveAnalysis(analysis);
+        const falls = detector({
+            id: "test-falls",
+            version: 1,
+            science: "free-fall",
+            group: "thing",
+            about: "thing",
+            needs: { length: { read: "length" } },
+            params: {},
+            say: () => "falls",
+            read: () => ({ found: [], windows: 0 }),
+        });
+        const options = { sensors: fakeSensors([]), detectors: [reads, falls], look };
+        const answer = await preflight(analysis.movie.path, options);
+        const other = await preflight(analysis.movie.path, { ...options, recipe: "fall" });
+
+        expect(answer.can.map(({ title }) => title)).toEqual(["Silent pauses"]);
+        expect(answer.askFirst.map(({ id }) => id)).not.toContain("length");
+        expect(other.can.map(({ title }) => title)).toEqual(["Pull in free flight"]);
+        expect(other.askFirst.map(({ id }) => id)).toContain("length");
     });
 
     test("reads the rate from the times of the frames, in any order", () => {
@@ -322,7 +371,7 @@ const INTERVIEW = [
     "B: I was at home with my brother.",
 ];
 
-function interviewSensors(): Record<SensorId, Sensor> {
+function interviewSensors(channels: Partial<Record<SensorId, Channel[]>> = {}): Record<SensorId, Sensor> {
     const words: SaidWord[] = [];
     const turns: Turn[] = [];
 
@@ -351,7 +400,13 @@ function interviewSensors(): Record<SensorId, Sensor> {
         ready: async () => ({ ready: true }),
         run: async () => ({ clock: null, channels: [], ...sensed }),
     });
-    return { ...fakeSensors([]), words: given("words", { words }), turns: given("turns", { turns }) };
+    const read = (Object.keys(channels) as SensorId[]).map((id) => [id, given(id, { channels: channels[id] })]);
+    return {
+        ...fakeSensors([]),
+        words: given("words", { words }),
+        turns: given("turns", { turns }),
+        ...Object.fromEntries(read),
+    };
 }
 
 function madeDoor(...answers: unknown[]): { door: OpenDoor; asked: ModelAsk[] } {
@@ -400,6 +455,94 @@ describe("talk about a video", () => {
         const [first, second] = fairnessTable(analysis, talk);
         expect(second.fair.answer).toBe("no");
         expect(first.checks.find(({ id }) => id === "same-topic")?.writer).toBeNull();
+
+        // A press on "No" gives no words of its own, and the meter still has to say what is not fair.
+        answerFair(analysis, { speaker: "B", question: "same-topic", answer: "no" });
+        const byModel = {
+            speaker: "B",
+            question: "same-topic",
+            answer: "yes",
+            because: "alike",
+            model: "a model",
+        } as const;
+        expect(() => answerFair(analysis, byModel)).toThrow("A person answered");
+        expect(fairnessTable(analysis, talk, "B")[0].fair.because).toEndWith(
+            "it is about a topic that does not compare"
+        );
+    });
+
+    test.each([
+        ["without laughter", 0],
+        ["with laughter in every other second", 1],
+    ])("the curves and the meter get what the run read, %s", async (_, laugh) => {
+        const clock = { kind: "steps", fromSec: 0, stepSec: 0.02, count: 3000, windowSec: 0.04 } as const;
+        const heard = (name: Channel["name"], at: (sec: number) => number): Channel => ({
+            name,
+            of: "sound",
+            clock,
+            values: Float64Array.from({ length: clock.count }, (_, i) => at(i * clock.stepSec)),
+            noise: 1,
+        });
+        const analysis = await opened(movie(`measured-${laugh}.mp4`), { speakers: 2 });
+        const sensors = interviewSensors({
+            // Each ten seconds the finder jumps to twice the pitch, as pitch finders do.
+            voice: [
+                heard("voice.pitch", (sec) => (sec % 10 > 5.4 && sec % 10 < 5.5 ? 240 : 120)),
+                heard("sound.level", () => -20),
+            ],
+            heard: [heard("sound.laugh", (sec) => (Math.floor(sec) % 2 === 0 ? laugh : 0))],
+        });
+        const readsBoth = detector({
+            id: "test-reads-both",
+            version: 1,
+            science: "pause",
+            group: "voice",
+            about: "speaker",
+            needs: {
+                pitch: { read: "channel", name: "voice.pitch" },
+                laughs: { read: "channel", name: "sound.laugh" },
+            },
+            params: {},
+            say: () => "counts the values",
+            read: ({ pitch }) => ({ found: [], windows: pitch.values.length }),
+        });
+        await analyse(analysis, { sensors, detectors: [readsBoth], look });
+        const { lanes, moments } = viewOf(analysis, { sensors });
+        const said = SafeJSON.stringify(moments);
+
+        expect(lanes.map(({ title }) => title)).toEqual(["Level of the sound", "Pitch, speaker A", "Pitch, speaker B"]);
+        const drawn = lanes.slice(1).flatMap(({ values }) => values.filter((value) => value !== null));
+        expect(new Set(drawn)).toEqual(new Set([120]));
+        expect(moments).toHaveLength(2);
+        expect(said).not.toContain("the pitch was not read");
+        expect(said.includes("laughter is heard in")).toBe(laugh === 1);
+    });
+
+    test("the values keep their moments and curves when the file, its place or the number of people changes", async () => {
+        const { analysis } = await interview("stays.mp4");
+        const clock = { kind: "steps", fromSec: 0, stepSec: 0.5, count: 120, windowSec: 0.5 } as const;
+        const values = new Float64Array(clock.count).fill(1);
+        const pass = (name: Channel["name"]): Channel => ({ ...pitch, name, clock, values });
+        const sensors = interviewSensors({ voice: [pass("voice.pitch"), pass("sound.level")] });
+        const options = { sensors, detectors: [reads], look };
+        await analyse(analysis, options);
+        const shownNow = () => {
+            const { lanes, moments, movie } = viewOf(loadAnalysis(analysis.id) ?? analysis, { sensors });
+            return { state: movie.state, lanes: lanes.length, moments: moments.length };
+        };
+        const before = shownNow();
+        expect(before).toEqual({ state: "there", lanes: 3, moments: 2 });
+
+        rmSync(analysis.movie.path);
+        expect(shownNow()).toEqual({ ...before, state: "gone" });
+
+        writeFileSync(analysis.movie.path, "another cut of it");
+        // Opening it by its path, as a drop on the window does, does not make old values new.
+        await opened(analysis.movie.path, { speakers: 3 });
+        expect(shownNow()).toEqual({ ...before, state: "changed" });
+
+        await analyse(loadAnalysis(analysis.id) ?? analysis, options);
+        expect(shownNow()).toEqual(before);
     });
 
     test("a model picks from our lists only, and what nobody said is dropped and counted", async () => {

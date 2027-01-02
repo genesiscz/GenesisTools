@@ -57,11 +57,12 @@ function stateOf(id: ScienceId, own: readonly Detector[], file: ReadingsFile | n
     const ran = file?.ran.filter(({ detector }) => own.some((entry) => entry.id === detector)) ?? [];
     return ran.some(({ answer }) => answer === "nothing")
         ? { state: "nothing" as const, because: "it was looked for and not found" }
-        : { state: "missing" as const, because: whyMissing(ran) };
+        : { state: "missing" as const, because: whyMissing(ran, file) };
 }
 
-const whyMissing = (ran: readonly Ran[]): string =>
-    [...new Set(ran.flatMap(({ because }) => because ?? []))].join("; ") || "nothing was measured yet";
+const whyMissing = (ran: readonly Ran[], file: ReadingsFile | null): string =>
+    [...new Set(ran.flatMap(({ because }) => because ?? []))].join("; ") ||
+    (file ? "the last run did not look for it" : "nothing was measured yet");
 
 export function clueOf(id: ScienceId, file: ReadingsFile | null = null): Clue {
     const card = scienceOf(id);

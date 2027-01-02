@@ -10,7 +10,6 @@ const bare = (text: string): string =>
 
 export const repeats = detector({
     id: "repeats",
-    title: "Same words again",
     version: 1,
     group: "words",
     about: "speaker",

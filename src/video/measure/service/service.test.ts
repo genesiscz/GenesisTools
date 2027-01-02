@@ -9,7 +9,7 @@ import { madeInterview } from "../test-interview";
 import { viewSchema } from "../view";
 import { READOUT_PROTOCOL, type Run } from "./protocol";
 import { Runs } from "./runs";
-import { type ReadoutService, startReadoutService } from "./service";
+import { type ReadoutService, type ReadoutServiceOptions, startReadoutService } from "./service";
 import { madeView } from "./test-view";
 
 const dir = makeTempDir("readout-");
@@ -60,8 +60,8 @@ describe("the view", () => {
 });
 
 /** Waits for the event that the test asks for; the test's own time limit ends it otherwise. */
-async function connected(name: string) {
-    const start = await startReadoutService({ dir: join(dir, name), idleMs: 0 });
+async function connected(name: string, options: Pick<ReadoutServiceOptions, "subscribe"> = {}) {
+    const start = await startReadoutService({ dir: join(dir, name), idleMs: 0, ...options });
 
     if (start.status !== "started") {
         throw new Error("another service runs in the folder of this test");
@@ -87,8 +87,16 @@ async function connected(name: string) {
             });
         }
     };
-    return { client, until };
+    return { client, until, heard };
 }
+
+test("an answered question stays where it was, with its answer, so that it can be changed", () => {
+    const { moments } = madeView();
+    const asked = moments.map(({ questions }) => questions.map(({ id }) => id));
+    expect(new Set(asked.map((ids) => ids.join())).size).toBe(1);
+    expect(moments[0].questions.every(({ answer }) => answer === "yes")).toBe(true);
+    expect(moments[0].open).toEqual([]);
+});
 
 describe("the service", () => {
     const { analysis, file } = madeInterview();
@@ -120,6 +128,21 @@ describe("the service", () => {
             (event, params) => event === "changed" && SafeJSON.stringify(params)?.includes(analysis.id) === true
         );
         expect(loadNotes(analysis.id).notes).toMatchObject([{ reading, text: "look again", by: { kind: "person" } }]);
+    });
+
+    test("a window hears that a command in a terminal removed a video", async () => {
+        const gone = Promise.withResolvers<(name: string) => void>();
+        const { until, heard } = await connected("removed", {
+            subscribe: async (root, callback) => {
+                gone.resolve((name) => callback(null, [{ type: "delete", path: join(root, name) }]));
+                return { unsubscribe: async () => undefined };
+            },
+        });
+        const remove = await gone.promise;
+        remove("speeds.json");
+        remove(analysis.id);
+        await until((event) => event === "changed");
+        expect(heard).toEqual([{ event: "changed", params: { analysis: analysis.id } }]);
     });
 });
 

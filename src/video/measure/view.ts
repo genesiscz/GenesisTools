@@ -9,6 +9,7 @@ import {
 } from "@genesiscz/utils/video/measure/channel";
 import { CLUE_STATES, type Clue, cluesOf } from "@genesiscz/utils/video/measure/clues";
 import { type Evidence, isMissing } from "@genesiscz/utils/video/measure/detector";
+import { ownPitch } from "@genesiscz/utils/video/measure/detectors/pitch";
 import { QUANTITIES } from "@genesiscz/utils/video/measure/quantity";
 import type { Reading } from "@genesiscz/utils/video/measure/reading";
 import type { ReadingsFile } from "@genesiscz/utils/video/measure/run";
@@ -19,9 +20,10 @@ import { z } from "zod";
 import { type Blank, blankSchema, emptyBlank } from "./judge/blank";
 import { withBlanks } from "./judge/fill";
 import { nameOf, placeIn, sheetOf } from "./judge/sheet";
-import { type Metered, metersOfAnalysis } from "./meter";
-import { type Analysis, loadNotes, loadReadings, type Notes, openQuestionSchema } from "./store";
-import { talkOf } from "./talk";
+import { type Metered, metersOfAnalysis, questionsOf } from "./meter";
+import type { RunOptions } from "./run";
+import { type Analysis, loadNotes, loadReadings, type Notes, openQuestionSchema, questionSchema } from "./store";
+import { measuredTalk } from "./talk";
 
 /**
  * All that a window draws of one analysis, in one answer: texts are ready, times are seconds of the movie, and a curve
@@ -106,6 +108,8 @@ const momentSchema = z.object({
     said: z.string().nullable(),
     meter: meterSchema,
     open: z.array(openQuestionSchema),
+    /** Every question for a person, the answered ones too, in an order that stays. */
+    questions: z.array(questionSchema),
     /** The ids of its values. */
     rows: z.array(z.string()),
     marks: z.array(markSchema),
@@ -149,6 +153,8 @@ export const viewSchema = z.object({
         state: z.enum(["there", "changed", "gone"]),
     }),
     speakers: z.number().nullable(),
+    /** The names that a person gave, by the letter of the voice. */
+    people: z.record(z.string(), z.string()),
     /** False before the first run: then the lists are empty, and that says nothing about the movie. */
     isMeasured: z.boolean(),
     lanes: z.array(laneSchema),
@@ -234,12 +240,14 @@ interface LaneInput {
 }
 
 function laneOf({ name, of, evidence, readings, range, who, places }: LaneInput): Lane[] {
-    const channel = evidence.channel(name, of);
+    const sensed = evidence.channel(name, of);
 
-    if (isMissing(channel)) {
+    if (isMissing(sensed)) {
         return [];
     }
 
+    // The values leave out the jumps of a pitch finder, so the curve beside them does too.
+    const channel = name === "voice.pitch" ? ownPitch(sensed) : sensed;
     const reading = readings.find(
         ({ shape, of: whose }) => whose === of && shape.kind === "curve" && shape.channel === name
     );
@@ -318,6 +326,9 @@ export function viewFrom({
         id: analysis.id,
         movie: { path: movie.path, name: basename(movie.path), seconds: movie.durationSec, ...range, state },
         speakers: analysis.speakers,
+        people: Object.fromEntries(
+            Object.entries(analysis.people).flatMap(([id, { name }]) => (name ? [[id, name]] : []))
+        ),
         isMeasured: file !== null,
         judgedBy: by,
         refused: last?.refused ?? [],
@@ -335,6 +346,7 @@ export function viewFrom({
         return { ...empty, lanes: [], moments: [], rows: [], marks: [], clues: clues({}), judge: emptyBlank() };
     }
 
+    const checksOf = new Map(metered.map(({ moment, checks }) => [moment.id, checks]));
     const plain = sheetOf({ analysis, file, notes, metered, moments: metered.map(({ moment }) => moment.id) });
     const sheet = last && by ? withBlanks(plain, last.filled, by) : plain;
     const rows = [...sheet.moments.flatMap((moment) => moment.rows), ...sheet.whole.rows];
@@ -343,6 +355,7 @@ export function viewFrom({
         lanes: lanesFrom({ analysis, file, evidence, range, places }),
         moments: sheet.moments.map(({ rows: own, picture: _, ...moment }) => ({
             ...moment,
+            questions: questionsOf(checksOf.get(moment.id) ?? []),
             rows: own.map(({ id }) => id),
         })),
         rows: rows
@@ -355,7 +368,7 @@ export function viewFrom({
     };
 }
 
-export async function viewOf(analysis: Analysis): Promise<View> {
+export function viewOf(analysis: Analysis, options: Pick<RunOptions, "sensors"> = {}): View {
     const { path, mark } = analysis.movie;
     const file = loadReadings(analysis.id);
     const now = movieMark(path);
@@ -370,12 +383,12 @@ export async function viewOf(analysis: Analysis): Promise<View> {
         return viewFrom({ ...input, metered: [], evidence: null });
     }
 
-    const { evidence } = await talkOf(analysis, { savedOnly: true });
-    return viewFrom({ ...input, metered: await metersOfAnalysis(analysis), evidence });
+    const talk = measuredTalk(analysis, options);
+    return viewFrom({ ...input, metered: metersOfAnalysis(analysis, talk), evidence: talk.evidence });
 }
 
 /** The curves of a part, so that a zoom shows more and not the same values further apart. */
-export async function lanesOf(analysis: Analysis, part: Span): Promise<{ lanes: Lane[] } & Span> {
+export function lanesOf(analysis: Analysis, part: Span): { lanes: Lane[] } & Span {
     const { range } = analysis;
     const fromSec = Math.max(range.fromSec, part.fromSec);
     const toSec = Math.min(range.toSec, part.toSec);
@@ -385,7 +398,7 @@ export async function lanesOf(analysis: Analysis, part: Span): Promise<{ lanes: 
         return { fromSec, toSec, lanes: [] };
     }
 
-    const { evidence } = await talkOf(analysis, { savedOnly: true });
+    const { evidence } = measuredTalk(analysis);
     return {
         fromSec,
         toSec,

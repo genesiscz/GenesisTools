@@ -25,10 +25,12 @@ import { transcriptOf } from "./sensors/words";
 import {
     type Analysis,
     analysisDir,
+    loadAnalysis,
     loadPass,
     loadReadings,
     passKey,
     passPath,
+    saveAnalysis,
     savePass,
     saveReadings,
     saveSpeed,
@@ -54,8 +56,6 @@ export interface RunOptions {
     detectors?: readonly Detector[];
     look?: typeof readMovie;
     faces?: typeof lookForFaces;
-    /** Only read what earlier runs saved; nothing is started and nothing is written. */
-    savedOnly?: boolean;
 }
 
 export interface Analysed {
@@ -73,27 +73,27 @@ export function askOf(analysis: Analysis): SensorAsk {
     };
 }
 
+function savedPass(path: string): Sensed | null {
+    try {
+        return loadPass(path);
+    } catch (error) {
+        logger.warn({ error, path }, "[measure] a saved pass cannot be read, so it counts as missing");
+        return null;
+    }
+}
+
 async function onePass(
     analysis: Analysis,
     sensor: Sensor,
     ask: SensorAsk,
-    { signal, savedOnly }: { signal?: AbortSignal; savedOnly: boolean }
+    signal?: AbortSignal
 ): Promise<{ pass: Pass; sensed: Sensed | null }> {
     const movie = analysis.movie.path;
     const path = passPath(analysis.id, sensor.id, passKey(sensor, { mark: movieMark(movie) ?? "", ask }));
+    const saved = savedPass(path);
 
-    try {
-        const saved = loadPass(path);
-
-        if (saved) {
-            return { pass: { sensor: sensor.id, answer: "saved" }, sensed: saved };
-        }
-    } catch (error) {
-        logger.warn({ error, path }, "[measure] a saved pass cannot be read, so it is made again");
-    }
-
-    if (savedOnly) {
-        return { pass: { sensor: sensor.id, answer: "not ready", because: "no pass is saved" }, sensed: null };
+    if (saved) {
+        return { pass: { sensor: sensor.id, answer: "saved" }, sensed: saved };
     }
 
     const ready = await sensor.ready({ movie, ask });
@@ -124,7 +124,7 @@ async function onePass(
 export async function sense(
     analysis: Analysis,
     ids: readonly SensorId[],
-    { onProgress, signal, sensors = SENSORS, savedOnly = false }: RunOptions = {}
+    { onProgress, signal, sensors = SENSORS }: RunOptions = {}
 ): Promise<{ passes: Pass[]; sensed: Sensed[] }> {
     const ask = askOf(analysis);
     const passes: Pass[] = [];
@@ -133,7 +133,7 @@ export async function sense(
     for (const [index, id] of ids.entries()) {
         signal?.throwIfAborted();
         onProgress?.({ message: SENSOR_WORK[id], done: index, total: ids.length });
-        const answer = await onePass(analysis, sensors[id], ask, { signal, savedOnly });
+        const answer = await onePass(analysis, sensors[id], ask, signal);
         passes.push(answer.pass);
 
         if (answer.sensed) {
@@ -229,6 +229,23 @@ function heightsOf(analysis: Analysis, channels: readonly Channel[], length: Len
     return { heights, absent };
 }
 
+/** The passes that the values of the last run came from. It starts nothing, and it needs no video. */
+export function senseSaved(analysis: Analysis, { sensors = SENSORS }: Pick<RunOptions, "sensors"> = {}) {
+    const used = loadReadings(analysis.id)?.passes;
+    const named = { mark: analysis.movie.mark, ask: askOf(analysis) };
+    const found = Object.values(sensors).map((sensor): { pass: Pass; sensed: Sensed | null } => {
+        const key = used ? used[sensor.id] : passKey(sensor, named);
+        const sensed = key === undefined ? null : savedPass(passPath(analysis.id, sensor.id, key));
+        return {
+            pass: sensed
+                ? { sensor: sensor.id, answer: "saved" }
+                : { sensor: sensor.id, answer: "not ready", because: "no pass is saved" },
+            sensed,
+        };
+    });
+    return { passes: found.map(({ pass }) => pass), sensed: found.flatMap(({ sensed }) => sensed ?? []) };
+}
+
 /** The cuts of the picture, when a pass read all of its pictures. */
 function cutsOf(sensed: readonly Sensed[]): number[] | null {
     const clock = sensed.map((entry) => entry.clock).find((entry) => entry?.kind === "frames");
@@ -258,7 +275,7 @@ export function evidenceOf(analysis: Analysis, sensed: readonly Sensed[]) {
 
 /** Makes the film of what was measured before. It starts no pass. */
 export async function makeFilm(analysis: Analysis, choices: FilmChoices, options: RunOptions = {}) {
-    const { signal, look = readMovie, sensors = SENSORS } = options;
+    const { signal, look = readMovie } = options;
     const readings = loadReadings(analysis.id);
 
     if (!readings || readings.readings.length === 0) {
@@ -272,15 +289,7 @@ export async function makeFilm(analysis: Analysis, choices: FilmChoices, options
     }
 
     const movie = await look(analysis.movie.path, signal);
-    const { sensed } = await sense(
-        analysis,
-        Object.values(sensors).map(({ id }) => id),
-        {
-            signal,
-            sensors,
-            savedOnly: true,
-        }
-    );
+    const { sensed } = senseSaved(analysis, options);
     const { evidence } = evidenceOf(analysis, sensed);
     return saveFilm(analysisDir(analysis.id), filmOf({ movie, range: analysis.range, evidence, readings, choices }));
 }
@@ -289,6 +298,7 @@ export async function makeFilm(analysis: Analysis, choices: FilmChoices, options
 export async function analyse(analysis: Analysis, options: RunOptions = {}): Promise<Analysed> {
     const { signal, detectors = DETECTORS, look = readMovie, faces = lookForFaces } = options;
     const read = await look(analysis.movie.path, signal);
+    const mark = movieMark(analysis.movie.path) ?? "";
     const chosen = detectors.filter((detector) => RECIPES[analysis.recipe].groups.includes(detector.group));
     const facts: MovieFacts = {
         fps: read.fps,
@@ -328,7 +338,13 @@ export async function analyse(analysis: Analysis, options: RunOptions = {}): Pro
         }));
     const readings: ReadingsFile = { ...file, ran: [...file.ran, ...refused] };
     signal?.throwIfAborted();
-    saveReadings(analysis.id, readings);
+    const used = passes.filter(({ answer }) => answer === "ran" || answer === "saved").map(({ sensor }) => sensor);
+    const named = { mark, ask: askOf(analysis) };
+    const sensors = options.sensors ?? SENSORS;
+    saveReadings(analysis.id, readings, Object.fromEntries(used.map((id) => [id, passKey(sensors[id], named)])));
+    // A name that a person gave while it ran stays.
+    const kept = loadAnalysis(analysis.id) ?? analysis;
+    saveAnalysis({ ...kept, movie: { ...kept.movie, mark, durationSec: read.durationSec } });
     logger.debug(
         { id: analysis.id, readings: readings.readings.length, passes: SafeJSON.stringify(passes) },
         "[measure] the run is done"

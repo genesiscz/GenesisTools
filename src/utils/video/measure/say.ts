@@ -110,6 +110,12 @@ export function sayTime(sec: number): string {
     return `${Math.floor(tenths / 600)}:${rest}`;
 }
 
+/** A value over a longer stretch has no moment of its own. */
+const LONGEST_SPOT_SEC = 30;
+
+export const sayWhen = ({ fromSec, toSec, peakSec }: Reading["when"]): string =>
+    toSec - fromSec > LONGEST_SPOT_SEC ? `${sayTime(fromSec)} to ${sayTime(toSec)}` : sayTime(peakSec);
+
 export function rowOf(reading: Reading, baselines: readonly Baseline[]): ReadingRow {
     const { outcome, quantity } = reading;
     const isMeasured = outcome.state === "measured";
@@ -117,7 +123,7 @@ export function rowOf(reading: Reading, baselines: readonly Baseline[]): Reading
     return {
         id: reading.id,
         title: QUANTITIES[quantity].label,
-        at: sayTime(reading.when.peakSec),
+        at: sayWhen(reading.when),
         value: isMeasured ? sayValue(quantity, outcome.value) : "inconclusive",
         error: isMeasured
             ? sayError(quantity, outcome.error)

@@ -669,6 +669,7 @@ had read 119, and two jumps on the Moon at 1.72 and 1.73 m/s2 (the Moon pulls wi
 | `readout run <video or id>` | Runs the passes that are missing, then the detectors |
 | `readout sense <video or id> --passes words,turns` | Runs only these passes |
 | `readout show <id>`, `readout list` | The readings of one analysis; all analyses |
+| `readout forget <id>` | Remove an analysis with its answers, report and film; the video stays. `tools rm restore` brings it back for an hour |
 | `readout who <id> --speaker A --name <name>` | Who speaks: the number of people, a name, a face |
 | `readout follow`, `readout length` | Save a point to follow and a length that you know |
 | `readout baseline <id> --of speaker:A --from 10 --to 60` | Choose by hand what a subject is compared with |

@@ -37,8 +37,13 @@ final class ReadoutModel {
     var showsInspector: Bool { didSet { defaults.set(showsInspector, forKey: Keys.inspector) } }
     /// The moment at the right is the one that plays.
     var follows: Bool { didSet { defaults.set(follows, forKey: Keys.follows) } }
-    /// A moment plays as soon as it is chosen.
+    /// A moment plays as soon as it is chosen, to its end.
     var playsChosen: Bool { didSet { defaults.set(playsChosen, forKey: Keys.playsChosen) } }
+
+    /// How many people speak in a video that nobody measured, as its page says it; 0: nobody knows.
+    var people = 0
+    /// Waits for a yes before it goes out of the list.
+    var asksToRemove: ReadoutAnalysis?
 
     private enum Keys {
         static let inspector = "readout.inspector", follows = "readout.follows", playsChosen = "readout.playsChosen", last = "readout.last"
@@ -77,12 +82,15 @@ final class ReadoutModel {
 
     func readAll() async {
         await readList()
-        if chosen == nil {
-            let last = defaults.string(forKey: Keys.last)
-            guard let first = analyses?.first(where: { $0.id == last }) ?? analyses?.first else { return }
-            return await choose(first.id)
-        }
-        await readView()
+        await readChosen()
+    }
+
+    /// Reads the chosen video again. Without one, and after a command removed it, another one of the list opens.
+    private func readChosen() async {
+        guard let analyses, !analyses.contains(where: { $0.id == chosen }) else { return await readView() }
+        let last = defaults.string(forKey: Keys.last)
+        guard let next = analyses.first(where: { $0.id == last }) ?? analyses.first else { return clear() }
+        await choose(next.id)
     }
 
     private func readList() async {
@@ -115,7 +123,8 @@ final class ReadoutModel {
     }
 
     private func show(_ next: ReadoutData) {
-        let isOther = data?.id != next.id
+        let isOther = data?.id != next.id, before = momentID
+        if isOther { people = next.speakers ?? 0 }
         if timeline.durationUs != max(1_000_000, Self.us(next.movie.seconds)) || isOther {
             var fresh = TimelineWindow(durationUs: Self.us(next.movie.seconds), width: timeline.width, closestUs: 2_000_000)
             Self.fit(&fresh, to: next.movie)
@@ -123,11 +132,15 @@ final class ReadoutModel {
         }
         (data, viewFailure, finer) = (next, nil, nil)
         if let run = next.run { runs[next.id] = run }
-        if !next.moments.contains(where: { $0.id == momentID }) { momentID = next.moments.first?.id }
+        if !next.moments.contains(where: { $0.id == momentID }) {
+            let here = isOther ? nil : next.moments.first { $0.holds(player.second) }
+            momentID = (here ?? next.moments.first)?.id
+        }
         let start = moment?.fromSec ?? next.movie.fromSec
         player.open(movieFile(next.movie), at: start)
-        // The curves of a movie whose file is gone stand at the moment too.
-        if isOther, player.file == nil { player.seek(start) }
+        // The curves of a movie whose file is gone stand at the moment too, and so does a movie that got its first moments now.
+        let isNew = !isOther && momentID != before && !player.isPlaying && moment?.holds(player.second) == false
+        if isNew || isOther && player.file == nil { player.seek(start) }
         readLanesSoon()
     }
 
@@ -143,7 +156,7 @@ final class ReadoutModel {
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled, let self else { return }
             await self.readList()
-            if analysis == nil || analysis == self.chosen { await self.readView() }
+            if analysis == nil || self.chosen == nil || analysis == self.chosen { await self.readChosen() }
         }
     }
 
@@ -154,11 +167,16 @@ final class ReadoutModel {
 
     func choose(_ id: String) async {
         guard id != chosen else { return }
+        clear()
         chosen = id
         defaults.set(id, forKey: Keys.last)
+        await readView()
+    }
+
+    private func clear() {
+        chosen = nil
         (data, viewFailure, problem, preflight, finer, momentID, written, keptFilm) = (nil, nil, nil, nil, nil, nil, [], false)
         player.open(nil)
-        await readView()
     }
 
     var moments: [ReadoutData.Moment] { data?.moments ?? [] }
@@ -170,8 +188,16 @@ final class ReadoutModel {
         momentID = id
         tab = .moment
         go(to: next.fromSec)
-        if playsChosen { player.play() }
+        if playsChosen { player.play(until: next.toSec) }
     }
+
+    /// From its start to its end, and no further.
+    func play(moment id: String) {
+        choose(moment: id)
+        if let moment { player.play(until: moment.toSec) }
+    }
+
+    func canStep(_ by: Int) -> Bool { momentIndex.map { moments.indices.contains($0 + by) } ?? false }
 
     func step(_ by: Int) {
         guard !moments.isEmpty else { return }
@@ -187,13 +213,23 @@ final class ReadoutModel {
 
     /// The movie goes there, and the timeline comes along.
     func go(to second: Double) {
-        player.seek(second)
+        seek(second)
         timeline.reveal(Self.us(second))
+    }
+
+    /// The hand of a person on the time: the details go along, as they do with a movie that plays.
+    func seek(_ second: Double) {
+        player.seek(second)
+        followMoment(player.second)
     }
 
     private func follow(_ second: Double) {
         timeline.reveal(Self.us(second))
-        guard follows, let now = moments.first(where: { $0.fromSec <= second && second < $0.toSec }), now.id != momentID else { return }
+        followMoment(second)
+    }
+
+    private func followMoment(_ second: Double) {
+        guard follows, let now = moments.first(where: { $0.holds(second) }), now.id != momentID else { return }
         momentID = now.id
     }
 
@@ -287,6 +323,8 @@ final class ReadoutModel {
     func begin(_ kind: ReadoutData.Run.Kind, speakers: Int? = nil) async {
         guard let id = chosen, !isRunning else { return }
         problem = nil
+        let isFirst = kind == .run && data?.isMeasured == false
+        let speakers = speakers ?? (isFirst && people > 0 ? people : nil)
         await act(kind == .run ? "The measurement did not start" : "The model was not asked", "starting a run") { [self] in
             runs[id] = try await backend.begin(kind, on: id, speakers: speakers)
         }
@@ -307,6 +345,17 @@ final class ReadoutModel {
         if let last { await choose(last) }
         problem = failed
     }
+
+    func remove(_ analysis: ReadoutAnalysis) async {
+        var isGone = false
+        await act("\(analysis.name) was not removed", "removing a video") { [backend] in
+            try await backend.remove(analysis.id)
+            isGone = true
+        }
+        if isGone { await readAll() }
+    }
+
+    func isRunning(_ analysis: String) -> Bool { runs[analysis]?.state == .running }
 
     func answer(_ question: String, _ answer: String, of moment: ReadoutData.Moment) async {
         guard let id = chosen else { return }

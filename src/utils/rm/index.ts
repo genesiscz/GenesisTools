@@ -1,13 +1,15 @@
+import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { STAMP_FACETS, whoIsCallingHere } from "@genesiscz/utils/agent/caller-identity";
 import { toRuntimeContext } from "@genesiscz/utils/agent/identity";
 import { createTranscriptAnchor } from "@genesiscz/utils/agent/source-anchor";
 import { spawnToolDetached } from "@genesiscz/utils/cli";
 import { logger } from "@genesiscz/utils/logger";
-import type { RmConfig } from "./config";
+import { loadRmConfig, type RmConfig } from "./config";
 import { isInside } from "./paths";
 import { listRmRequests } from "./requests";
 import {
+    defaultRuleContext,
     evaluateTarget,
     type RmCaller,
     type RmRuleContext,
@@ -15,7 +17,7 @@ import {
     type RmVerdict,
     resolveTarget,
 } from "./rules";
-import { listBatches, type TrashPaths, trashHasEntries } from "./trash";
+import { listBatches, moveToTrash, type TrashBatch, type TrashPaths, trashHasEntries } from "./trash";
 
 export * from "./admin";
 export * from "./approval";
@@ -141,4 +143,22 @@ export function kickDrainer(config: RmConfig, paths?: TrashPaths): void {
 export function startRmMeasurement(requestId: string): void {
     const pid = spawnToolDetached(["rm", "measure", requestId], { reparent: true });
     logger.debug({ pid, requestId }, "rm: measurement pass started");
+}
+
+/** Files that an app made or can get again go into the trash of `tools rm`, which empties itself after a while. */
+export function toTrash(paths: readonly string[], rule: string): TrashBatch | null {
+    const there = paths.filter((path) => existsSync(path));
+
+    if (there.length === 0) {
+        return null;
+    }
+
+    const config = loadRmConfig();
+    const caller = rmCallerFromRuntime();
+    const { cwd } = defaultRuleContext(config, caller, process.cwd());
+    const targets = there.map((path) => ({ target: resolveTarget(path, cwd), rule }));
+    const batch = moveToTrash(targets, { config, caller, graceMinutes: config.grace.otherMinutes });
+    kickDrainer(config);
+    logger.debug({ rule, batch: batch?.id, count: there.length }, "[rm] files moved to the trash");
+    return batch;
 }

@@ -38,7 +38,7 @@ test("a comparison is fair only when code and a reader said yes to everything", 
     });
     const open = fairnessOf(evidence, "speaker:A");
     expect(open.filter(({ answer }) => answer === "yes").map(({ id }) => id)).toEqual(["enough-speech", "one-shot"]);
-    expect(fairOf(open)).toEqual({ answer: "unknown", because: "6 of 8 questions are open" });
+    expect(fairOf(open)).toEqual({ answer: "unknown", because: "6 questions are open" });
     expect(fairOf(fairnessOf(evidence, "speaker:A", { answers: allYes })).answer).toBe("yes");
     const chat: Verdict = { answer: "no", because: "a chat beside an accusation" };
     expect(fairOf(fairnessOf(evidence, "speaker:A", { answers: { ...allYes, "same-stakes": chat } }))).toEqual(chat);

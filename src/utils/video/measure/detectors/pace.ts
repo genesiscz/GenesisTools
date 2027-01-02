@@ -7,7 +7,6 @@ const UNKNOWN = { unknown: "counted in a transcript, whose word times have no kn
 
 export const pace = detector({
     id: "pace",
-    title: "Speech rate",
     version: 1,
     group: "words",
     about: "speaker",

@@ -1,5 +1,5 @@
 import { mkdirSync, realpathSync } from "node:fs";
-import { relative, sep } from "node:path";
+import { extname, relative, sep } from "node:path";
 import { toRpcTable } from "@genesiscz/utils/api-descriptor";
 import { createWatcher, type WatcherOptions, type WatcherSubscription } from "@genesiscz/utils/fs/watcher";
 import { logger } from "@genesiscz/utils/logger";
@@ -77,7 +77,7 @@ export async function startReadoutService({
 
                 return { protocol: READOUT_PROTOCOL, methods: SERVICE_METHODS.map(({ name }) => name) };
             },
-            view: async ({ analysis }) => ({ ...(await viewOf(existing(analysis))), run: runs.of(analysis) }),
+            view: ({ analysis }) => ({ ...viewOf(existing(analysis)), run: runs.of(analysis) }),
             lanes: ({ analysis, from, to }) => lanesOf(existing(analysis), { fromSec: from, toSec: to }),
             open: async ({ path }) => {
                 const analysis = await openFor({ target: path });
@@ -113,6 +113,10 @@ export async function startReadoutService({
                     return await windowTable.call(method, params, undefined);
                 }
 
+                if (method === "readout_forget" && runs.of(targetIn(params))?.state === "running") {
+                    throw new Error("It is being measured. Stop that first.");
+                }
+
                 const answer = await commandTable.call(method, params, { signal: context.signal });
 
                 if (writes.has(method)) {
@@ -142,6 +146,9 @@ export async function startReadoutService({
     };
 }
 
+const targetIn = (params: unknown): string =>
+    typeof params === "object" && params !== null && "target" in params ? String(params.target) : "";
+
 const analysisIn = (answer: unknown): string | null =>
     typeof answer === "object" && answer !== null && "id" in answer && typeof answer.id === "string" ? answer.id : null;
 
@@ -155,7 +162,9 @@ async function watchAnalyses(
     const root = realpathSync(measureRoot());
     const analysisOf = (path: string): string | null => {
         const [id, file, ...rest] = relative(root, path).split(sep);
-        return file?.endsWith(".json") && rest.length === 0 ? id : null;
+        // A removal moves the whole folder away, so the system names the folder and no file in it.
+        const isFolder = file === undefined && extname(id) === "";
+        return isFolder || (file?.endsWith(".json") && rest.length === 0) ? id : null;
     };
 
     try {

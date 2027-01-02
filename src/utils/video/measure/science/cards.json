@@ -19,11 +19,11 @@
             "truth": "Loudness has no clear link to lying. In a web video the microphone, the editor and the distance set the level."
         },
         "usualCauses": [
-            "Distance to the microphone",
-            "Automatic gain control",
-            "Editing and loudness processing",
-            "Room noise (speakers talk louder)",
-            "Emphasis"
+            "distance to the microphone",
+            "automatic gain control",
+            "editing and loudness processing",
+            "room noise (speakers talk louder)",
+            "emphasis"
         ],
         "needs": [
             "Same speaker, same camera shot, same microphone",
@@ -68,14 +68,14 @@
             "truth": "The average rise is small. It was near zero in 6 studies with no reward and larger in 6 studies with a reward."
         },
         "usualCauses": [
-            "Background noise (Lombard effect)",
-            "Louder speech",
-            "A question or a list",
-            "Emphasis",
-            "Arousal of any kind, also joy",
-            "Time of day",
-            "Another language",
-            "Pitch tracker octave errors"
+            "background noise (Lombard effect)",
+            "louder speech",
+            "a question or a list",
+            "emphasis",
+            "arousal of any kind, also joy",
+            "time of day",
+            "another language",
+            "pitch tracker octave errors"
         ],
         "needs": [
             "Same speaker, same camera shot, same microphone",
@@ -127,12 +127,12 @@
             "truth": "No meta-analysis found shows that single peaks separate lies from truth."
         },
         "usualCauses": [
-            "Stress on one word",
-            "A question",
-            "Laughter",
-            "Quoting another person",
-            "Octave error of the tracker",
-            "Noise or music"
+            "stress on one word",
+            "a question",
+            "laughter",
+            "quoting another person",
+            "octave error of the tracker",
+            "noise or music"
         ],
         "needs": [
             "Same speaker, same camera shot, same microphone",
@@ -173,12 +173,12 @@
             "truth": "The lab average is near zero. Police suspects in one small study paused longer when lying, with large differences between people."
         },
         "usualCauses": [
-            "Hard question or hard memory",
-            "A second language",
-            "Breathing",
-            "Rhetorical effect",
-            "Reading versus free talk",
-            "Edits that cut or join speech"
+            "hard question or hard memory",
+            "a second language",
+            "breathing",
+            "rhetorical effect",
+            "reading versus free talk",
+            "edits that cut or join speech"
         ],
         "needs": [
             "Same speaker, same camera shot, same microphone",
@@ -225,12 +225,12 @@
             "truth": "One large review found about no difference, and another found slightly longer gaps in lies. Lies that were not planned also started later. Reaction-time studies use button presses, not talk."
         },
         "usualCauses": [
-            "The answer is a no or an unwelcome one",
-            "Hard or long question",
-            "Thinking or recalling",
-            "Video call delay",
-            "Interpreter",
-            "The editor cut the gap"
+            "the answer is a no or an unwelcome one",
+            "hard or long question",
+            "thinking or recalling",
+            "video call delay",
+            "interpreter",
+            "the editor cut the gap"
         ],
         "needs": [
             "Question and answer in one uncut shot",
@@ -290,13 +290,13 @@
             "truth": "Neither holds on average."
         },
         "usualCauses": [
-            "Topic and difficulty",
-            "Short turns versus long turns",
-            "Excitement",
-            "Mental load (slower)",
-            "Second language",
-            "Reading from a script",
-            "Video sped up by the uploader"
+            "topic and difficulty",
+            "short turns versus long turns",
+            "excitement",
+            "mental load (slower)",
+            "second language",
+            "reading from a script",
+            "video sped up by the uploader"
         ],
         "needs": [
             "Same speaker, same camera shot, same microphone",
@@ -348,11 +348,11 @@
             "truth": "One pooled result is small, from 4 studies and 100 people. A second meta-analysis found nothing clear."
         },
         "usualCauses": [
-            "Planning the next phrase",
-            "Emphasis",
-            "Being interrupted",
-            "Stutter",
-            "Transcription error"
+            "planning the next phrase",
+            "emphasis",
+            "being interrupted",
+            "stutter",
+            "transcription error"
         ],
         "needs": [
             "Same speaker, same camera shot, same microphone",
@@ -397,13 +397,13 @@
             "truth": "The pooled difference is zero. One lab study even found fewer um in lies. Um often announces a longer delay."
         },
         "usualCauses": [
-            "Personal habit",
-            "Keeping the turn",
-            "Searching for a word",
-            "Long free turns",
-            "Dialogue versus monologue",
-            "Edited-out fillers",
-            "Speech-to-text drops them"
+            "personal habit",
+            "keeping the turn",
+            "searching for a word",
+            "long free turns",
+            "dialogue versus monologue",
+            "edited-out fillers",
+            "speech-to-text drops them"
         ],
         "needs": [
             "Same speaker, same camera shot, same microphone",
@@ -439,11 +439,11 @@
             "truth": "We found no pooled study that tests laughter as a lie cue."
         },
         "usualCauses": [
-            "Politeness",
-            "Joining another person",
-            "Own remark",
-            "Embarrassment",
-            "A studio audience"
+            "politeness",
+            "joining another person",
+            "own remark",
+            "embarrassment",
+            "a studio audience"
         ],
         "needs": [
             "Say whose laugh it is",
@@ -477,10 +477,10 @@
             "truth": "Raters found liars a little more tense on average. The studies disagree, and many other things sound tense."
         },
         "usualCauses": [
-            "Effort in a noisy room",
-            "Illness",
-            "Fear of the situation",
-            "Compression"
+            "effort in a noisy room",
+            "illness",
+            "fear of the situation",
+            "compression"
         ],
         "needs": [
             "Do not compute it from acoustics without a validated measure"
@@ -504,11 +504,11 @@
             "truth": "Listeners guess acted emotions above chance. The acoustics mostly carry activation, and real speech is weaker than acting."
         },
         "usualCauses": [
-            "Noise",
-            "Emphasis",
-            "Performance and acting",
-            "Exercise",
-            "Culture and language"
+            "noise",
+            "emphasis",
+            "performance and acting",
+            "exercise",
+            "culture and language"
         ],
         "needs": [
             "Write only 'higher, louder or faster than usual', never an emotion name"
@@ -537,10 +537,10 @@
             "truth": "The first half holds weakly in groups. The second half does not follow: many things raise pitch."
         },
         "usualCauses": [
-            "Noise",
-            "Loud speech",
-            "Question",
-            "Time of day"
+            "noise",
+            "loud speech",
+            "question",
+            "time of day"
         ],
         "needs": [
             "Do not infer stress from one window"
@@ -601,11 +601,11 @@
             "truth": "Small talk is a poor baseline. Researchers advise a truthful answer on a matching topic, and a video rarely has one."
         },
         "usualCauses": [
-            "Topic change",
-            "Question type",
-            "Warm-up over the talk",
-            "Noise change",
-            "New microphone or shot"
+            "topic change",
+            "question type",
+            "warm-up over the talk",
+            "noise change",
+            "new microphone or shot"
         ],
         "needs": [
             "Same speaker, shot and microphone",
@@ -2301,10 +2301,10 @@
             "truth": "A film of the Earth that plays at 0.41 of its speed gives the value of the Moon. The speed needs a proof of its own."
         },
         "usualCauses": [
-            "The film plays slower or faster",
-            "The known length stands nearer or further away",
-            "Something holds, lifts or brakes the thing",
-            "The camera is held at an angle"
+            "the film plays slower or faster",
+            "the known length stands nearer or further away",
+            "something holds, lifts or brakes the thing",
+            "the camera is held at an angle"
         ],
         "needs": [
             "A length that somebody knows, as far from the camera as the thing",

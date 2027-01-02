@@ -4,23 +4,44 @@ import { ownTurns, speakerOf } from "./evidence";
 import { LAUGH_SCORE, spansOver } from "./heard";
 import { inside, isInside, lengthOf } from "./spans";
 
-/** Whether a moment of a speaker may be compared with his other moments. Small talk is no measure for an accusation. */
+/**
+ * Whether a moment of a speaker may be compared with the other moments of the same speaker. Small talk is no measure for
+ * an accusation. `no` is the reason that a plain "no" gives.
+ */
 export const FAIRNESS = {
     "enough-speech": { by: "code", asks: "Is there enough speech of this speaker alone to know what is usual?" },
     "one-shot": { by: "code", asks: "Does one camera shot show this speaker all the time?" },
-    "same-sitting": { by: "reader", asks: "Was all of it recorded at one time, with the same microphone?" },
-    "clean-sound": { by: "reader", asks: "Is there no music, laughter or noise under the speech?" },
+    "same-sitting": {
+        by: "reader",
+        asks: "Was all of it recorded at one time, with the same microphone?",
+        no: "it was not all recorded at one time with the same microphone",
+    },
+    "clean-sound": {
+        by: "reader",
+        asks: "Is there no music, laughter or noise under the speech?",
+        no: "there is music, laughter or noise under the speech",
+    },
     "same-talk": {
         by: "reader",
         asks: "Is it the same kind of talk, such as answers beside answers and no prepared speech?",
+        no: "it is not the same kind of talk",
     },
-    "same-topic": { by: "reader", asks: "Is it about the same or a comparable topic?" },
+    "same-topic": {
+        by: "reader",
+        asks: "Is it about the same or a comparable topic?",
+        no: "it is about a topic that does not compare",
+    },
     "same-stakes": {
         by: "reader",
         asks: "Is as much at stake for the speaker in both, and not a chat beside an accusation?",
+        no: "not as much is at stake for the speaker in both",
     },
-    "same-effort": { by: "reader", asks: "Does it take the same effort, and is neither part read aloud?" },
-} as const satisfies Record<string, { by: "code" | "reader"; asks: string }>;
+    "same-effort": {
+        by: "reader",
+        asks: "Does it take the same effort, and is neither part read aloud?",
+        no: "it does not take the same effort, or a part is read aloud",
+    },
+} as const satisfies Record<string, { by: "code"; asks: string } | { by: "reader"; asks: string; no: string }>;
 
 export type FairnessId = keyof typeof FAIRNESS;
 export type ReaderFairnessId = {
@@ -126,7 +147,8 @@ export function fairnessOf(
     };
     return (Object.keys(FAIRNESS) as FairnessId[]).map((id) => ({
         id,
-        ...FAIRNESS[id],
+        by: FAIRNESS[id].by,
+        asks: FAIRNESS[id].asks,
         ...(read[id] ?? { answer: "unknown", because: "a person or a model has to look" }),
     }));
 }
@@ -141,6 +163,6 @@ export function fairOf(checks: readonly Check[]): Verdict {
     }
 
     return open.length > 0 || checks.length === 0
-        ? { answer: "unknown", because: `${open.length} of ${checks.length} questions are open` }
+        ? { answer: "unknown", because: open.length === 1 ? "1 question is open" : `${open.length} questions are open` }
         : { answer: "yes", because: "every question was answered with yes" };
 }

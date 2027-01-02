@@ -149,7 +149,7 @@ private struct MomentPane: View {
                     VStack(alignment: .leading, spacing: 22) {
                         said(moment)
                         MeterPart(meter: moment.meter) { model.show(clue: $0) }
-                        if !moment.open.isEmpty { QuestionsPart(model: model, moment: moment) }
+                        if !moment.questions.isEmpty { QuestionsPart(model: model, moment: moment) }
                         values(moment)
                         if !moment.marks.isEmpty { MarksPart(model: model, marks: moment.marks) }
                         if !moment.judge.isEmpty { JudgeText(judge: moment.judge, by: data.judgedBy) }
@@ -172,16 +172,21 @@ private struct MomentPane: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: "Moment \(index + 1) of \(model.moments.count)").font(.headline).monospacedDigit()
-                Text(verbatim: "\(moment.speaker), \(moment.at)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                HStack(spacing: 3) {
+                    Text(verbatim: "\(moment.at),").monospacedDigit()
+                    VoiceButton(model: model, voice: moment.voice, title: moment.speaker)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             IconButton(systemName: "play.fill", tooltip: "Play this moment") {
-                model.choose(moment: moment.id)
-                model.player.play()
+                model.play(moment: moment.id)
             }
+            .disabled(model.player.file == nil)
             .accessibilityIdentifier("readout.playMoment")
-            IconButton(systemName: "chevron.left", tooltip: "The moment before (⌘[)") { model.step(-1) }.disabled(index == 0)
-            IconButton(systemName: "chevron.right", tooltip: "The next moment (⌘])") { model.step(1) }.disabled(index == model.moments.count - 1)
+            IconButton(systemName: "chevron.left", tooltip: "The moment before (⌘[)") { model.step(-1) }.disabled(!model.canStep(-1))
+            IconButton(systemName: "chevron.right", tooltip: "The next moment (⌘])") { model.step(1) }.disabled(!model.canStep(1))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -302,34 +307,61 @@ struct MeterScale: View {
     }
 }
 
-/// What only a person can know about a fair comparison. The meter stays shut until these are answered.
+/// What only a person can know about a fair comparison. The meter stays shut until these are answered. An answered question
+/// keeps its place, so the next one never slides under the pointer, and a wrong press can be made good.
 private struct QuestionsPart: View {
     let model: ReadoutModel
     let moment: ReadoutData.Moment
+    @State private var isOpen: Bool
+
+    init(model: ReadoutModel, moment: ReadoutData.Moment) {
+        self.model = model
+        self.moment = moment
+        _isOpen = State(initialValue: moment.questions.contains { $0.answer == nil })
+    }
+
+    private var answered: Int { moment.questions.count { $0.answer != nil } }
 
     var body: some View {
-        PanePart(title: "Is the comparison fair?") {
-            Words(text: "Your answers hold for every moment of \(moment.speaker).", isQuiet: true)
-            if moment.open.contains(where: { $0.offered != nil }) {
-                Button("Agree with every answer of the model") { Task { await model.agreeWithAnswers(of: moment) } }
-                    .buttonStyle(.kit(.tinted, hue: .play, size: .small))
-                    .accessibilityIdentifier("readout.agreeAll")
-            }
-            ForEach(moment.open) { question in
-                VStack(alignment: .leading, spacing: 5) {
-                    Words(text: question.asks)
-                    Words(text: question.because, isQuiet: true).font(.caption)
-                    HStack(spacing: 8) {
-                        Button("Yes") { Task { await model.answer(question.id, "yes", of: moment) } }
-                        Button("No") { Task { await model.answer(question.id, "no", of: moment) } }
-                    }
-                    .buttonStyle(.kit(.soft, size: .small))
+        GenDisclosure(isExpanded: $isOpen, minHeight: 24, identifier: "readout.questions", accessibilityTitle: "Is the comparison fair?") {
+            VStack(alignment: .leading, spacing: 10) {
+                Words(text: "Your answers hold for every moment of \(moment.speaker).", isQuiet: true)
+                if moment.questions.contains(where: { $0.offered != nil }) {
+                    Button("Agree with every answer of the model") { Task { await model.agreeWithAnswers(of: moment) } }
+                        .buttonStyle(.kit(.tinted, hue: .play, size: .small))
+                        .accessibilityIdentifier("readout.agreeAll")
                 }
-                .padding(.vertical, 3)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(question.asks)
+                ForEach(moment.questions) { question in
+                    VStack(alignment: .leading, spacing: 5) {
+                        Words(text: question.asks)
+                        if question.answer != .yes { Words(text: question.because, isQuiet: true).font(.caption) }
+                        HStack(spacing: 8) {
+                            key("Yes", .yes, question)
+                            key("No", .no, question)
+                        }
+                    }
+                    .padding(.vertical, 3)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(question.asks)
+                }
+            }
+            .padding(.top, 6)
+        } label: {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Is the comparison fair?").font(.headline)
+                Spacer(minLength: 8)
+                Text(verbatim: "\(answered) of \(moment.questions.count) answered").font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
         }
+    }
+
+    private func key(_ title: String, _ answer: ReadoutData.Question.Answer, _ question: ReadoutData.Question) -> some View {
+        let isChosen = question.answer == answer
+        return Button { Task { await model.answer(question.id, answer.rawValue, of: moment) } } label: {
+            if isChosen { Label(title, systemImage: "checkmark") } else { Text(verbatim: title) }
+        }
+        .buttonStyle(.kit(isChosen ? .tinted : .soft, hue: isChosen ? .play : .neutral, size: .small))
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }
 
@@ -491,7 +523,7 @@ private struct ClueRow: View, Equatable {
                 part("What people believe", belief.says)
                 part("What is true of it", belief.truth)
             }
-            if !clue.usualCauses.isEmpty { part("Everyday causes", clue.usualCauses.joined(separator: ", ")) }
+            if !clue.usualCauses.isEmpty { part("Everyday causes", clue.usualCauses.joined(separator: "; ")) }
             ForEach(clue.rules, id: \.detector) { rule in
                 part("How it is measured", rule.say)
                 part("How often that is right", rule.proof.joined(separator: " "))

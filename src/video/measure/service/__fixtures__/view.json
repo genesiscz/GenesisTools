@@ -9,6 +9,9 @@
   "state": "there"
  },
  "speakers": 2,
+ "people": {
+  "B": "Guest"
+ },
  "isMeasured": true,
  "judgedBy": "made-model",
  "refused": [
@@ -1097,6 +1100,50 @@
     "confidence": null,
     "settles": null
    },
+   "questions": [
+    {
+     "id": "same-sitting",
+     "asks": "Was all of it recorded at one time, with the same microphone?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "clean-sound",
+     "asks": "Is there no music, laughter or noise under the speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-talk",
+     "asks": "Is it the same kind of talk, such as answers beside answers and no prepared speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-topic",
+     "asks": "Is it about the same or a comparable topic?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-stakes",
+     "asks": "Is as much at stake for the speaker in both, and not a chat beside an accusation?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-effort",
+     "asks": "Does it take the same effort, and is neither part read aloud?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    }
+   ],
    "rows": []
   },
   {
@@ -1175,6 +1222,50 @@
     "confidence": null,
     "settles": null
    },
+   "questions": [
+    {
+     "id": "same-sitting",
+     "asks": "Was all of it recorded at one time, with the same microphone?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "clean-sound",
+     "asks": "Is there no music, laughter or noise under the speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-talk",
+     "asks": "Is it the same kind of talk, such as answers beside answers and no prepared speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-topic",
+     "asks": "Is it about the same or a comparable topic?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-stakes",
+     "asks": "Is as much at stake for the speaker in both, and not a chat beside an accusation?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-effort",
+     "asks": "Does it take the same effort, and is neither part read aloud?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    }
+   ],
    "rows": []
   },
   {
@@ -1263,6 +1354,50 @@
     "confidence": 0.7,
     "settles": "The same question asked again on another day."
    },
+   "questions": [
+    {
+     "id": "same-sitting",
+     "asks": "Was all of it recorded at one time, with the same microphone?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "clean-sound",
+     "asks": "Is there no music, laughter or noise under the speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-talk",
+     "asks": "Is it the same kind of talk, such as answers beside answers and no prepared speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-topic",
+     "asks": "Is it about the same or a comparable topic?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-stakes",
+     "asks": "Is as much at stake for the speaker in both, and not a chat beside an accusation?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-effort",
+     "asks": "Does it take the same effort, and is neither part read aloud?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    }
+   ],
    "rows": [
     "memory/speaker:B/85.00"
    ]
@@ -1343,6 +1478,50 @@
     "confidence": null,
     "settles": null
    },
+   "questions": [
+    {
+     "id": "same-sitting",
+     "asks": "Was all of it recorded at one time, with the same microphone?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "clean-sound",
+     "asks": "Is there no music, laughter or noise under the speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-talk",
+     "asks": "Is it the same kind of talk, such as answers beside answers and no prepared speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-topic",
+     "asks": "Is it about the same or a comparable topic?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-stakes",
+     "asks": "Is as much at stake for the speaker in both, and not a chat beside an accusation?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-effort",
+     "asks": "Does it take the same effort, and is neither part read aloud?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    }
+   ],
    "rows": []
   },
   {
@@ -1421,6 +1600,50 @@
     "confidence": null,
     "settles": null
    },
+   "questions": [
+    {
+     "id": "same-sitting",
+     "asks": "Was all of it recorded at one time, with the same microphone?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "clean-sound",
+     "asks": "Is there no music, laughter or noise under the speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-talk",
+     "asks": "Is it the same kind of talk, such as answers beside answers and no prepared speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-topic",
+     "asks": "Is it about the same or a comparable topic?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-stakes",
+     "asks": "Is as much at stake for the speaker in both, and not a chat beside an accusation?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-effort",
+     "asks": "Does it take the same effort, and is neither part read aloud?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    }
+   ],
    "rows": []
   },
   {
@@ -1499,6 +1722,50 @@
     "confidence": null,
     "settles": null
    },
+   "questions": [
+    {
+     "id": "same-sitting",
+     "asks": "Was all of it recorded at one time, with the same microphone?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "clean-sound",
+     "asks": "Is there no music, laughter or noise under the speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-talk",
+     "asks": "Is it the same kind of talk, such as answers beside answers and no prepared speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-topic",
+     "asks": "Is it about the same or a comparable topic?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-stakes",
+     "asks": "Is as much at stake for the speaker in both, and not a chat beside an accusation?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-effort",
+     "asks": "Does it take the same effort, and is neither part read aloud?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    }
+   ],
    "rows": []
   },
   {
@@ -1592,6 +1859,50 @@
     "confidence": null,
     "settles": null
    },
+   "questions": [
+    {
+     "id": "same-sitting",
+     "asks": "Was all of it recorded at one time, with the same microphone?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "clean-sound",
+     "asks": "Is there no music, laughter or noise under the speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-talk",
+     "asks": "Is it the same kind of talk, such as answers beside answers and no prepared speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-topic",
+     "asks": "Is it about the same or a comparable topic?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-stakes",
+     "asks": "Is as much at stake for the speaker in both, and not a chat beside an accusation?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-effort",
+     "asks": "Does it take the same effort, and is neither part read aloud?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    }
+   ],
    "rows": []
   },
   {
@@ -1670,6 +1981,50 @@
     "confidence": null,
     "settles": null
    },
+   "questions": [
+    {
+     "id": "same-sitting",
+     "asks": "Was all of it recorded at one time, with the same microphone?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "clean-sound",
+     "asks": "Is there no music, laughter or noise under the speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-talk",
+     "asks": "Is it the same kind of talk, such as answers beside answers and no prepared speech?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-topic",
+     "asks": "Is it about the same or a comparable topic?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-stakes",
+     "asks": "Is as much at stake for the speaker in both, and not a chat beside an accusation?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    },
+    {
+     "id": "same-effort",
+     "asks": "Does it take the same effort, and is neither part read aloud?",
+     "because": "made",
+     "offered": null,
+     "answer": "yes"
+    }
+   ],
    "rows": []
   }
  ],
@@ -1677,7 +2032,7 @@
   {
    "id": "pace/speaker:A/141.38",
    "title": "Speech rate",
-   "at": "2:21.4",
+   "at": "0:00.0 to 4:42.8",
    "value": "153 words/min",
    "error": "counted in a transcript, whose word times have no known error",
    "against": null,
@@ -1696,7 +2051,7 @@
   {
    "id": "pitch/speaker:A/141.99",
    "title": "Pitch",
-   "at": "2:22.0",
+   "at": "0:00.0 to 4:44.0",
    "value": "inconclusive",
    "error": "16 separate stretches to compare with, 20 are needed",
    "against": null,
@@ -1715,7 +2070,7 @@
   {
    "id": "pace/speaker:B/148.58",
    "title": "Speech rate",
-   "at": "2:28.6",
+   "at": "0:05.0 to 4:52.2",
    "value": "151 words/min",
    "error": "counted in a transcript, whose word times have no known error",
    "against": null,
@@ -1734,7 +2089,7 @@
   {
    "id": "pitch/speaker:B/159.99",
    "title": "Pitch",
-   "at": "2:40.0",
+   "at": "0:05.0 to 5:15.0",
    "value": "121 Hz",
    "error": "plus 1, minus 6, mostly from the soft ends of sentences",
    "against": null,
@@ -1786,14 +2141,14 @@
     "truth": "The average rise is small. It was near zero in 6 studies with no reward and larger in 6 studies with a reward."
    },
    "usualCauses": [
-    "Background noise (Lombard effect)",
-    "Louder speech",
-    "A question or a list",
-    "Emphasis",
-    "Arousal of any kind, also joy",
-    "Time of day",
-    "Another language",
-    "Pitch tracker octave errors"
+    "background noise (Lombard effect)",
+    "louder speech",
+    "a question or a list",
+    "emphasis",
+    "arousal of any kind, also joy",
+    "time of day",
+    "another language",
+    "pitch tracker octave errors"
    ],
    "standOut": 0,
    "sources": [
@@ -1870,7 +2225,7 @@
    "rules": [
     {
      "detector": "pitch",
-     "title": "Pitch",
+     "title": "Typical pitch",
      "say": "The middle of the pitch of this speaker where nobody else speaks; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
      "proof": [
       "Tested on 10 people whose voice was measured at the larynx, a clean recording: half of the values were off by less than 2.7 Hz, and 19 of 20 by less than 10.5 Hz; the true value lay inside the stated error in 100%.",
@@ -1914,13 +2269,13 @@
     "truth": "Neither holds on average."
    },
    "usualCauses": [
-    "Topic and difficulty",
-    "Short turns versus long turns",
-    "Excitement",
-    "Mental load (slower)",
-    "Second language",
-    "Reading from a script",
-    "Video sped up by the uploader"
+    "topic and difficulty",
+    "short turns versus long turns",
+    "excitement",
+    "mental load (slower)",
+    "second language",
+    "reading from a script",
+    "video sped up by the uploader"
    ],
    "standOut": 0,
    "sources": [
@@ -2063,7 +2418,7 @@
    "rules": [
     {
      "detector": "memory",
-     "title": "Says that something is not remembered",
+     "title": "Admitting a gap in memory",
      "say": "The speaker says with a verb of memory that something is gone, such as \"I can't recall\" or \"nepamatuju si\", by rules for English, Czech and Slovak; \"I have no idea\" does not count, because it need not be memory",
      "proof": [
       "Tested on 30 invented speakers, English: it found 65% of what was there (41% to 89%); it made up none."
@@ -2095,11 +2450,11 @@
     "truth": "One pooled result is small, from 4 studies and 100 people. A second meta-analysis found nothing clear."
    },
    "usualCauses": [
-    "Planning the next phrase",
-    "Emphasis",
-    "Being interrupted",
-    "Stutter",
-    "Transcription error"
+    "planning the next phrase",
+    "emphasis",
+    "being interrupted",
+    "stutter",
+    "transcription error"
    ],
    "standOut": 0,
    "sources": [
@@ -2146,7 +2501,7 @@
    "rules": [
     {
      "detector": "repeats",
-     "title": "Same words again",
+     "title": "Repeated words",
      "say": "The same 1 to 4 words of one speaker said again at once, each time within 3 s; case and punctuation do not count",
      "proof": [
       "Tested on 25 invented speakers, English: it found 100% of what was there (85% to 100%); it made up none."
@@ -2176,12 +2531,12 @@
     "truth": "No meta-analysis found shows that single peaks separate lies from truth."
    },
    "usualCauses": [
-    "Stress on one word",
-    "A question",
-    "Laughter",
-    "Quoting another person",
-    "Octave error of the tracker",
-    "Noise or music"
+    "stress on one word",
+    "a question",
+    "laughter",
+    "quoting another person",
+    "octave error of the tracker",
+    "noise or music"
    ],
    "standOut": 0,
    "sources": [
@@ -2215,7 +2570,7 @@
    "rules": [
     {
      "detector": "pitch-peak",
-     "title": "Pitch peaks",
+     "title": "Pitch peaks and range",
      "say": "The highest pitch that a stretch of speech (without a hole of 0.15 s) holds for 0.1 s, when it stands further from the tops of the speaker's other stretches than chance explains, and else the farthest one; a tone under 0.2 s that is an octave or more over the middle of this voice is a mistake of the finder; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
      "proof": [
       "Tested on 10 people whose voice was measured at the larynx, a clean recording: half of the values were off by less than 1.5 Hz, and 19 of 20 by less than 4.9 Hz; the true value lay inside the stated error in 100%.",
@@ -2247,12 +2602,12 @@
     "truth": "The lab average is near zero. Police suspects in one small study paused longer when lying, with large differences between people."
    },
    "usualCauses": [
-    "Hard question or hard memory",
-    "A second language",
-    "Breathing",
-    "Rhetorical effect",
-    "Reading versus free talk",
-    "Edits that cut or join speech"
+    "hard question or hard memory",
+    "a second language",
+    "breathing",
+    "rhetorical effect",
+    "reading versus free talk",
+    "edits that cut or join speech"
    ],
    "standOut": 0,
    "sources": [
@@ -2299,7 +2654,7 @@
    "rules": [
     {
      "detector": "pause",
-     "title": "Pauses",
+     "title": "Silent pauses",
      "say": "A silence of 0.25 to 8 s between two words of one speaker, in which nobody else speaks: the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
      "proof": [
       "Tested on 10 people whose voice was measured at the larynx, noise 30 dB under the voice: half of the values were off by less than 0.047 s, and 19 of 20 by less than 0.305 s; the true value lay inside the stated error in 90%; it made up 1 in 10 minutes; it said \"cannot say\" in 1%.",
@@ -2331,12 +2686,12 @@
     "truth": "One large review found about no difference, and another found slightly longer gaps in lies. Lies that were not planned also started later. Reaction-time studies use button presses, not talk."
    },
    "usualCauses": [
-    "The answer is a no or an unwelcome one",
-    "Hard or long question",
-    "Thinking or recalling",
-    "Video call delay",
-    "Interpreter",
-    "The editor cut the gap"
+    "the answer is a no or an unwelcome one",
+    "hard or long question",
+    "thinking or recalling",
+    "video call delay",
+    "interpreter",
+    "the editor cut the gap"
    ],
    "standOut": 0,
    "sources": [
@@ -2413,7 +2768,7 @@
    "rules": [
     {
      "detector": "gap",
-     "title": "Time before an answer",
+     "title": "Gap before an answer",
      "say": "From the last sound of the other speaker to the first sound of this one, between turns of 1 s or more and up to 8 s; below 0 when both talk; silence is where the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
      "proof": [
       "Tested on 12 made voices, a clean recording: half of the values were off by less than 0.007 s, and 19 of 20 by less than 0.020 s; the true value lay inside the stated error in 100%; it found 100% of what was there (98% to 100%)."
@@ -2443,11 +2798,11 @@
     "truth": "We found no pooled study that tests laughter as a lie cue."
    },
    "usualCauses": [
-    "Politeness",
-    "Joining another person",
-    "Own remark",
-    "Embarrassment",
-    "A studio audience"
+    "politeness",
+    "joining another person",
+    "own remark",
+    "embarrassment",
+    "a studio audience"
    ],
    "standOut": 0,
    "sources": [
@@ -2564,10 +2919,10 @@
     "truth": "A film of the Earth that plays at 0.41 of its speed gives the value of the Moon. The speed needs a proof of its own."
    },
    "usualCauses": [
-    "The film plays slower or faster",
-    "The known length stands nearer or further away",
-    "Something holds, lifts or brakes the thing",
-    "The camera is held at an angle"
+    "the film plays slower or faster",
+    "the known length stands nearer or further away",
+    "something holds, lifts or brakes the thing",
+    "the camera is held at an angle"
    ],
    "standOut": 0,
    "sources": [
@@ -2601,7 +2956,7 @@
    "rules": [
     {
      "detector": "fall",
-     "title": "Free flight",
+     "title": "Pull in free flight",
      "say": "A parabola is laid through the heights of one flight by least squares; it needs 8 frames and lies within 5% of the height",
      "proof": [
       "Tested on 7 drawn throws of a ball, 30 pictures a second, in the hand: half of the values were off by less than 0.014 m/s2, and 19 of 20 by less than 0.139 m/s2; the true value lay inside the stated error in 93%."
@@ -2909,11 +3264,11 @@
     "truth": "Loudness has no clear link to lying. In a web video the microphone, the editor and the distance set the level."
    },
    "usualCauses": [
-    "Distance to the microphone",
-    "Automatic gain control",
-    "Editing and loudness processing",
-    "Room noise (speakers talk louder)",
-    "Emphasis"
+    "distance to the microphone",
+    "automatic gain control",
+    "editing and loudness processing",
+    "room noise (speakers talk louder)",
+    "emphasis"
    ],
    "standOut": 0,
    "sources": [
@@ -2981,13 +3336,13 @@
     "truth": "The pooled difference is zero. One lab study even found fewer um in lies. Um often announces a longer delay."
    },
    "usualCauses": [
-    "Personal habit",
-    "Keeping the turn",
-    "Searching for a word",
-    "Long free turns",
-    "Dialogue versus monologue",
-    "Edited-out fillers",
-    "Speech-to-text drops them"
+    "personal habit",
+    "keeping the turn",
+    "searching for a word",
+    "long free turns",
+    "dialogue versus monologue",
+    "edited-out fillers",
+    "speech-to-text drops them"
    ],
    "standOut": 0,
    "sources": [
@@ -3055,10 +3410,10 @@
     "truth": "Raters found liars a little more tense on average. The studies disagree, and many other things sound tense."
    },
    "usualCauses": [
-    "Effort in a noisy room",
-    "Illness",
-    "Fear of the situation",
-    "Compression"
+    "effort in a noisy room",
+    "illness",
+    "fear of the situation",
+    "compression"
    ],
    "standOut": 0,
    "sources": [
@@ -3100,11 +3455,11 @@
     "truth": "Listeners guess acted emotions above chance. The acoustics mostly carry activation, and real speech is weaker than acting."
    },
    "usualCauses": [
-    "Noise",
-    "Emphasis",
-    "Performance and acting",
-    "Exercise",
-    "Culture and language"
+    "noise",
+    "emphasis",
+    "performance and acting",
+    "exercise",
+    "culture and language"
    ],
    "standOut": 0,
    "sources": [
@@ -3159,10 +3514,10 @@
     "truth": "The first half holds weakly in groups. The second half does not follow: many things raise pitch."
    },
    "usualCauses": [
-    "Noise",
-    "Loud speech",
-    "Question",
-    "Time of day"
+    "noise",
+    "loud speech",
+    "question",
+    "time of day"
    ],
    "standOut": 0,
    "sources": [
@@ -3283,11 +3638,11 @@
     "truth": "Small talk is a poor baseline. Researchers advise a truthful answer on a matching topic, and a video rarely has one."
    },
    "usualCauses": [
-    "Topic change",
-    "Question type",
-    "Warm-up over the talk",
-    "Noise change",
-    "New microphone or shot"
+    "topic change",
+    "question type",
+    "warm-up over the talk",
+    "noise change",
+    "new microphone or shot"
    ],
    "standOut": 0,
    "sources": [

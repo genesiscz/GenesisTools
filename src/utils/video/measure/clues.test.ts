@@ -30,4 +30,13 @@ test("a clue says what was read and why another one was not", () => {
 
     const pitch = clueOf("pitch", file);
     expect(pitch).toMatchObject({ state: "missing", rows: [] });
+
+    const fall = { ...file, ran: file.ran.filter(({ detector }) => detector !== "fall") };
+    expect(clueOf("free-fall", fall).because).toBe("the last run did not look for it");
+    expect(clueOf("free-fall").because).toBe("nothing was measured yet");
+});
+
+test("everyday causes stand in the middle of a sentence, so only a name has a large letter", () => {
+    const large = cluesOf(null).flatMap(({ usualCauses }) => usualCauses.filter((cause) => /^[A-Z]/.test(cause)));
+    expect(large).toEqual(["Czech and Slovak often drop the pronoun"]);
 });

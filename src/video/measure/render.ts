@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { formatDateTime } from "@genesiscz/utils/date";
 import { formatDuration } from "@genesiscz/utils/format";
 import { formatTable } from "@genesiscz/utils/table";
 import { clock } from "@genesiscz/utils/video/look";
@@ -13,6 +14,7 @@ import {
     measureExchanges,
     measureFair,
     measureFilm,
+    measureForget,
     measureJudge,
     measureList,
     measureLook,
@@ -374,6 +376,13 @@ const TEXT: Record<string, (result: unknown) => string> = {
             ...(kept ? [`There was a film already, perhaps with changes of yours. It is kept: ${kept}`] : []),
             `Look at it and change it: ${toolCommand("recorder edit", edit)}`,
             `Make a movie of it: ${toolCommand("recorder export", edit)}`,
+        ].join("\n");
+    },
+    [measureForget.name]: (result) => {
+        const { id, restore, until } = measureForget.result.parse(result);
+        return [
+            `${id} is removed. The video stays.`,
+            ...(restore && until ? [`To get it back before ${formatDateTime(until)}: ${restore}`] : []),
         ].join("\n");
     },
     [measureReport.name]: (result) => {

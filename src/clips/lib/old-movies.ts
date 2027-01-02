@@ -128,7 +128,7 @@ export async function removeOldMovies({
     signal,
 }: {
     now?: Date;
-    trash?: typeof toTrash;
+    trash?: (paths: readonly string[], rule: string) => unknown;
     ask?: typeof siteStillHas;
     signal?: AbortSignal;
 } = {}): Promise<string[]> {

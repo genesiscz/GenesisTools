@@ -18,7 +18,7 @@ import { gateOf, type MovieFacts } from "./gate";
 import type { QuantityId } from "./quantity";
 import { type Draft, errorOf, type Outcome, readingSchema } from "./reading";
 import { readingsFileSchema, runDetectors } from "./run";
-import { rowOf, sayTime } from "./say";
+import { rowOf, sayTime, sayWhen } from "./say";
 import { facesOfVoices } from "./who";
 
 const STEP = 0.02;
@@ -70,7 +70,6 @@ const alone: Turn[] = [{ speaker: "A", fromSec: 0, toSec: 60 }];
 
 const peak = detector({
     id: "test-peak",
-    title: "Peaks",
     version: 1,
     group: "voice",
     about: "speaker",
@@ -132,7 +131,6 @@ describe("what does not compile", () => {
         const greedy = () =>
             detector({
                 id: "greedy",
-                title: "",
                 version: 1,
                 group: "voice",
                 about: "speaker",
@@ -245,7 +243,6 @@ describe("a run", () => {
         expect(file.ran).toEqual([{ detector: "test-peak", of: "speaker:A", answer: "readings", windows: 60 }]);
         expect<unknown>(readingsFileSchema.parse(structuredClone(file))).toEqual(file);
         expect(rowOf(reading, file.baselines)).toMatchObject({
-            title: "Pitch",
             at: "0:28.5",
             value: "208 Hz",
             error: "plus or minus 2, from the frame",
@@ -302,7 +299,6 @@ describe("whether a video is good enough", () => {
     } as const;
     const eyes = detector({
         id: "test-eyes",
-        title: "Eyes",
         version: 1,
         group: "face",
         about: "face",
@@ -360,7 +356,6 @@ describe("whether a video is good enough", () => {
         const word = (estimated: boolean): SaidWord => ({ text: "no", fromSec: 1, toSec: 2, estimated, speaker: "A" });
         const heard = detector({
             id: "test-words",
-            title: "",
             version: 1,
             group: "words",
             about: "speaker",
@@ -393,6 +388,9 @@ test("errors add as squares, and the largest cause is named first", () => {
 
 test("a time is written as minutes and seconds", () => {
     expect([sayTime(5.5), sayTime(125.04), sayTime(59.96)]).toEqual(["0:05.5", "2:05.0", "1:00.0"]);
+    // The middle of two minutes is no place where something happened.
+    expect(sayWhen({ fromSec: 0.5, toSec: 115.8, peakSec: 58.2 })).toBe("0:00.5 to 1:55.8");
+    expect(sayWhen({ fromSec: 27, toSec: 28.5, peakSec: 27.4 })).toBe("0:27.4");
 });
 
 describe("whose face a voice has", () => {

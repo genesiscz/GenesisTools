@@ -26,7 +26,7 @@ async function freshSheet(analysis: Analysis, moments?: SheetInput["moments"]): 
         analysis,
         file,
         notes: loadNotes(analysis.id),
-        metered: await metersOfAnalysis(analysis),
+        metered: metersOfAnalysis(analysis),
         moments,
     });
 }

@@ -20,9 +20,10 @@ import {
     loadReadings,
     type Notes,
     type OpenQuestion,
+    type Question,
     saveNotes,
 } from "./store";
-import { type Talk, talkOf } from "./talk";
+import { measuredTalk, type Talk } from "./talk";
 
 export interface Metered {
     moment: Moment;
@@ -69,14 +70,13 @@ export function metersOf({ file, talk, notes, tested }: Judged): Metered[] {
 
 const NOT_TESTED: Tested = { moments: 0, people: 0, hitRate: null };
 
-async function metersWith(analysis: Analysis, tested: Tested): Promise<Metered[]> {
+function metersWith(analysis: Analysis, talk: Talk, tested: Tested): Metered[] {
     const file = loadReadings(analysis.id);
 
     if (!file) {
         throw new Error(`Nothing is measured yet: ${readoutCommand("run")} ${analysis.id}`);
     }
 
-    const talk = await talkOf(analysis, { savedOnly: true });
     return metersOf({ file, talk, notes: loadNotes(analysis.id), tested });
 }
 
@@ -84,7 +84,7 @@ async function metersWith(analysis: Analysis, tested: Tested): Promise<Metered[]
 const pointOf = (meter: Meter): number | null => (meter.state === "leans" ? meter.value : null);
 
 /** The meter of every analysis with known truths, against these truths. */
-export async function testedMeter(analyses: readonly Analysis[] = listAnalyses()): Promise<Tested> {
+export function testedMeter(analyses: readonly Analysis[] = listAnalyses()): Tested {
     const known: Known[] = [];
 
     for (const analysis of analyses) {
@@ -94,7 +94,7 @@ export async function testedMeter(analyses: readonly Analysis[] = listAnalyses()
             continue;
         }
 
-        const metered = await metersWith(analysis, NOT_TESTED);
+        const metered = metersWith(analysis, measuredTalk(analysis), NOT_TESTED);
 
         for (const { moment: id, truth } of truths) {
             const one = metered.find(({ moment }) => moment.id === id);
@@ -114,8 +114,9 @@ export async function testedMeter(analyses: readonly Analysis[] = listAnalyses()
     return testOf(known);
 }
 
-export const metersOfAnalysis = async (analysis: Analysis): Promise<Metered[]> =>
-    metersWith(analysis, await testedMeter());
+/** With a talk that is read already, its passes are not read a second time. */
+export const metersOfAnalysis = (analysis: Analysis, talk = measuredTalk(analysis)): Metered[] =>
+    metersWith(analysis, talk, testedMeter());
 
 export interface TruthAsk {
     moment: string;
@@ -124,8 +125,8 @@ export interface TruthAsk {
 }
 
 /** Saves what somebody knows about a moment; the newest word about a moment wins. */
-export async function saveTruth(analysis: Analysis, { moment, truth, source }: TruthAsk): Promise<void> {
-    const moments = momentsOf(await talkOf(analysis, { savedOnly: true }));
+export function saveTruth(analysis: Analysis, { moment, truth, source }: TruthAsk): void {
+    const moments = momentsOf(measuredTalk(analysis));
 
     if (!moments.some(({ id }) => id === moment)) {
         throw new Error(`There is no moment ${moment} (${readoutCommand("meter")} ${analysis.id})`);
@@ -135,6 +136,18 @@ export async function saveTruth(analysis: Analysis, { moment, truth, source }: T
     const truths = notes.truths.filter((one) => one.moment !== moment);
     saveNotes(analysis.id, { ...notes, truths: [...truths, { moment, truth, source, at: new Date().toISOString() }] });
 }
+
+/** What a person answers about a moment, with the answer that counts now: an answer can be changed. */
+export const questionsOf = (checks: readonly Check[]): Question[] =>
+    checks
+        .filter(({ by }) => by === "reader")
+        .map(({ id, answer, because, offered = null }) => ({
+            id,
+            asks: FAIRNESS[id].asks,
+            because,
+            offered,
+            answer: answer === "unknown" ? null : answer,
+        }));
 
 /** The questions that are still open for a moment, with what each one asks. */
 export const openOf = (checks: readonly Check[]): OpenQuestion[] =>

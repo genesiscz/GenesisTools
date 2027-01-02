@@ -210,12 +210,13 @@ export async function writeReport(
     mkdirSync(folder, { recursive: true });
     const data = join(folder, "readout.json");
     writeFileSync(data, `${SafeJSON.stringify(report, null, 2)}\n`);
+    /** What a person opens stands first. */
     const written = [data];
 
     if (kinds.includes("md")) {
         const path = join(folder, "readout.md");
         writeFileSync(path, markdownOf(report));
-        written.push(path);
+        written.unshift(path);
     }
 
     if (kinds.includes("html")) {
@@ -231,7 +232,7 @@ export async function writeReport(
             // Light or dark, as the Mac of the reader is.
             templateDir: resolveTemplateDir("auto"),
         });
-        written.push(page, outPath);
+        written.unshift(outPath, page);
     }
 
     return written;

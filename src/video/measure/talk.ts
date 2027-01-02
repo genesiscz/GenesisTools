@@ -3,6 +3,7 @@ import { speakerOf } from "@genesiscz/utils/video/measure/evidence";
 import { type Exchange, exchangesOf } from "@genesiscz/utils/video/measure/exchange";
 import {
     type Check,
+    FAIRNESS,
     fairnessOf,
     fairOf,
     type ReaderFairnessId,
@@ -16,15 +17,13 @@ import {
     type Writer,
 } from "@genesiscz/utils/video/measure/marks";
 import { readoutCommand } from "./name";
-import { evidenceOf, type Pass, type RunOptions, sense } from "./run";
+import { evidenceOf, type Pass, type RunOptions, sense, senseSaved } from "./run";
 import { type Analysis, type FairAnswer, loadNotes, saveNotes } from "./store";
 
 const noWordsOf = (passes: readonly Pass[]): Pick<Pass, "because" | "command"> =>
     passes.find((pass) => pass.sensor === "words") ?? { because: "there is no transcript" };
 
-/** The words of a movie with their speakers, from a saved pass or a new one. */
-export async function talkOf(analysis: Analysis, options: RunOptions = {}) {
-    const { passes, sensed } = await sense(analysis, ["words", "turns"], options);
+function talkFrom(analysis: Analysis, { passes, sensed }: Awaited<ReturnType<typeof sense>>) {
     const { words, turns, evidence } = evidenceOf(analysis, sensed);
 
     return {
@@ -37,7 +36,15 @@ export async function talkOf(analysis: Analysis, options: RunOptions = {}) {
     };
 }
 
-export type Talk = Awaited<ReturnType<typeof talkOf>>;
+export type Talk = ReturnType<typeof talkFrom>;
+
+/** The words of a movie with their speakers, from a saved pass or a new one. No voice and no face is in its evidence. */
+export const talkOf = async (analysis: Analysis, options: RunOptions = {}): Promise<Talk> =>
+    talkFrom(analysis, await sense(analysis, ["words", "turns"], options));
+
+/** The talk with all that was measured of the voice, the sounds and the faces. It starts no pass. */
+export const measuredTalk = (analysis: Analysis, options: Pick<RunOptions, "sensors"> = {}): Talk =>
+    talkFrom(analysis, senseSaved(analysis, options));
 
 export function wordsOrWhy(talk: Talk) {
     if (talk.words) {
@@ -186,7 +193,8 @@ export interface FairAsk {
     speaker: string;
     question: ReaderFairnessId;
     answer: Verdict["answer"];
-    because: string;
+    /** A person needs no reason; a model does. */
+    because?: string;
     model?: string;
 }
 
@@ -194,7 +202,13 @@ export function answerFair(analysis: Analysis, { speaker, question, answer, beca
     const notes = loadNotes(analysis.id);
     const of = `speaker:${speaker}`;
     const by: Writer = model ? { kind: "model", model } : { kind: "person" };
-    const entry: FairAnswer = { answer, because, by, at: new Date().toISOString(), agreed: false };
+
+    if (model && notes.fairness[of]?.[question]?.by.kind === "person") {
+        throw new Error(`A person answered ${question} of speaker ${speaker} already`);
+    }
+
+    const why = because ?? (answer === "no" ? FAIRNESS[question].no : "a person answered so");
+    const entry: FairAnswer = { answer, because: why, by, at: new Date().toISOString(), agreed: false };
     saveNotes(analysis.id, {
         ...notes,
         fairness: { ...notes.fairness, [of]: { ...notes.fairness[of], [question]: entry } },
