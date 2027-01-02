@@ -73,8 +73,10 @@ final class ClipsCaptionsTests: ClipsWindowCase {
         model.undo()
         try await until("the look before it") { model.look?.captions.value == "candy" && model.gallery.chosen?.id == "candy" }
         XCTAssertEqual(model.undoTitle, "Undo Captions: Candy")
+        XCTAssertEqual(model.captionShelf.rows(.end).count, 2, "his next clips, and every next clip")
         model.undo()
         try await until("no captions") { model.look?.captions.value == "off" }
+        XCTAssertEqual(model.captionShelf.rows(.end).count, 0, "nothing stands in the clip, so there is no “like this”")
     }
 
     /// The page of the whole clip chooses with the gallery closed. The next clips get that style, and not the one before it.

@@ -160,6 +160,8 @@ final class CaptionsShelf: StyleShelf {
             let now = answer.chosen?.follow
             return [InspectorRow("clips.captions.follow", "They stand", .own(AnyView(FollowMenu(model: model, now: now, all: answer.follows))))] + param("place") + param("loud-larger") + param("speakers")
         case .end:
+            // Without captions in the clip there is no "like this".
+            guard model.look?.captions.value != "off" else { return [] }
             let streamer = model.clip.value?.clip.streamer
             return (streamer.map { slug in [InspectorRow("clips.captions.his", "Like this in his next clips", .button(symbol: nil, role: nil) { [weak self] in self?.model.keepCaptions(for: .creator) }, help: "Every new clip of \(model.streamerName(slug)) starts with these captions")] } ?? [])
                 + [InspectorRow("clips.captions.always", "Like this in every next clip", .button(symbol: nil, role: nil) { [weak self] in self?.model.keepCaptions(for: .all) })]
