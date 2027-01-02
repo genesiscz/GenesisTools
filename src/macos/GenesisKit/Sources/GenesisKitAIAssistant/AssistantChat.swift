@@ -516,6 +516,12 @@ public final class AssistantChat: ObservableObject, Identifiable {
         }
     }
 
+    /// The last answer has a card whose button nobody pressed yet, also one that no key runs. A choice under an answer does
+    /// not count: its text is the answer.
+    public var offersPress: Bool {
+        finishedOrders.contains { order in !order.isChoice && order.targets.contains { $0.state == .offered } }
+    }
+
     public func runNewestOffered() {
         guard draft.isEmpty, let order = newestOffered, !hidden.contains(order.id), let since = offeredSince[order.id],
               setup.clock() - since >= Self.settling else { return }

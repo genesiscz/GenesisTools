@@ -237,8 +237,9 @@ final class ChatScrollTests: XCTestCase {
 
     func testWhereTheListGoesAtEachSize() {
         func offset(_ follow: ChatFollow, content: CGFloat, question: CGFloat? = nil, answer: CGFloat? = nil,
-                    waits: Bool = false, card: CGFloat? = nil) -> CGFloat? {
-            follow.offset(content: content, container: 400, question: question, answer: answer, waits: waits, card: card)
+                    waits: Bool = false, offers: Bool = false, card: CGFloat? = nil) -> CGFloat? {
+            follow.offset(content: content, container: 400, question: question, answer: answer, waits: waits, offers: offers,
+                          card: card)
         }
         // A short chat does not move.
         XCTAssertEqual(offset(.answer, content: 300, question: 12, answer: 70), 0)
@@ -250,6 +251,11 @@ final class ChatScrollTests: XCTestCase {
         // A card that is all in view with the end, and one higher than the window.
         XCTAssertEqual(offset(.answer, content: 900, question: 12, answer: 70, waits: true, card: 700), 500)
         XCTAssertEqual(offset(.answer, content: 900, question: 12, answer: 70, waits: true, card: 200), 188)
+        // A finished answer of one line with a card: the card stands whole in view, and not the question.
+        XCTAssertEqual(offset(.answer, content: 1_000, question: 400, answer: 500, offers: true, card: 530), 518)
+        XCTAssertEqual(offset(.answer, content: 1_000, question: 400, answer: 500, card: 530), 388, "without a button to press")
+        // Much text over the card is the answer, and it is read first.
+        XCTAssertEqual(offset(.answer, content: 1_000, question: 400, answer: 500, offers: true, card: 700), 388)
         // A card with no text before it, also when the list was at the end.
         XCTAssertEqual(offset(.end, content: 900, waits: true, card: 100), 88)
         // Its place is not known yet.

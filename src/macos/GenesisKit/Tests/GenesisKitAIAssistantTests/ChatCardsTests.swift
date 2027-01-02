@@ -132,6 +132,8 @@ final class ChatCardsTests: XCTestCase {
         XCTAssertEqual(ChatOrderWords.title(of: order), "Send to Lantern?", "a row still waits")
         order.targets[1].state = .refused
         XCTAssertEqual(ChatOrderWords.title(of: order), "Sent to Lantern")
+        order.targets[0].state = .undone
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Sent to Lantern", "what was taken back had gone")
         order.targets[0].state = .refused
         XCTAssertEqual(ChatOrderWords.title(of: order), "Not sent to Lantern")
         order.continues = ChatID()

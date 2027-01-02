@@ -138,7 +138,8 @@ nonisolated public enum ChatOrderWords {
         for target in order.targets {
             switch target.state {
             case .offered, .running: return nil
-            case .done: sent = true
+            // What was taken back had gone, and its row says so.
+            case .done, .undone: sent = true
             default: break
             }
         }

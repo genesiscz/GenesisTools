@@ -274,7 +274,7 @@ public struct ChatAnswerView: View, Equatable {
             ForEach(state == .working ? orders.filter(\.holdsTheAnswer) : orders) { order in
                 ChatOrderCard(order: order, about: catalog.command(order.command)?.about, screens: screens, ticks: givenTicks,
                               takesReturn: order.id == newestOrder, catalog: catalog, actions: orderActions)
-                    .background { if order.id == firstWaiting { waitingTop } }
+                    .background { if order.id == firstWaiting { waitingPlace } }
             }
             if state != .working {
                 if !sources.isEmpty {
@@ -302,9 +302,10 @@ public struct ChatAnswerView: View, Equatable {
         orders.first { order in order.targets.contains { $0.state == .offered } }?.id
     }
 
-    private var waitingTop: some View {
+    private var waitingPlace: some View {
         GeometryReader { geometry in
-            Color.clear.preference(key: ChatWaitingTop.self, value: geometry.frame(in: .named(ChatList.space)).minY)
+            let frame = geometry.frame(in: .named(ChatList.space))
+            Color.clear.preference(key: ChatWaitingPlace.self, value: .init(top: frame.minY, bottom: frame.maxY))
         }
     }
 

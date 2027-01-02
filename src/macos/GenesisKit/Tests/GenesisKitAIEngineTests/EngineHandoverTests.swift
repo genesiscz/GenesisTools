@@ -914,6 +914,8 @@ extension EngineHandoverTests {
         script.plan([.fail(ProviderProblem(words: "Another program listens there now.", neverSent: true))])
         let reply = try await ask(engine, "What was said?", in: chat, press: pressed(engine, chat))
         XCTAssertEqual(states(reply).map(words), Array(repeating: "Nothing went. Another program listens there now.", count: 2))
+        XCTAssertEqual(ChatEngine.nothingWent("Nothing went to Lantern: it is closed."), "Nothing went to Lantern: it is closed.",
+                       "the sentence of an app says it alone")
         XCTAssertNil(reply.sent, "and the line under the answer counts nothing")
         // The press still holds, so the row can take it back.
         let card = try XCTUnwrap(reply.orders.first)
