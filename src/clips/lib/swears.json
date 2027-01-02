@@ -1,6 +1,7 @@
 {
     "common": {
         "strong": ["(?:mother)?fuck\\p{L}*", "bitch\\p{L}*", "cunt\\p{L}*", "nigg\\p{L}+"],
+        "slur": ["nigg(?:a|as|az|er|ers|ah)", "fag(?:s|got|gots)?", "tranny"],
         "mild": ["(?:bull)?shit\\p{L}*", "asshole\\p{L}*"]
     },
     "cs": {
@@ -14,6 +15,13 @@
             "\\p{L}{0,3}kokot\\p{L}*",
             "č[uů]r[aá][kc]\\p{L}*",
             "curak\\p{L}*",
+            "buzerant\\p{L}*",
+            "buzn[aeyuoií]\\p{L}*"
+        ],
+        "slur": [
+            "negr(?:a|e|i|y|o|u|ů|ům|ovi|em|ech|ove|ku|ka|ky|oid\\p{L}*)?",
+            "cig[aá]n\\p{L}*",
+            "cik[aá]n\\p{L}*",
             "buzerant\\p{L}*",
             "buzn[aeyuoií]\\p{L}*"
         ],

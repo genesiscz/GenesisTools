@@ -14,6 +14,17 @@ const PATTERNS = LEVELS.map((level) => ({
     ),
 }));
 
+/** A slur can get a channel banned, which no rude word does: the lists have them apart. */
+const SLUR = new RegExp(
+    `^(?:${Object.values(swears)
+        .flatMap((list) => ("slur" in list ? list.slur : []))
+        .join("|")})$`,
+    "u"
+);
+
+export const isSlur = (word: string, never: readonly string[] = []): boolean =>
+    SLUR.test(bare(word)) && !never.some((item) => bare(item) === bare(word));
+
 /** A word as the lists have it: small letters, and nothing around it. */
 export const bare = (word: string) =>
     word

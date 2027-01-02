@@ -8,6 +8,7 @@ import type { ClipCard } from "./clip-card";
 import { decisionOf } from "./clip-decision";
 import { nameOf } from "./clip-name";
 import { shownCover } from "./cover";
+import { dangerOfClip } from "./danger";
 import { stageOf } from "./decision";
 import { savedEmote } from "./emote-art";
 import { type FactsFile, factsOf, readFacts } from "./facts";
@@ -340,7 +341,7 @@ function cardOf(
         atSec: clip.source.site === "file" ? null : clip.source.fromSec,
         recordingId: recordingOf(clip, prepared),
         origin: originOf(clip, chosenFor),
-        danger: null,
+        danger: gone ? null : dangerOfClip(clip),
         clippedBy: clip.clippedBy,
         decidedBy: decision
             ? decision.by.kind === "person"

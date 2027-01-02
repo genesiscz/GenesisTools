@@ -3,6 +3,7 @@ import { stillHeard } from "./audience/still-heard";
 import { sayOfApp } from "./audience/title";
 import type { ClipChannel } from "./channels";
 import { type Clip, listClips, movieGone } from "./clip";
+import { dangerOfClip } from "./danger";
 import { readLost } from "./movie-back";
 import { clipDir } from "./paths";
 import { readProfile, type StreamerProfile } from "./profiles";
@@ -35,7 +36,8 @@ async function rudeIn({
 }): Promise<string[]> {
     const text = sayOfApp(caption, { app: platform, streamer: slug });
     const heard = clip && !movieGone(clip) ? await stillHeard(clip) : [];
-    return [...(text ? [text] : []), ...heard];
+    const danger = clip && !movieGone(clip) ? dangerOfClip(clip) : null;
+    return [...(danger ? [danger.say] : []), ...(text ? [text] : []), ...heard];
 }
 
 let lastRead: { key: string; texts: string[] } | null = null;
