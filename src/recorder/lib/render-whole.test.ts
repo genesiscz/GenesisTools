@@ -9,7 +9,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 const SECOND = 48_000;
 
 async function run(argv: string[]): Promise<{ stdout: Uint8Array; stderr: string }> {
-    const child = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn(argv, { env: process.env, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, code] = await Promise.all([
         new Response(child.stdout).arrayBuffer(),
         new Response(child.stderr).text(),
