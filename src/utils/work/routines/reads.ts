@@ -4,6 +4,7 @@ import { formatLocalDate } from "@genesiscz/utils/date";
 import type { Item } from "../model/item";
 import { SEVERITIES } from "../model/vocab";
 import { waitsForOwner } from "../model/wait";
+import { localMinute } from "../snooze";
 import { selectAllItems } from "../store/view";
 import type { RoutineListName } from "./shapes";
 
@@ -48,6 +49,8 @@ const line = (item: Item, note: string | null): RoutineLine => ({
 const judged = ({ state }: Item) => state !== "spotted" && state !== "fixed";
 const weight = ({ severity }: Item) => (severity === undefined ? SEVERITIES.length : SEVERITIES.indexOf(severity));
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** The key of an origin starts with the id of the integration that found it. */
+const isFrom = ({ key }: { key: string }, integration: string) => key.startsWith(`${integration}:`);
 
 const LISTS: Readonly<Record<RoutineListName, ReadList>> = {
     today(open, { now }) {
@@ -88,7 +91,7 @@ const LISTS: Readonly<Record<RoutineListName, ReadList>> = {
     found(open, _ctx, only) {
         const found = open.flatMap((item) => {
             const { origin } = item.fields;
-            const wanted = origin !== undefined && (only === null || origin.key.startsWith(`${only}:`));
+            const wanted = origin !== undefined && (only === null || isFrom(origin, only));
             return wanted ? [{ item, origin }] : [];
         });
         found.sort((a, b) => a.origin.at.localeCompare(b.origin.at));
@@ -107,7 +110,10 @@ const LISTS: Readonly<Record<RoutineListName, ReadList>> = {
     },
     "last-time"(open, { meeting }) {
         const place = meeting?.title ?? "";
-        const left = open.filter(({ fields }) => fields.origin !== undefined && sameName(fields.origin.place, place));
+        const left = open.filter(
+            ({ fields: { origin } }) =>
+                origin !== undefined && isFrom(origin, "meetings") && sameName(origin.place, place)
+        );
         return {
             heading: "Still open from the last time",
             lines: left.map(({ fields, ...item }) =>
@@ -125,7 +131,7 @@ function isListName(name: string): name is RoutineListName {
 }
 
 export function readLists(reads: readonly string[], ctx: ReadsContext): RoutineList[] {
-    const open = selectAllItems(ctx.db, { states: OPEN, snoozed: "hide" });
+    const open = selectAllItems(ctx.db, { states: OPEN, snoozed: "hide", localNow: localMinute(ctx.now) });
     return reads.flatMap((read) => {
         const [name = "", only = null] = read.split(":");
         return isListName(name) ? [LISTS[name](open, ctx, only)] : [];

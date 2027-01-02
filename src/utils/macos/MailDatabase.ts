@@ -15,6 +15,7 @@ import type {
 import {
     type MailAnswer,
     mailAnswer,
+    mailboxesOf,
     readWaitingMails,
     sentFrom,
     type WaitingAsk,
@@ -520,6 +521,8 @@ export class MailDatabase extends MacDatabase {
         const accountUuidExpr = sql<string>`SUBSTR(mb.url, INSTR(mb.url, '://') + 3,
             INSTR(SUBSTR(mb.url, INSTR(mb.url, '://') + 3), '/') - 1)`;
 
+        const { sent, unsent } = mailboxesOf(this.getDb());
+        const ownBoxes = [...sent, ...unsent];
         const sentSenders = await this.k()
             .selectFrom("messages as m")
             .innerJoin("mailboxes as mb", "mb.ROWID", "m.mailbox")
@@ -530,15 +533,7 @@ export class MailDatabase extends MacDatabase {
                 sql<number>`COUNT(*)`.as("cnt"),
             ])
             .where("m.deleted", "=", 0)
-            .where((eb) =>
-                eb.or([
-                    sql<boolean>`mb.url LIKE '%/Sent%'`,
-                    sql<boolean>`mb.url LIKE '%Sent%20Items%'`,
-                    sql<boolean>`mb.url LIKE '%Sent%20Messages%'`,
-                    sql<boolean>`mb.url LIKE '%Outbox%'`,
-                    sql<boolean>`mb.url LIKE '%Drafts%'`,
-                ])
-            )
+            .where("m.mailbox", "in", ownBoxes)
             .groupBy("accountUuid")
             .groupBy("a.address")
             .orderBy("accountUuid")
@@ -557,11 +552,7 @@ export class MailDatabase extends MacDatabase {
             ])
             .where("m.deleted", "=", 0)
             .where("r.type", "=", 0)
-            .where(sql<boolean>`mb.url NOT LIKE '%/Sent%'`)
-            .where(sql<boolean>`mb.url NOT LIKE '%Sent%20Items%'`)
-            .where(sql<boolean>`mb.url NOT LIKE '%Sent%20Messages%'`)
-            .where(sql<boolean>`mb.url NOT LIKE '%Outbox%'`)
-            .where(sql<boolean>`mb.url NOT LIKE '%Drafts%'`)
+            .where("m.mailbox", "not in", ownBoxes)
             .groupBy("accountUuid")
             .groupBy("a.address")
             .orderBy("accountUuid")

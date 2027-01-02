@@ -219,6 +219,16 @@ describe("what it says", () => {
         expect(await say(["done-today"])).toBeNull();
     });
 
+    test("a snooze ends by the time of the run, not by the clock of the process", async () => {
+        const id = await add("later", { severity: "critical" });
+        db.run("UPDATE items SET fields = json_set(fields, '$.waitingFor', json(?)) WHERE id = ?", [
+            SafeJSON.stringify({ who: "me", what: "other", since: NOW.toISOString(), until: "2000-01-02" }),
+            id,
+        ]);
+        expect(await say(["today"], new Date(2000, 0, 1, 8))).toBeNull();
+        expect(await say(["today"], new Date(2000, 0, 3, 8))).toContain("later");
+    });
+
     test("a wait for the owner is his at once, and a wait for somebody else after three days", async () => {
         await add("answer me", { wait: { who: "me", what: "answer" } });
         await add("from Bob", { wait: { who: "Bob", what: "review" } });
@@ -313,6 +323,7 @@ describe("before a meeting", () => {
     test("it is told once for each meeting, with what is still open from the last one of that name", async () => {
         foundIn(await add("send the draft"), "meetings:a", "design ");
         foundIn(await add("not from here"), "meetings:b", "Planning");
+        foundIn(await add("a repository of that name"), "github:c", "Design");
         calendar = { ok: true, meetings: [design(later(14))] };
         expect(await pass({ prep: PREP })).toMatchObject([{ outcome: "told" }]);
         expect(await pass({ prep: PREP }, { at: later(5) })).toEqual([]);
@@ -320,6 +331,7 @@ describe("before a meeting", () => {
         expect(told[0].message.markdown).toContain("[Join the meeting](https://example.com/join)");
         expect(told[0].message.plain).toContain("send the draft");
         expect(told[0].message.plain).not.toContain("not from here");
+        expect(told[0].message.plain).not.toContain("a repository of that name");
 
         // The same meeting tomorrow is another one, and one that has started is none.
         calendar = { ok: true, meetings: [design(later(1440 + 10))] };

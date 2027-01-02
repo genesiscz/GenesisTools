@@ -10,8 +10,14 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { MacDatabaseError } from "@genesiscz/utils/macos/MacDatabase";
 import type { WaitingMail } from "@genesiscz/utils/macos/mail/waiting";
+import { type IntakeDeps, intakeActor, runIntake } from "@genesiscz/utils/work/integrations/run";
 import type { IntegrationConfig } from "@genesiscz/utils/work/integrations/shapes";
+import { intakeStore } from "@genesiscz/utils/work/integrations/state";
 import type { Integration, Page, RunTally } from "@genesiscz/utils/work/integrations/types";
+import { type WorkContext, write } from "@genesiscz/utils/work/service";
+import { openWorkDb } from "@genesiscz/utils/work/store/db";
+import { itemOfEntry } from "@genesiscz/utils/work/store/decide";
+import { sqlView } from "@genesiscz/utils/work/store/view";
 import { ghRunner } from "../triggers/github-pr";
 import { azureDevopsIntegration } from "./azure-devops";
 import { githubIntegration } from "./github";
@@ -585,6 +591,7 @@ describe("mail", () => {
     const mail = (row: number, extra: Partial<WaitingMail> = {}): WaitingMail => ({
         rowid: row,
         waitId: `<m${row}@example.org>`,
+        formerly: [],
         subject: "The offer",
         sender: { name: "Ann Example", address: "ann@example.org" },
         account: "ACC-1",
@@ -594,7 +601,12 @@ describe("mail", () => {
     });
 
     function fake(mails: WaitingMail[]) {
-        const state = { closed: 0, own: [] as readonly string[], waitSeconds: 0 };
+        const state = {
+            closed: 0,
+            own: [] as readonly string[],
+            accounts: null as ReadonlySet<string> | null,
+            waitSeconds: 0,
+        };
         const integration = mailIntegration(
             async () => ({
                 accounts: async () =>
@@ -603,8 +615,8 @@ describe("mail", () => {
                         ["ACC-2", "home@example.com"],
                     ]),
                 sentFrom: async () => ["hello@example.com"],
-                waiting({ own, after, limit, waitSeconds }) {
-                    Object.assign(state, { own, waitSeconds });
+                waiting({ own, accounts, after, limit, waitSeconds }) {
+                    Object.assign(state, { own, accounts, waitSeconds });
                     const rest = mails.filter(({ rowid }) => rowid > (after ?? 0));
                     const page = rest.slice(0, limit);
                     return { mails: page, end: page.at(-1)?.rowid ?? null, more: rest.length > limit };
@@ -648,11 +660,55 @@ describe("mail", () => {
         expect(ends(got)).toEqual([["mail", "answered", undefined, "finish"]]);
         expect(got.tally.counts).toEqual({ stranger: 1, "scope-not-named": 3 });
         expect([...got.tally.unnamed]).toEqual(["home@example.com"]);
+        expect(state.accounts).toEqual(new Set(["ACC-1"]));
         expect(state).toMatchObject({
             own: ["work@example.com", "home@example.com", "hello@example.com", "alias@example.com"],
             waitSeconds: 2 * 86_400,
             closed: 3,
         });
+    });
+
+    test("a look asks for every account, and an item carries the ids that its wait had before", async () => {
+        const { integration, state } = fake([mail(1, { formerly: ["<m7@example.org>"] })]);
+        const got = await read(integration, configOf(["work@example.com"]), 25, true);
+        expect(state.accounts).toBeNull();
+        expect(got.entries[0].formerly).toEqual(["mail:<m7@example.org>"]);
+    });
+
+    test("a mail with an earlier date that arrives later finds the item of its wait and makes no second one", async () => {
+        const db = openWorkDb(":memory:");
+        const mails = [mail(1)];
+        const { integration } = fake(mails);
+        const context: WorkContext = {
+            db,
+            actor: intakeActor("mail"),
+            project: "Home",
+            ports: { delivery: { place: async () => null, deliver: async () => expect.unreachable() } },
+        };
+        let made = 0;
+        const deps: IntakeDeps = {
+            store: intakeStore(db),
+            config: configOf(["work@example.com"]),
+            isLocal: () => true,
+            holds: (entry) => itemOfEntry("mail", entry, sqlView(db)) !== null,
+            async takeIn(command) {
+                const reply = await write(context, command);
+                const count = reply.ok ? intakeStore(db).made(reply.data.changes) : 0;
+                made += count;
+                return { made: count, known: command.entries.length - count };
+            },
+            owner: "run-1",
+            now: () => new Date(at(30)),
+        };
+        const signal = AbortSignal.timeout(5000);
+        const options = { since: null, force: true, dryRun: false, signal, pages: 5, limit: 10 };
+        await runIntake(integration, deps, options);
+        mails.push(mail(2, { waitId: "<m0@example.org>", formerly: ["<m1@example.org>"] }));
+        await runIntake(integration, deps, options);
+        const titles = db.query<{ title: string }, []>("SELECT title FROM items").all();
+        db.close();
+        expect(made).toBe(1);
+        expect(titles).toHaveLength(1);
     });
 
     test("without subjects, or without a subject, the item names the person and the account", async () => {

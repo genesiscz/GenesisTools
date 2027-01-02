@@ -73,14 +73,23 @@ export function mailIntegration(
             everyMinutes: 30,
             scopes: "named",
             cursor: z.strictObject({ row: z.number().int().nonnegative() }),
-            async read({ settings: { days, me }, cursor, from, limit }) {
+            async read({ settings: { days, me }, cursor, from, named, looking, limit }) {
                 let mail: MailReader | undefined;
 
                 try {
                     mail = await open();
                     const accounts = await mail.accounts();
+                    // From every account: else his own mail from an account that is not read looks like a stranger's.
                     const own = await ownerAddresses(mail, me);
-                    const ask = { own, after: cursor?.row ?? null, from, waitSeconds: days * DAY, limit };
+                    const namedIds = new Set([...accounts].filter(([, to]) => named.has(to)).map(([id]) => id));
+                    const ask = {
+                        own,
+                        accounts: looking ? null : namedIds,
+                        after: cursor?.row ?? null,
+                        from,
+                        waitSeconds: days * DAY,
+                        limit,
+                    };
                     const { mails, end, more } = mail.waiting(ask);
                     const things = mails.map((found) => {
                         const to = accounts.get(found.account) ?? null;
@@ -101,7 +110,7 @@ export function mailIntegration(
                     mail?.close();
                 }
             },
-            find({ waitId: id, sender, subject, sentAt, to, url, known }, { subjects }) {
+            find({ waitId: id, formerly, sender, subject, sentAt, to, url, known }, { subjects }) {
                 if (!known) {
                     return [{ kind: "withheld", id, why: "stranger" }];
                 }
@@ -112,6 +121,7 @@ export function mailIntegration(
                     {
                         kind: "item",
                         id,
+                        formerly,
                         title: place === to ? `Reply to ${name}` : `Reply: ${subject}`,
                         type: "task",
                         said: {

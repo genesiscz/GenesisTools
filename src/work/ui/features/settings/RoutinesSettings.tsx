@@ -2,7 +2,7 @@
 import { InlineError, ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { DaemonTask, type DaemonTaskText } from "@app/work/ui/features/settings/DaemonTask";
-import { DAYS, routineWords } from "@app/work/ui/features/settings/outside-model";
+import { DAYS, routineWords, runProblem, withSavedRow } from "@app/work/ui/features/settings/outside-model";
 import { CONTROL_CLASS, NumberField, Setting } from "@app/work/ui/features/settings/parts";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -76,7 +76,13 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
         mutationKey: writes,
         scope,
         mutationFn: async (params: Change) => {
-            await writeWork(client, "routineSet", { params: { routine: row.id, ...params } });
+            const saved = await writeWork(client, "routineSet", { params: { routine: row.id, ...params } });
+            // A read that is on its way would put the old row back when the next refetch cancels it.
+            await client.cancelQueries({ queryKey: READ.queryKey });
+            client.setQueryData(
+                READ.queryKey,
+                (old) => old && { ...old, routines: withSavedRow(old.routines, saved.data.routine) }
+            );
             await client.refetchQueries({ queryKey: READ.queryKey });
         },
     });
@@ -101,6 +107,7 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
         }
     };
     const shown = run.variables?.made === made ? run.data : undefined;
+    const stopped = shown?.report ? runProblem(shown.report) : null;
 
     return (
         <Setting name="routines" label={row.label} detail={routineWords(row)} keywords={row.id} wide>
@@ -178,7 +185,7 @@ function RoutineSetting({ row }: { row: RoutineRow }) {
                         className="whitespace-pre-wrap border-l border-[var(--work-hairline)] pl-3 text-[0.75rem] text-muted-foreground"
                         data-routine-text=""
                     >
-                        {shown.report?.problem ??
+                        {stopped ??
                             (shown.report?.text == null
                                 ? "There is nothing to tell now."
                                 : shown.dryRun

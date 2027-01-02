@@ -9,6 +9,8 @@ export interface WaitingMail {
     rowid: number;
     /** The Message-ID of the first mail since his last answer in this thread, so more mails of one thread are one wait. */
     waitId: string;
+    /** The ids this wait could be filed under before a mail with an earlier date arrived (`waitIds`). */
+    formerly: string[];
     subject: string;
     sender: { name: string | null; address: string };
     /** The mailbox's account, as Mail names it (an id, not an address). */
@@ -22,6 +24,8 @@ export interface WaitingMail {
 export interface WaitingAsk {
     /** Every address of the owner, lower case. */
     own: readonly string[];
+    /** The accounts whose mails may be read, by the id that Mail gives them. null: every account, for a look. */
+    accounts: ReadonlySet<string> | null;
     /** Read mails that Mail stored after this row. null: from the first one. */
     after: number | null;
     /** Not older than this. */
@@ -78,7 +82,7 @@ function mailboxOf(url: string): { account: string; name: string } {
 }
 
 /** The mailboxes that hold what was never sent, what was sent, and what he threw away. */
-function mailboxesOf(db: Database): { unsent: number[]; sent: number[]; thrownAway: number[] } {
+export function mailboxesOf(db: Database): { unsent: number[]; sent: number[]; thrownAway: number[] } {
     const rows = db.query<{ id: number; url: string }, []>("SELECT ROWID AS id, url FROM mailboxes").all();
     const named = (pattern: RegExp) => rows.filter(({ url }) => pattern.test(mailboxOf(url).name)).map(({ id }) => id);
     return { unsent: named(UNSENT), sent: named(SENT), thrownAway: named(THROWN_AWAY) };
@@ -95,6 +99,20 @@ interface Clause {
  */
 function realMail(unsent: readonly number[]): Clause {
     return { sql: `(m.flags & ${DRAFT}) = 0 AND m.mailbox NOT IN (${marks(unsent)})`, params: [...unsent] };
+}
+
+/** `real`, and only in the mailboxes of these accounts. null: every account. */
+export function ofAccounts(db: Database, real: Clause, accounts: ReadonlySet<string> | null): Clause {
+    if (accounts === null) {
+        return real;
+    }
+
+    const ids = db
+        .query<{ id: number; url: string }, []>("SELECT ROWID AS id, url FROM mailboxes")
+        .all()
+        .filter(({ url }) => accounts.has(mailboxOf(url).account))
+        .map(({ id }) => id);
+    return { sql: `${real.sql} AND m.mailbox IN (${marks(ids)})`, params: [...real.params, ...ids] };
 }
 
 /**
@@ -123,7 +141,10 @@ interface Answers {
     upTo: number | null;
 }
 
-/** The one rule for "he answered", for every mail of a thread. */
+/**
+ * The one rule for "he answered", for every mail of a thread. It looks at every account on purpose and takes only times:
+ * an answer that he sent from another account ends the wait too.
+ */
 function answersIn(db: Database, own: readonly string[], real: Clause, conversation: number): Answers {
     const his = `LOWER(a.address) IN (${marks(own)})`;
     const row = db
@@ -177,6 +198,7 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
     }
 
     const own = [...ask.own];
+    const theirs = ofAccounts(db, real, ask.accounts);
     const batch = db
         .query<Row, (string | number)[]>(
             `SELECT m.ROWID AS rowid, m.conversation_id AS conversation, s.subject AS subject, a.comment AS name,
@@ -187,7 +209,7 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
              LEFT JOIN subjects s ON s.ROWID = m.subject
              LEFT JOIN message_global_data g ON g.ROWID = m.global_message_id
              WHERE m.ROWID > ? AND m.ROWID <= ? AND m.date_received >= ? AND m.deleted = 0 AND ${PEOPLE_ONLY}
-               AND (m.flags & ${ANSWERED}) = 0 AND ${real.sql}
+               AND (m.flags & ${ANSWERED}) = 0 AND ${theirs.sql}
                AND m.mailbox NOT IN (${marks(boxes.thrownAway)}) AND LOWER(a.address) NOT IN (${marks(own)})
                AND EXISTS (SELECT 1 FROM recipients r JOIN addresses t ON t.ROWID = r.address
                            WHERE r.message = m.ROWID AND r.type = 0 AND LOWER(t.address) IN (${marks(own)}))
@@ -197,7 +219,7 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
             ask.after ?? 0,
             end,
             Math.floor(ask.from.getTime() / 1000),
-            ...real.params,
+            ...theirs.params,
             ...boxes.thrownAway,
             ...own,
             ...own,
@@ -214,40 +236,59 @@ export function readWaitingMails(db: Database, ask: WaitingAsk): WaitingPage {
             continue;
         }
 
-        const waitId = firstSince(db, own, real, row.conversation, upTo) ?? row.header;
+        const wait = waitIds(db, own, theirs, row.conversation, upTo);
+        const waitId = wait?.waitId ?? row.header;
 
         // More mails of one thread are one wait. Across pages, the key of the item holds that.
         if (waitId !== null && !mails.some((mail) => mail.waitId === waitId)) {
             const sender = { name: row.name?.trim() || null, address: row.address };
-            const known = wrote !== null || upTo !== null || wroteTo(db, own, real, row.address);
+            const known = wrote !== null || upTo !== null || wroteTo(db, own, theirs, row.address);
             const { rowid, sentAt } = row;
             const { account } = mailboxOf(row.url);
-            mails.push({ rowid, waitId, subject: row.subject?.trim() ?? "", sender, account, sentAt, known });
+            const formerly = wait?.formerly ?? [];
+            mails.push({ rowid, waitId, formerly, subject: row.subject?.trim() ?? "", sender, account, sentAt, known });
         }
     }
 
     return { mails, end: more ? (looked.at(-1)?.rowid ?? end) : end, more };
 }
 
-/** The Message-ID of the first mail of somebody else after the thread was last answered. */
-function firstSince(
+/** More earlier ids than this are not carried; the ones that Mail stored first are kept. */
+const FORMER_IDS = 20;
+
+/**
+ * waitId: the Message-ID of the first mail of somebody else after the thread was last answered. formerly: the ids of
+ * such mails that Mail stored before that one. Each was the first until it arrived, so an item can be filed under it.
+ * A deleted row counts there too, because a moved mail leaves one behind.
+ */
+function waitIds(
     db: Database,
     own: readonly string[],
     real: Clause,
     conversation: number,
     since: number | null
-): string | null {
-    const row = db
-        .query<{ header: string | null }, (string | number)[]>(
-            `SELECT g.message_id_header AS header FROM messages m
+): { waitId: string; formerly: string[] } | null {
+    const rows = db
+        .query<{ rowid: number; header: string; deleted: number }, (string | number)[]>(
+            `SELECT m.ROWID AS rowid, g.message_id_header AS header, m.deleted AS deleted FROM messages m
              JOIN addresses a ON a.ROWID = m.sender
              JOIN message_global_data g ON g.ROWID = m.global_message_id
-             WHERE m.conversation_id = ? AND m.deleted = 0 AND m.date_sent > ? AND g.message_id_header IS NOT NULL
+             WHERE m.conversation_id = ? AND m.date_sent > ? AND g.message_id_header IS NOT NULL
                AND LOWER(a.address) NOT IN (${marks(own)}) AND ${real.sql}
-             ORDER BY m.date_sent, m.ROWID LIMIT 1`
+             ORDER BY m.date_sent, m.ROWID`
         )
-        .get(conversation, since ?? 0, ...own, ...real.params);
-    return row?.header ?? null;
+        .all(conversation, since ?? 0, ...own, ...real.params);
+    const first = rows.find(({ deleted }) => deleted === 0);
+
+    if (first === undefined) {
+        return null;
+    }
+
+    const earlier = rows
+        .filter(({ rowid, header }) => rowid < first.rowid && header !== first.header)
+        .sort((a, b) => a.rowid - b.rowid);
+    const formerly = [...new Set(earlier.map(({ header }) => header))].slice(0, FORMER_IDS);
+    return { waitId: first.header, formerly };
 }
 
 /** Who he never sent a mail to is a stranger. */

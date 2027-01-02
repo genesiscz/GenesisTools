@@ -17,6 +17,21 @@ export function withScope(row: Pick<IntegrationRow, "scopes">, name: string, pro
     return Object.fromEntries(project === "" ? kept : [...kept, [name, project]]);
 }
 
+/** The projects of the store, and the one that this name has already: it can be one without an item yet. */
+export function projectsToOffer(projects: readonly string[], held: string | undefined): readonly string[] {
+    return held === undefined || projects.includes(held) ? projects : [held, ...projects];
+}
+
+/** The rows of a read with the one that a write answered with, so the next choice starts from what is saved. */
+export function withSavedRow<Row extends { id: string }>(rows: readonly Row[], saved: Row): Row[] {
+    return rows.map((row) => (row.id === saved.id ? saved : row));
+}
+
+/** What stopped a run, and how to fix it; null when nothing did. */
+export function runProblem({ problem, fix }: { problem: string | null; fix: string | null }): string | null {
+    return problem === null || fix === null ? problem : `${problem} Fix: ${fix}`;
+}
+
 /** The work project with the name of a repository or a meeting project: "acme/shop-web" and "shop-web". */
 export function guessProject(name: string, projects: readonly string[]): string | null {
     const last = name.split("/").at(-1)?.toLowerCase();

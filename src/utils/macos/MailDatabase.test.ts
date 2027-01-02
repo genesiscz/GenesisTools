@@ -179,7 +179,7 @@ describe("mails that wait for the owner's answer", () => {
             CREATE TABLE message_global_data (ROWID INTEGER PRIMARY KEY, message_id_header TEXT);
             CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, address TEXT, comment TEXT);
             CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY, subject TEXT);
-            CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT UNIQUE);
+            CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT UNIQUE, total_count INTEGER DEFAULT 1);
             CREATE TABLE recipients (message INTEGER, address INTEGER, type INTEGER);
         `);
         const idOf = (table: string, column: string, value: string) => {
@@ -204,6 +204,7 @@ describe("mails that wait for the owner's answer", () => {
                 list?: number;
                 machine?: number;
                 noId?: true;
+                account?: string;
             }) {
                 row++;
                 const sent = START + mail.at * HOUR;
@@ -221,7 +222,7 @@ describe("mails that wait for the owner's answer", () => {
                         idOf("subjects", "subject", `Thread ${mail.thread}`),
                         sent,
                         sent,
-                        idOf("mailboxes", "url", `imap://ACC-1/${mail.box ?? "INBOX"}`),
+                        idOf("mailboxes", "url", `imap://${mail.account ?? "ACC-1"}/${mail.box ?? "INBOX"}`),
                         mail.flags ?? 0,
                         mail.thread,
                         mail.list ?? null,
@@ -246,6 +247,7 @@ describe("mails that wait for the owner's answer", () => {
 
     const ask = (over: Partial<WaitingAsk> = {}): WaitingAsk => ({
         own: OWN,
+        accounts: null,
         after: null,
         from: new Date(START * 1000),
         waitSeconds: DAY,
@@ -388,6 +390,59 @@ describe("mails that wait for the owner's answer", () => {
         later(box);
         expect(threads(box.db, { own: [] })).toEqual([]);
         expect(threads(box.db, { from: new Date((START + HOUR) * 1000) })).toEqual([]);
+    });
+
+    it("queries only the mails of the named accounts, and an answer from another account still ends the wait", () => {
+        const box = mailbox();
+        box.add({ from: "ann@example.org", at: 1, thread: 1 });
+        box.add({ from: "bob@example.org", at: 1, thread: 2, account: "ACC-2" });
+        box.add({ from: "me@example.com", to: "cid@example.org", at: 1, thread: 3, account: "ACC-2", box: "Sent" });
+        box.add({ from: "cid@example.org", at: 2, thread: 4 });
+        box.add({ from: "ann@example.org", at: 1, thread: 5 });
+        box.add({ from: "me@example.com", to: "ann@example.org", at: 2, thread: 5, account: "ACC-2", box: "Sent" });
+        later(box);
+        const named = new Set(["ACC-1"]);
+        expect(threads(box.db, { accounts: named })).toEqual(["Thread 1 (stranger)", "Thread 4 (stranger)"]);
+        expect(threads(box.db)).toEqual(["Thread 1", "Thread 2 (stranger)", "Thread 4"]);
+        // The other account's rows take no place of a page either.
+        expect(readWaitingMails(box.db, ask({ accounts: named, limit: 2 })).mails).toHaveLength(2);
+        expect(threads(box.db, { accounts: new Set() })).toEqual([]);
+    });
+
+    it("names the ids a wait had before a mail with an earlier date arrived, and none for mails in order", () => {
+        const box = mailbox();
+        const second = box.add({ from: "ann@example.org", at: 2, thread: 1 });
+        const third = box.add({ from: "ann@example.org", at: 3, thread: 1 });
+        later(box);
+        const ids = (over: Partial<WaitingAsk> = {}) =>
+            readWaitingMails(box.db, ask(over)).mails.map(({ waitId, formerly }) => ({ waitId, formerly }));
+        const key = (row: number) => `<m${row}@example.com>`;
+        expect(ids()).toEqual([{ waitId: key(second), formerly: [] }]);
+        const first = box.add({ from: "ann@example.org", at: 1, thread: 1 });
+        box.add({ from: "news@example.org", at: 96, thread: 999, list: 5 });
+        const expected = [{ waitId: key(first), formerly: [key(second), key(third)] }];
+        expect(ids()).toEqual(expected);
+        expect(ids({ after: first - 1 })).toEqual(expected);
+    });
+
+    it("takes the address of an account from its sent mails, also in a mailbox with a local name", async () => {
+        const box = mailbox();
+        const sent = encodeURIComponent("Odeslaná pošta");
+
+        for (const thread of [1, 2]) {
+            box.add({ from: "me@example.com", to: "ann@example.org", at: thread, thread, box: sent });
+        }
+
+        box.add({ from: "ann@example.org", to: "me@example.com", at: 3, thread: 1 });
+
+        class Invented extends MailDatabase {
+            protected override getDb(): Database {
+                return box.db;
+            }
+        }
+
+        const accounts = await new Invented().listAccounts();
+        expect(accounts.map(({ uuid, email }) => [uuid, email])).toEqual([["ACC-1", "me@example.com"]]);
     });
 
     it("says whether a mail was answered, and never takes a mail that is gone for an answer", () => {

@@ -5,7 +5,14 @@
 import { InlineError, ReadError } from "@app/work/ui/components/Failure";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { DaemonTask, type DaemonTaskText } from "@app/work/ui/features/settings/DaemonTask";
-import { guessProject, integrationWords, namesToChoose, withScope } from "@app/work/ui/features/settings/outside-model";
+import {
+    guessProject,
+    integrationWords,
+    namesToChoose,
+    projectsToOffer,
+    withSavedRow,
+    withScope,
+} from "@app/work/ui/features/settings/outside-model";
 import { CONTROL_CLASS, Setting } from "@app/work/ui/features/settings/parts";
 import { workQuery, writeWork } from "@app/work/ui/lib/hooks";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
@@ -101,7 +108,13 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
         // The writes of one row run in the order they were made, so the last choice is the one that stays.
         scope: { id: `integration:${row.id}` },
         mutationFn: async (params: Change) => {
-            await writeWork(client, "integrationUse", { params: { integration: row.id, ...params } });
+            const saved = await writeWork(client, "integrationUse", { params: { integration: row.id, ...params } });
+            // A read that is on its way would put the old row back when the next refetch cancels it.
+            await client.cancelQueries({ queryKey: READ.queryKey });
+            client.setQueryData(
+                READ.queryKey,
+                (old) => old && { ...old, integrations: withSavedRow(old.integrations, saved.data.integration) }
+            );
             await client.refetchQueries({ queryKey: READ.queryKey });
         },
     });
@@ -133,9 +146,9 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                         variant="ghost"
                         size="sm"
                         aria-busy={look.isPending}
-                        aria-disabled={look.isPending}
+                        aria-disabled={look.isPending || change.isPending}
                         onClick={() => {
-                            if (!look.isPending) {
+                            if (!look.isPending && !change.isPending) {
                                 look.mutate(made);
                             }
                         }}
@@ -173,7 +186,7 @@ function IntegrationSetting({ row, projects }: { row: IntegrationRow; projects: 
                                     }}
                                 >
                                     <option value="">Not read</option>
-                                    {projects.map((project) => (
+                                    {projectsToOffer(projects, row.scopes[name]?.project).map((project) => (
                                         <option key={project} value={project}>
                                             {project === guessProject(name, projects)
                                                 ? `${project} (same name)`

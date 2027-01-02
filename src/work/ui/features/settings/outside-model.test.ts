@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { LastRead } from "@genesiscz/utils/work/integrations/shapes";
-import { guessProject, namesToChoose, routineWords, withScope } from "./outside-model";
+import {
+    guessProject,
+    namesToChoose,
+    projectsToOffer,
+    routineWords,
+    runProblem,
+    withSavedRow,
+    withScope,
+} from "./outside-model";
 
 const lastRead = (unnamed: string[]): LastRead => ({ at: "", read: 0, made: 0, known: 0, counts: {}, unnamed });
 const scopes = {
@@ -28,10 +36,33 @@ describe("the names an integration may read", () => {
         expect(withScope({ scopes }, "acme/web", "")).toEqual({ "acme/api": "Api" });
     });
 
+    test("the project that a name has is offered also when no item has it yet", () => {
+        expect(projectsToOffer(["Shop"], "Docs")).toEqual(["Docs", "Shop"]);
+        expect(projectsToOffer(["Shop"], "Shop")).toEqual(["Shop"]);
+        expect(projectsToOffer(["Shop"], undefined)).toEqual(["Shop"]);
+    });
+
+    test("the saved row stands in the read at once, so the next choice does not bring a removed name back", () => {
+        const rows = [
+            { id: "github", scopes },
+            { id: "gitlab", scopes: {} },
+        ];
+        const saved = { id: "github", scopes: { "acme/api": scopes["acme/api"] } };
+        const [github, gitlab] = withSavedRow(rows, saved);
+        expect(withScope(github, "acme/docs", "Docs")).toEqual({ "acme/api": "Api", "acme/docs": "Docs" });
+        expect(gitlab).toBe(rows[1]);
+    });
+
     test("a project with the name of the repository is offered as such", () => {
         expect(guessProject("acme/shop-web", ["Home", "Shop-Web"])).toBe("Shop-Web");
         expect(guessProject("acme/other", ["Home"])).toBeNull();
     });
+});
+
+test("a run that was stopped says how to fix it", () => {
+    expect(runProblem({ problem: "No access.", fix: "Grant it." })).toBe("No access. Fix: Grant it.");
+    expect(runProblem({ problem: "No access.", fix: null })).toBe("No access.");
+    expect(runProblem({ problem: null, fix: null })).toBeNull();
 });
 
 test("a routine says what it tells, and why the last time was silent", () => {
