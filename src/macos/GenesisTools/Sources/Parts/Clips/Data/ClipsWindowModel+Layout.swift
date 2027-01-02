@@ -133,7 +133,7 @@ extension ClipsWindowModel {
     }
 
     func choose(layout next: ClipsLayout) {
-        guard let scene, next.id != scene.layout || layout.hand.layout != nil || layout.takesAll else { return }
+        guard let scene, next.id != scene.layout || layout.hand.layout != nil || layout.takesAll || clip.value?.isLayoutIdea == true else { return }
         guard next.blocked == nil else { return draw(for: next) }
         layout.release()
         let isAll = layout.takesAll && scenes.count > 1

@@ -15,6 +15,8 @@ extension TimelineContent {
         let isUnsure: Bool
         /// The layout chooser looks at it.
         let isShown: Bool
+        /// The layout is only proposed: the clip shows the whole stream.
+        var isIdea = false
     }
 }
 
@@ -43,9 +45,9 @@ extension TimelinePainter {
                 if index == border.index - 1 { frame.size.width = max(2, x - frame.minX) }
             }
             guard frame.maxX > 0, frame.minX < scale.width else { continue }
-            key(frame, TimelineSkin.tool(.layout), context)
+            if scene.isIdea { idea(frame, TimelineSkin.tool(.layout), context) } else { key(frame, TimelineSkin.tool(.layout), context) }
             if scene.isShown, content.scenes.count > 1 { ring(frame, context) }
-            let words = NSAttributedString(string: (scene.isUnsure ? "? " : "") + scene.title, attributes: [.font: TimelineSkin.block(frame.height), .foregroundColor: TimelineSkin.color(.ink)])
+            let words = NSAttributedString(string: (scene.isUnsure ? "? " : "") + scene.title, attributes: [.font: TimelineSkin.block(frame.height), .foregroundColor: TimelineSkin.color(scene.isIdea ? .text : .ink)])
             let left = max(playedLeft(frame), frame.minX) + 9, room = min(scale.width, frame.maxX) - left - 6, height = words.size().height
             guard room > 24 else { continue }
             words.draw(with: CGRect(x: left, y: frame.midY - height / 2, width: room, height: height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])

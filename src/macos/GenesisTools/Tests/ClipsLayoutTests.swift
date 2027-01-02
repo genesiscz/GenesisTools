@@ -62,6 +62,25 @@ final class ClipsLayoutTests: ClipsWindowCase {
         XCTAssertFalse(backend.calls.contains("proposal.tune"))
     }
 
+    /// A fresh clip has a layout that is only proposed. Its tile looked chosen, and a press on it did nothing.
+    func testAProposedLayoutIsAnIdeaUntilAPersonTakesIt() async throws {
+        let backend = try fixture()
+        var clip = try XCTUnwrap(backend.entry("clips", "the-bridge") as? [String: Any])
+        let rows = try XCTUnwrap(clip["proposals"] as? [[String: Any]])
+        clip["proposals"] = rows.map { ClipsWindowModel.layoutEffects.contains($0["effect"] as? String ?? "") ? $0.merging(["state": "proposed"]) { _, new in new } : $0 }
+        backend.put(whole: clip, clip: "the-bridge")
+        let model = try await openWindow(backend, clip: "the-bridge")
+        model.openLayouts(at: 13)
+        try await until("the layouts") { !model.layout.layouts.isEmpty }
+        let detail = try XCTUnwrap(model.clip.value), own = try XCTUnwrap(model.scene?.layout)
+        XCTAssertTrue(detail.isLayoutIdea)
+        model.choose(layout: try layout(own, model))
+        await model.changing?.value
+        XCTAssertEqual(backend.asked["layout.set"]?["layout"] as? String, own, "the press puts the proposed layout in")
+        let ready = try await openWindow(try fixture(), clip: "the-bridge")
+        XCTAssertEqual(ready.clip.value?.isLayoutIdea, false)
+    }
+
     func testAPersonSaysYesToThePlaceOfTheCamera() async throws {
         let model = try await openLayouts()
         let unsure = try XCTUnwrap(model.scenes.first(where: \.isUnsure))

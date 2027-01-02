@@ -78,3 +78,11 @@ extension ClipsWindowModel {
 extension ClipsProposal {
     @MainActor var isLayoutInClip: Bool { state == .accepted && ClipsWindowModel.layoutEffects.contains(effect) }
 }
+
+extension ClipsDetail {
+    /// The scenes have a layout that is only proposed: until somebody takes one, the clip shows the whole stream.
+    var isLayoutIdea: Bool {
+        let layouts = proposals.filter { ClipsWindowModel.layoutEffects.contains($0.effect) }
+        return !layouts.isEmpty && !layouts.contains { $0.state == .accepted }
+    }
+}

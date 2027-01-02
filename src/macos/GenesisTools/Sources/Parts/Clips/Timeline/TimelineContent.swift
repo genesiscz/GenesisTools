@@ -84,7 +84,8 @@ struct TimelineContent: Equatable {
         self.moments = moments.filter { !isOut($0.fromSec, $0.toSec) }
         self.rude = rude.filter { !isOut($0.from, $0.to) }
         if let spans = clip.spans {
-            scenes = spans.map { Scene(id: $0.id, title: ClipsWords.layout($0.layout), say: $0.say, from: $0.fromSec, to: $0.toSec, isUnsure: $0.isUnsure, isShown: $0.id == shown) }
+            let isIdea = clip.isLayoutIdea
+            scenes = spans.map { Scene(id: $0.id, title: ClipsWords.layout($0.layout), say: $0.say, from: $0.fromSec, to: $0.toSec, isUnsure: $0.isUnsure, isShown: $0.id == shown, isIdea: isIdea) }
         }
         room = clip.trim
         for join in joins {

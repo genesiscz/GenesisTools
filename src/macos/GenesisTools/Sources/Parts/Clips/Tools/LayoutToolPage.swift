@@ -66,7 +66,9 @@ struct LayoutChoices: View {
     var body: some View {
         let _ = RenderProbe.hit("clips.layoutChoices")
         let all = model.layout.layouts, chosen = model.layout.hand.layout ?? model.scene?.layout
-        ToolTiles(showsAll || model.isWide ? all : first(all, chosen), chosen: chosen, columns: model.isWide ? 3 : 4, height: model.isWide ? 66 : 128, title: \.title, pick: { model.choose(layout: $0) }) { layout in
+        // A proposed layout is on no picture yet, so its tile is not the chosen one.
+        let isIdea = model.layout.hand.layout == nil && model.clip.value?.isLayoutIdea == true
+        ToolTiles(showsAll || model.isWide ? all : first(all, chosen), chosen: isIdea ? nil : chosen, columns: model.isWide ? 3 : 4, height: model.isWide ? 66 : 128, title: \.title, pick: { model.choose(layout: $0) }) { layout in
             LayoutPicture(layout: model.follow(layout), image: model.layout.frame, canvas: Double(model.stageShape))
                 .opacity(layout.blocked == nil ? 1 : 0.35)
                 .overlay { if layout.blocked != nil { Image(systemName: "plus.viewfinder").font(.system(size: 20, weight: .bold)).foregroundStyle(.white) } }

@@ -88,25 +88,26 @@ extension TimelinePainter {
 
     // MARK: Effects
 
+    /// What is only proposed: a dashed edge, and the page shows through.
+    func idea(_ frame: CGRect, _ color: NSColor, _ context: CGContext) {
+        let corner = Self.corner(frame), line = frame.insetBy(dx: 1, dy: 1)
+        context.addPath(CGPath(roundedRect: frame, cornerWidth: corner, cornerHeight: corner, transform: nil))
+        context.setFillColor(color.withAlphaComponent(0.26).cgColor)
+        context.fillPath()
+        context.saveGState()
+        context.addPath(CGPath(roundedRect: line, cornerWidth: max(0, min(corner - 1, line.width / 2)), cornerHeight: max(0, min(corner - 1, line.height / 2)), transform: nil))
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(1.5)
+        context.setLineDash(phase: 0, lengths: [5, 4])
+        context.strokePath()
+        context.restoreGState()
+    }
+
     /// What is in the clip stands there like a key; an idea has a dashed edge and lets the page through.
     private func drawBlock(_ bar: TimelineContent.Bar, in frame: CGRect, names: inout [CGRect], _ context: CGContext) {
         guard frame.maxX > 0, frame.minX < scale.width else { return }
-        let isIn = bar.state == .accepted, corner = Self.corner(frame), color = TimelineSkin.tool(bar.tool), font = TimelineSkin.block(frame.height)
-        if isIn {
-            key(frame, color, context)
-        } else {
-            context.addPath(CGPath(roundedRect: frame, cornerWidth: corner, cornerHeight: corner, transform: nil))
-            context.setFillColor(color.withAlphaComponent(0.26).cgColor)
-            context.fillPath()
-            let line = frame.insetBy(dx: 1, dy: 1)
-            context.saveGState()
-            context.addPath(CGPath(roundedRect: line, cornerWidth: max(0, min(corner - 1, line.width / 2)), cornerHeight: max(0, min(corner - 1, line.height / 2)), transform: nil))
-            context.setStrokeColor(color.cgColor)
-            context.setLineWidth(1.5)
-            context.setLineDash(phase: 0, lengths: [5, 4])
-            context.strokePath()
-            context.restoreGState()
-        }
+        let isIn = bar.state == .accepted, color = TimelineSkin.tool(bar.tool), font = TimelineSkin.block(frame.height)
+        if isIn { key(frame, color, context) } else { idea(frame, color, context) }
         if bar.id == selected { ring(frame, context) }
 
         let keys = keyPlaces(bar, in: frame), middle = frame.midY - (keys.isEmpty ? 0 : KeyRow(height: frame.height).lift)
