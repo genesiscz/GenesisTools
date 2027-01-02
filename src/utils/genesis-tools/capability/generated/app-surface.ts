@@ -28,6 +28,7 @@ export const APP_FACES = {
     "--hub": { part: "hub", window: true },
     "--review": { part: "hub", window: true },
     "--widget": { part: "widget", window: true },
+    "--wake-file": { part: "widget", window: false },
     "--markdown": { part: "markdown", window: true },
     "--recorder": { part: "recorder", window: false },
     "--meetings": { part: "meetings", window: true },

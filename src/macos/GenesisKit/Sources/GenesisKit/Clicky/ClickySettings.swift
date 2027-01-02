@@ -86,6 +86,8 @@ public struct ClickyPreferences: Codable, Equatable {
     /// Seconds the engine keeps running after the last click before it pauses. 30 s by default: a pause in typing
     /// shorter than that no longer claims Bluetooth headphones again on the next key.
     public var pauseAfterSeconds = 30
+    /// The wake word (Flow/Wake). Off by default.
+    public var wakeWord = WakeSettings()
 
     public init() {}
 
@@ -125,6 +127,7 @@ public struct ClickyPreferences: Codable, Equatable {
         try read(.muteOnBluetooth, into: &muteOnBluetooth)
         try read(.releaseOutputSeconds, into: &releaseOutputSeconds)
         try read(.pauseAfterSeconds, into: &pauseAfterSeconds)
+        try read(.wakeWord, into: &wakeWord)
     }
 
     public mutating func normalize() {
@@ -136,6 +139,7 @@ public struct ClickyPreferences: Codable, Equatable {
         delayPromptSeconds = min(300, max(0, delayPromptSeconds))
         releaseOutputSeconds = releaseOutputSeconds <= 0 ? 0 : min(3600, max(3, releaseOutputSeconds))
         pauseAfterSeconds = min(600, max(1, pauseAfterSeconds))
+        wakeWord.normalize()
     }
 
     public func isQuiet(at date: Date, calendar: Calendar = .current) -> Bool {

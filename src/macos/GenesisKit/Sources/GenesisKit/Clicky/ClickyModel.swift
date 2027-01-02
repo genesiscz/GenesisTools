@@ -51,6 +51,8 @@ public final class ClickyModel: ObservableObject {
     private static let recoveryCopiesKept = 3
     private let defaults: UserDefaults
     var settingsDefaults: UserDefaults { defaults }
+    /// The dictation session of the host, which owns or reaches the wake word's listener. Nil draws the row without it.
+    public var wakeSession: FlowSession?
     private var appearanceSubscription: AnyCancellable?
     private var syncingAppearance = false
     private let log = Logger(subsystem: "dev.genesis.tools", category: "Clicky")
@@ -488,6 +490,7 @@ public final class ClickyModel: ObservableObject {
 
     private func savePreferences(previous: ClickyPreferences) {
         if previous.collectStats != preferences.collectStats { statistics.breakTypingBurst() }
+        if previous.wakeWord != preferences.wakeWord { wakeSession?.reloadWake(preferences.wakeWord) }
         if !syncingAppearance {
             if previous.reduceMotion != preferences.reduceMotion { appearance.reduceMotion = preferences.reduceMotion }
             if previous.reduceTransparency != preferences.reduceTransparency {

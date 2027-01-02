@@ -78,7 +78,11 @@ const PARTS = [
     },
     {
         id: "widget",
-        faces: [{ flag: "--widget", window: true, reopen: "widget", quit: { name: "Widget", order: 10 } }],
+        faces: [
+            { flag: "--widget", window: true, reopen: "widget", quit: { name: "Widget", order: 10 } },
+            // One run on a recorded file; it prints and exits.
+            { flag: "--wake-file", window: false },
+        ],
         bundleSteps: [],
         requires: ["features"],
         summary: "the agent widget (staging)",

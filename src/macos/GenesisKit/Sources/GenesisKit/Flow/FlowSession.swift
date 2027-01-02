@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Combine
 import Foundation
 import SwiftUI
@@ -104,6 +105,15 @@ public final class FlowSession: ObservableObject {
     private var permissionRequestID: UUID?
     var permissionRequestEffect: (() async -> (microphone: Bool, speech: Bool))?
     let preRoll = FlowPreRoll()
+    /// The wake word (Flow/Wake), attached only in the owner of dictation.
+    @Published public internal(set) var wakeStatus = WakeStatus.off
+    var wakeListener: WakeListener?
+    var wakeSubscription: AnyCancellable?
+    var wakeEnd: Task<Void, Never>?
+    /// The sound and the phrase of a turn the wake word started, until it ends.
+    var wakeHandoff: [AVAudioPCMBuffer]?
+    var wakePhrase: String?
+    var turnNumber: Int { turnGeneration }
     var preRollEffect: ((Bool) -> Void)?
     var recognitionStartEffect: (() throws -> Void)?
     var hotkeyBindingEffect: (() -> Void)?
@@ -119,6 +129,7 @@ public final class FlowSession: ObservableObject {
         guard externalAudioHeld != held else { return }
         externalAudioHeld = held
         applyPreRoll()
+        updateWake()
     }
 
     private var pillController: FlowPillWindowController?
@@ -180,7 +191,7 @@ public final class FlowSession: ObservableObject {
         labEnabled = configuration.dictationEnabled
         // Installed whether or not dictation is on yet: switching it on later never runs activate() again, and
         // pre-roll would then hold the microphone without ever handing its audio to a turn.
-        recognizer.preRollProvider = { [weak self] in self?.preRoll.drain() ?? [] }
+        recognizer.preRollProvider = { [weak self] in self?.takeTurnPreRoll() ?? [] }
         refreshAccessibilityTrust()
         observeAccessibilityTrust()
         activate()
@@ -435,6 +446,7 @@ public final class FlowSession: ObservableObject {
     }
 
     public func stop() {
+        detachWake()
         started = false
         permissionTask?.cancel()
         permissionTask = nil
@@ -562,6 +574,10 @@ public final class FlowSession: ObservableObject {
         startedAt = Date()
         lastError = nil
         lastInjected = nil
+        // A turn the wake word started hints its phrase, and shows no text that still holds it.
+        let phrase = wakePhrase
+        recognizer.contextualStrings = phrase.map { [$0] } ?? []
+        recognizer.textFilter = phrase.map { phrase in { WakePhrase.strip(phrase, from: $0) } }
 
         // Release the device before the recogniser claims it. The ring survives
         // `stop()`, so the history is still handed over — two engines fighting
@@ -625,6 +641,8 @@ public final class FlowSession: ObservableObject {
         finishTask = nil
         turnGeneration &+= 1
         recognizer.cancel()
+        wakeHandoff = nil
+        wakePhrase = nil
         phase = .idle
         target = nil
         startedAt = nil
@@ -638,7 +656,10 @@ public final class FlowSession: ObservableObject {
         let duration = startedAt.map { Date().timeIntervalSince($0) } ?? 0
         startedAt = nil
 
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The sound handed over starts with the wake phrase; it is no part of what was dictated.
+        if let phrase = wakePhrase { trimmed = WakePhrase.strip(phrase, from: trimmed) }
+        wakePhrase = nil
         guard !trimmed.isEmpty else {
             phase = .idle
             target = nil
@@ -710,7 +731,7 @@ public final class FlowSession: ObservableObject {
         FlowLiveSnapshot(phase: phase, lastError: lastError, lastInjected: lastInjected,
                          labEnabled: labEnabled, hotkeyStatus: hotkeyStatus,
                          partialText: recognizer.partialText, micLevel: recognizer.micLevel,
-                         accessibilityTrusted: accessibilityTrusted)
+                         accessibilityTrusted: accessibilityTrusted, wake: wakeStatus)
     }
 
     func applyRemote(_ snapshot: FlowLiveSnapshot) {
@@ -724,6 +745,8 @@ public final class FlowSession: ObservableObject {
         let trusted = snapshot.accessibilityTrusted ?? false
         if accessibilityTrusted != trusted { accessibilityTrusted = trusted }
         recognizer.applyRemote(partialText: snapshot.partialText, micLevel: snapshot.micLevel)
+        let wake = snapshot.wake ?? .off
+        if wakeStatus != wake { wakeStatus = wake }
     }
 
     func persistConfiguration(_ value: FlowConfig) throws {
@@ -784,7 +807,7 @@ public final class FlowSession: ObservableObject {
         lastError = message
     }
 
-    private func forward<T: Encodable>(_ action: String, _ payload: T) -> Bool {
+    func forward<T: Encodable>(_ action: String, _ payload: T) -> Bool {
         guard let remoteCommand else { return false }
         do { remoteCommand(action, try JSONEncoder().encode(payload)) }
         catch { reportFailure(error.localizedDescription) }

@@ -30,6 +30,15 @@ public protocol CompanionAudioSource: AnyObject {
     /// the audio thread.
     func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat
     func stop()
+    /// macOS changed the running engine's device or format, which stops it. Only a source with an engine calls it.
+    var configurationChanged: (@MainActor () -> Void)? { get set }
+}
+
+public extension CompanionAudioSource {
+    var configurationChanged: (@MainActor () -> Void)? {
+        get { nil }
+        set {}
+    }
 }
 
 /// The microphone through a FRESH `AVAudioEngine` per hold.
@@ -45,8 +54,26 @@ public final class CompanionMicSource: CompanionAudioSource {
     public var avoidBluetooth = false
     var microphoneAuthorizationGranted: () -> Bool = { CompanionSpeechRecognizer.micAuthorized() }
 
-    private var engine: AVAudioEngine?
+    /// Setting it watches it, so no running engine is without a watch.
+    var engine: AVAudioEngine? { didSet { watchEngine() } }
     public private(set) var deviceLabel = "system default"
+    public var configurationChanged: (@MainActor () -> Void)?
+    private var configurationObserver: NSObjectProtocol?
+
+    private func watchEngine() {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+        configurationObserver = nil
+        guard let engine else { return }
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self, weak engine] _ in
+            MainActor.assumeIsolated {
+                // The notice of the engine's own start comes late; that engine still runs.
+                guard engine?.isRunning != true else { return }
+                self?.configurationChanged?()
+            }
+        }
+    }
 
     public func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws -> AVAudioFormat {
         stop()

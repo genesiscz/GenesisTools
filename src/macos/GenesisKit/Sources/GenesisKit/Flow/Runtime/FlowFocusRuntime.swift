@@ -31,6 +31,8 @@ public final class FlowFocusRuntime: ObservableObject {
     /// The running Genesis.app copies to check before this host owns anything. Only the shared data root is the one
     /// an older Genesis also uses, so a runtime on an explicit root sees none. Tests replace it.
     var peerApps: @MainActor () -> [FlowFocusPeerApp]
+    /// A test's listener; nil makes the live one, which only an owner with live services gets.
+    var makeWakeListener: (@MainActor () -> WakeListener)?
     /// Asks a peer app to quit (the legacy notice's fix). Tests replace it.
     var terminatePeer: @MainActor (Int32) -> Bool = { pid in
         NSRunningApplication(processIdentifier: pid)?.terminate() ?? false
@@ -388,6 +390,7 @@ public final class FlowFocusRuntime: ObservableObject {
         focus.start(appConfig: configuration.app, databasePath: dataRoot.appendingPathComponent("activity.db").path,
                     liveServices: liveServices, presentsWindows: presentsWindows)
         if liveServices { flow.start() }
+        if liveServices || makeWakeListener != nil { flow.attachWake(listener: makeWakeListener?()) }
         let mailbox = try FlowFocusMailbox(directory: directory, owner: lease.owner) { [weak self] command in
             guard let self, self.role.isOwner else {
                 throw FlowFocusMailbox.Failure.unavailable("This process no longer owns Flow and Focus.")
@@ -625,6 +628,7 @@ public final class FlowFocusRuntime: ObservableObject {
             flow.beginTurn(target: target, captureCurrentTarget: false)
         case "flow.end": flow.endTurn()
         case "flow.cancel": flow.cancelTurn()
+        case "flow.wake.reload": flow.reloadWake(try decode(WakeSettings.self))
         case "flow.permissions": flow.requestDictationPermissions()
         case "flow.accessibility": flow.requestAccessibility()
         case "flow.lab": flow.setLabEnabled(try decode(Bool.self))

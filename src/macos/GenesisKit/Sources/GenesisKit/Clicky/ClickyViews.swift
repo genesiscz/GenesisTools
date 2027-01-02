@@ -209,6 +209,7 @@ private struct ClickySettingsPageContent: View {
     private var sound: some View {
         VStack(spacing: 18) {
             activation
+            ClickyWakeSection(model: model)
             card {
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {

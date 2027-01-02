@@ -40,7 +40,7 @@ public final class FlowPreRoll {
     public nonisolated static let windowSeconds: Double = 0.6
 
     private var engine: AVAudioEngine?
-    private let ring = Ring()
+    private let ring = AudioRing()
 
     public private(set) var isRunning = false
     var authorizationGranted: () -> Bool = {
@@ -126,56 +126,6 @@ public final class FlowPreRoll {
         let framesPerBuffer = 1024.0
         let needed = (format.sampleRate * windowSeconds) / framesPerBuffer
         return max(4, Int(needed.rounded(.up)) + 2)
-    }
-
-    // MARK: - Ring
-
-    /// Fixed-size circular buffer, safe to write from the audio thread.
-    ///
-    /// A plain array with `removeFirst()` would allocate on every tap callback,
-    /// which is exactly what must not happen on the render thread.
-    private final class Ring: @unchecked Sendable {
-        private let lock = NSLock()
-        private var storage: [AVAudioPCMBuffer?] = []
-        private var next = 0
-        private var filled = 0
-
-        func configure(capacity: Int) {
-            lock.lock()
-            storage = Array(repeating: nil, count: max(1, capacity))
-            next = 0
-            filled = 0
-            lock.unlock()
-        }
-
-        var isConfigured: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return !storage.isEmpty
-        }
-
-        func append(_ buffer: AVAudioPCMBuffer) {
-            lock.lock()
-            guard !storage.isEmpty else { lock.unlock(); return }
-            storage[next] = buffer
-            next = (next + 1) % storage.count
-            filled = min(filled + 1, storage.count)
-            lock.unlock()
-        }
-
-        /// Oldest-first, then reset.
-        func drain() -> [AVAudioPCMBuffer] {
-            lock.lock()
-            defer {
-                storage = Array(repeating: nil, count: storage.count)
-                next = 0
-                filled = 0
-                lock.unlock()
-            }
-            guard filled > 0 else { return [] }
-            let start = (next - filled + storage.count) % storage.count
-            return (0..<filled).compactMap { storage[(start + $0) % storage.count] }
-        }
     }
 }
 

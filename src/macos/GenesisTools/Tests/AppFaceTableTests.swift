@@ -26,6 +26,7 @@ final class AppFaceTableTests: XCTestCase {
         Expected(argv: ["--markdown"], part: "markdown", window: true, quitFace: "--markdown", quitName: "Markdown viewer", logged: true),
         // The recorder is a menu bar item: no window, no link relay, never named by the quit question.
         Expected(argv: ["--recorder"], part: "recorder", window: false, quitFace: nil, quitName: nil, logged: true),
+        Expected(argv: ["--wake-file", "a.aiff"], part: "widget", window: false, quitFace: nil, quitName: nil, logged: true),
         Expected(argv: ["--meetings"], part: "meetings", window: true, quitFace: "--meetings", quitName: "Meetings", logged: true),
         Expected(argv: ["--link-relay"], part: nil, window: false, quitFace: nil, quitName: nil, logged: true),
         Expected(argv: ["--rpc", "{}"], part: nil, window: false, quitFace: nil, quitName: nil, logged: false),
@@ -61,6 +62,6 @@ final class AppFaceTableTests: XCTestCase {
     func testEveryPartFaceFlagIsKnown() {
         XCTAssertEqual(
             Set(AppParts.partOfFace.keys),
-            ["--hub", "--review", "--widget", "--features", "--clicky", "--markdown", "--recorder", "--meetings"])
+            ["--hub", "--review", "--widget", "--features", "--clicky", "--markdown", "--recorder", "--meetings", "--wake-file"])
     }
 }

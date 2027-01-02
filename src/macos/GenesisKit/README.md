@@ -674,6 +674,25 @@ Sparkline(values: card.growth, tint: ChartPalette.color(7), fill: true, showsExt
 
 Clicky plays a short keyboard sound for each key press, from seven built-in synthesized switches or from imported sound packs, and keeps local typing statistics. `ClickyModel` is the entry point: it holds the preferences and statistics, listens for key events through an input monitor, plays the sounds, and the host turns it on with `activate()`. `ClickyWindowController` shows the Settings window, `ClickySettingsView` embeds the same pages in a host view, and `ClickySettingsPages` gives the raw sections for a host that merges them into its own settings window. `ClickyPopoverView` is the small menu bar popover with the on/off switch, the volume and the switch list. The Stats and Performance pages are `ClickyAnalyticsView` and `ClickyPerformanceView`, and both read from the model's `ClickyAnalyticsStore`. `ClickyPreferences` and `ClickyStatistics` are the saved data types, and sound pack libraries (folders with a `registry.json`) are managed on the Sound page without a public API of their own.
 
+#### Wake word
+
+The Sound page has a "Wake word" switch, off by default. While it is on, the process that owns dictation keeps the
+microphone open and listens for the phrase ("hey genesis" by default), then starts the turn the dictation key starts.
+Silence ends that turn. The phrase is recognized on this Mac only, a sound gate keeps recognition idle in silence, and
+only a ring of a few seconds is held. The turn gets the held sound from the end of the phrase on, never from before it,
+and follows the dictation setting from there (with Apple's server it gets no held sound at all). The listener logs no
+word; its state goes to `state.json`, and the turn's own text goes where dictation's goes.
+
+It closes the microphone while another process records (also `--mic`, a meeting recording or the recorder), while Voice
+Notes records, while the screen is locked or shows the screen saver, while the Mac sleeps, during a dictation turn, and
+on battery (a setting). When the microphone does not open, or when recognition does not start or fails four times in a
+row with nothing heard, it says why and tries again with a growing pause. It does not rest while the Mac speaks. It needs the Microphone and Speech Recognition grants, and dictation must
+be running (the widget or its settings window).
+
+The code is in `Flow/Wake/`. `GenesisTools --wake-file <audio file> [--phrase <words>] [--language <id>]` runs a
+recorded file through it and prints numbers only (`Flow/WakeFileProbe.swift`); it never asks for a grant.
+`tools jev wake` is a different gate, for `tools jev listen`.
+
 #### `ClickyModel`
 
 The main-actor observable model for the whole feature. It saves `preferences` and `statistics` into the given defaults, keeps the pause state (system sleep, quiet hours, a muted frontmost app, a snooze), and publishes the values the UI shows. Key events are read through a listen-only event tap, only key positions are used, and typed text is never read or stored. Starting a session needs the Input Monitoring permission. When it is missing, `activate()` sets `status` and `error` and shows the permission dialog.
