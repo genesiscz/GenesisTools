@@ -129,3 +129,6 @@ export function rowOf(reading: Reading, baselines: readonly Baseline[]): Reading
         quality: reading.basis.quality,
     };
 }
+
+/** With a large first letter, for words that stand alone. */
+export const sentence = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);

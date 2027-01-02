@@ -1,3 +1,4 @@
+import { sentence } from "../say";
 import { scienceOf } from "../science";
 import type { Meter, Share, Tested } from "./lean";
 import { LEAST_KNOWN } from "./truth";
@@ -93,7 +94,7 @@ export function meterRow(meter: Meter): MeterRow {
                 value: null,
                 low: null,
                 high: null,
-                lines: [`${meter.because}.`],
+                lines: [sentence(`${meter.because}.`)],
                 ...shared,
             };
         case "open": {

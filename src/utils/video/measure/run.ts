@@ -60,7 +60,7 @@ const NOBODY: Record<About, { of: Subject; because: string }> = {
     speaker: { of: "sound", because: "nobody said who speaks" },
     face: { of: "picture", because: "no face was found" },
     thing: { of: "picture", because: "no point was chosen to follow" },
-    sound: { of: "sound", because: "the movie has no sound" },
+    sound: { of: "sound", because: "the video has no sound" },
 };
 
 export function runDetectors(

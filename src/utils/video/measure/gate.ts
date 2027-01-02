@@ -72,7 +72,7 @@ function gateOfNeed(need: Need, facts: MovieFacts): Gate {
                 return gateOfPicture(need, { fps: facts.fps, facePx: null });
             }
 
-            return facts.sound ? YES : { answer: "no", because: "the movie has no sound" };
+            return facts.sound ? YES : { answer: "no", because: "the video has no sound" };
         }
         case "words":
             return facts.words ? YES : { answer: "no", because: "there is no transcript" };

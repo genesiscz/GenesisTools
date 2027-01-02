@@ -47,7 +47,7 @@ test("a comparison is fair only when code and a reader said yes to everything", 
 test("four seconds of speech are too few, and the voice of another one does not count", () => {
     const evidence = gatherEvidence({ channels: [], turns: [turn("A", 0, 30), turn("B", 4, 30)] });
     const check = answerOf(fairnessOf(evidence, "speaker:A"), "enough-speech");
-    expect(check).toMatchObject({ answer: "no", because: "4 s of speech without another voice, 10 s are needed" });
+    expect(check).toMatchObject({ answer: "no", because: "this speaker speaks alone for 4 s in all, 10 s are needed" });
 });
 
 test("another shot breaks the comparison, and a face that nobody saw leaves the question open", () => {

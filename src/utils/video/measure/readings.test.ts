@@ -159,8 +159,8 @@ describe("what does not compile", () => {
     });
 });
 
-describe("the clock of the movie", () => {
-    test("gives each value the time that it has in the movie, also when the first frame is late", () => {
+describe("the clock of the video", () => {
+    test("gives each value the time that it has in the video, also when the first frame is late", () => {
         const lids = picture("face.lids", "face:1", { seconds: 2, fps: 30 });
         expect(timeAt(lids.clock, 0)).toBe(3);
         expect(indexAt(lids.clock, 3.5)).toBe(15);
@@ -293,7 +293,7 @@ describe("a run", () => {
     });
 });
 
-describe("whether a movie is good enough", () => {
+describe("whether a video is good enough", () => {
     const lids = {
         read: "channel",
         name: "face.lids",
@@ -353,7 +353,7 @@ describe("whether a movie is good enough", () => {
         });
         expect(gateOf(eyes, { ...facts, faces: { found: 0, widthPx: null } }).answer).toBe("no");
         expect(gateOf(peak, { ...facts, speakers: null }).because).toBe("nobody said how many people speak");
-        expect(gateOf(peak, { ...facts, sound: false }).because).toBe("the movie has no sound");
+        expect(gateOf(peak, { ...facts, sound: false }).because).toBe("the video has no sound");
     });
 
     test("a word with a guessed time is no heard word", () => {

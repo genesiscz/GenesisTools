@@ -51,7 +51,7 @@ function enoughSpeech({ turns }: Evidence, speaker: string): Verdict {
     const sec = ownTurns(turns, speaker).reduce((sum, turn) => sum + lengthOf(turn), 0);
     return {
         answer: sec >= LEAST_SPEECH_SEC ? "yes" : "no",
-        because: `${Math.floor(sec)} s of speech without another voice, ${LEAST_SPEECH_SEC} s are needed`,
+        because: `this speaker speaks alone for ${Math.floor(sec)} s in all, ${LEAST_SPEECH_SEC} s are needed`,
     };
 }
 
