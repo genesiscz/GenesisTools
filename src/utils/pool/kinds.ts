@@ -188,6 +188,17 @@ export const NOT_HEAVY = [
 ] as const;
 
 /**
+ * These run tests also with `--version`: Bun hands it to the test run. Asked before `NOT_HEAVY`, and the row of the
+ * command line decides then.
+ */
+export const RUNS_ANYWAY = [
+    "bun test --version",
+    "bun test * --version",
+    "bun *scripts/test.ts --version",
+    "bun *scripts/test.ts * --version",
+] as const;
+
+/**
  * A server or a watcher never ends: it, and all that its session starts below it, runs outside the pool while it
  * lives. The flags are asked before the kinds (`jest --watch`), the words after them (`xcodebuild -scheme dev` is a
  * build).
@@ -224,7 +235,9 @@ function fits(start: string, line: string): boolean {
 
 /** The kind of a command line (`swift build --jobs 4`), or null when it is no job. */
 export function kindOf(line: string, kinds: KindTable = POOL_KINDS): string | null {
-    if ([...NOT_HEAVY, ...WATCHERS].some((start) => fits(start, line))) {
+    const isQuestion = !RUNS_ANYWAY.some((start) => fits(start, line)) && NOT_HEAVY.some((start) => fits(start, line));
+
+    if (isQuestion || WATCHERS.some((start) => fits(start, line))) {
         return null;
     }
 

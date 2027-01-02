@@ -21,9 +21,18 @@ import { WATCH_END, watcherPath } from "./watch-end";
 
 /**
  * The files that get the block. A login shell runs `path_helper`, which moves the folder back, so one file is not
- * enough. Only `.zshenv` is made when it is missing: a new `.bash_profile` would hide a `.profile`.
+ * enough. A login bash reads the first of `.bash_profile`, `.bash_login` and `.profile` that is there. Only `.zshenv`
+ * is made when it is missing: a new `.bash_profile` would hide a `.profile`.
  */
-export const SHELL_FILES = [".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc"] as const;
+export const SHELL_FILES = [
+    ".zshenv",
+    ".zprofile",
+    ".zshrc",
+    ".bash_profile",
+    ".bash_login",
+    ".profile",
+    ".bashrc",
+] as const;
 
 export const binDir = (): string => poolDir("bin");
 export const frontPath = (): string => poolDir("front.js");
@@ -174,24 +183,30 @@ export function readShellFile(path: string): string | null {
     }
 }
 
+/** Every new text first, then the writes: a file that cannot be changed leaves all of them as they were. */
 function writeBlocks(userHome: string, block: string | null): string[] {
-    return SHELL_FILES.filter((name) => {
+    const changes = SHELL_FILES.flatMap((name) => {
         const path = join(userHome, name);
         const before = readShellFile(path);
 
         if (before === null && (block === null || name !== ".zshenv")) {
-            return false;
+            return [];
         }
 
-        const after = withBlock(before ?? "", block);
-
-        if (after === before) {
-            return false;
+        try {
+            const after = withBlock(before ?? "", block);
+            return after === before ? [] : [{ name, path, before, after }];
+        } catch (error) {
+            const why = error instanceof Error ? error.message : String(error);
+            throw new Error(`${path}: ${why} No shell file was changed.`, { cause: error });
         }
-
-        atomicWriteFileSync(path, after, { backup: before !== null });
-        return true;
     });
+
+    for (const { path, before, after } of changes) {
+        atomicWriteFileSync(path, after, { backup: before !== null });
+    }
+
+    return changes.map(({ name }) => name);
 }
 
 /** Removes the file that switches every shim off. */

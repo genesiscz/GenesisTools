@@ -22,6 +22,7 @@ export {
     NOT_HEAVY,
     POOL_KINDS,
     type PoolKind,
+    RUNS_ANYWAY,
     SERVERS,
     shellPatterns,
     shimPrograms,

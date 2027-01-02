@@ -78,7 +78,10 @@ export function kindsOf(policy: PoolPolicy): Record<string, KindRow> {
     const rows: Record<string, KindRow> = { ...POOL_KINDS };
 
     for (const [kind, change] of Object.entries(policy.kinds ?? {})) {
-        const base: KindRow = rows[kind] ?? { title: kind, cores: 4, class: "normal", starts: [] };
+        // Own rows only: `constructor` is a name for a kind too, and every object has one.
+        const base: KindRow = Object.hasOwn(rows, kind)
+            ? rows[kind]
+            : { title: kind, cores: 4, class: "normal", starts: [] };
         rows[kind] = { ...base, ...change };
     }
 

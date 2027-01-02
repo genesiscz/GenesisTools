@@ -141,6 +141,11 @@ describe("the config", () => {
         expect(kindOf("node x/gradle assemble", kinds)).toBe("gradle");
     });
 
+    test("a new kind that every object has a member for still gets the defaults", () => {
+        const { policy } = readPoolPolicy({ state: "on", kinds: { constructor: { starts: ["cargo build"] } } });
+        expect(kindsOf(policy).constructor).toMatchObject({ cores: 4, class: "normal", starts: ["cargo build"] });
+    });
+
     test("a mode of the owner is asked first", () => {
         const { policy } = readPoolPolicy({
             modes: {

@@ -2,6 +2,7 @@ import {
     agentVariables,
     type KindTable,
     NOT_HEAVY,
+    RUNS_ANYWAY,
     SERVERS,
     sessionVariables,
     shellPatterns,
@@ -28,14 +29,17 @@ function findReal(program: string, saved: string | null): string[] {
         `name=${shellQuote(program)} real=`,
         "set -f",
         "IFS=:",
-        "for folder in $PATH; do",
+        "# An empty entry of PATH is the current folder. sh drops an empty last one without a colon behind it.",
+        'gt_path="$PATH:"',
+        "for folder in $gt_path; do",
+        "    folder=${folder:-.}",
         '    case "$folder" in */pool/bin | */pool/bin/) continue ;; esac',
         '    if [ -x "$folder/$name" ] && [ ! -d "$folder/$name" ] && ! [ "$folder/$name" -ef "$0" ]; then',
         "        real=$folder/$name",
         "        break",
         "    fi",
         "done",
-        "unset IFS",
+        "unset IFS gt_path",
         "set +f",
         ...(saved
             ? [
@@ -61,6 +65,7 @@ export function renderShim({ program, kinds, home, bun, saved }: ShimInput): str
     const isMine = (start: string): boolean => ["*", program].includes(start.split(" ")[0]);
     const rows = startsOf(program, kinds).map(({ kind, starts }) => `    ${patterns(starts)}) kind=${kind} ;;`);
     const outside = "GT_POOL_JOB=$$.$session; export GT_POOL_JOB";
+    const anyway = RUNS_ANYWAY.filter(isMine);
 
     return [
         "#!/bin/sh",
@@ -79,8 +84,12 @@ export function renderShim({ program, kinds, home, bun, saved }: ShimInput): str
         "# No job has a line like that, and to match it would take longer than most programs.",
         `line="$name $*" kind=`,
         `[ \${#line} -lt ${LONGEST_LINE} ] || exec "$real" "$@"`,
+        "# These only ask a program about itself.",
         'case "$line" in',
-        `    ${patterns(NOT_HEAVY.filter(isMine))}) ;;`,
+        ...(anyway.length > 0 ? [`    ${patterns(anyway)}) ;;`] : []),
+        `    ${patterns(NOT_HEAVY.filter(isMine))}) exec "$real" "$@" ;;`,
+        "esac",
+        'case "$line" in',
         "    # A watcher or a server never ends: it and what it starts run outside the pool while it lives.",
         `    ${patterns(WATCHERS)}) ${outside} ;;`,
         ...rows,
@@ -143,10 +152,19 @@ export function renderBlock(binDir: string): string {
 
 const BLOCK = new RegExp(`\\n*${BLOCK_START}[\\s\\S]*?${BLOCK_END}\\n?`, "g");
 
-/** The text of a shell file with the block at its end, or without one when `block` is null. */
+/**
+ * The text of a shell file with the block at its end, or without one when `block` is null. Throws when a block has no
+ * end line: nobody can say which lines after its start are the owner's.
+ */
 export function withBlock(text: string, block: string | null): string {
     if (!text.includes(BLOCK_START)) {
         return block === null ? text : `${text}${text === "" || text.endsWith("\n") ? "" : "\n"}\n${block}\n`;
+    }
+
+    if ((text.match(BLOCK)?.length ?? 0) !== text.split(BLOCK_START).length - 1) {
+        throw new Error(
+            `A line "${BLOCK_START}" has no line "${BLOCK_END}" after it. Remove that line and what of the block is left.`
+        );
     }
 
     const without = text.replace(BLOCK, "\n").replace(/^\n$/, "");

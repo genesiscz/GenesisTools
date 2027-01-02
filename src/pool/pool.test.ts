@@ -28,9 +28,9 @@ import { isMac } from "@genesiscz/utils/test/skip";
 import { front } from "./front";
 import { type ShimSandbox, STAND_IN, shimSandbox } from "./lib/check";
 import { folderOf, lineOfProcess, shownCommand } from "./lib/command-line";
-import { buildFront, installPool, uninstallPool, writeShims } from "./lib/install";
+import { buildFront, installPool, SHELL_FILES, uninstallPool, writeShims } from "./lib/install";
 import { type JobSeen, keepLook, measuredState, readMemory, remember } from "./lib/look";
-import { BLOCK_START, renderBlock, withBlock } from "./lib/shim";
+import { BLOCK_START, renderBlock, renderPassThrough, withBlock } from "./lib/shim";
 import { chooseMode, forgetChoice, setPoolState } from "./lib/state-change";
 import { trialLines } from "./lib/status-text";
 import { everyEvent, jobOfCheck, jobOfPool, timesRows } from "./lib/times";
@@ -153,6 +153,11 @@ describe("the block in the shell files", () => {
         expect(withBlock(text, null)).toBe(text);
     });
 
+    test("refuses a start line without its end line, and keeps what follows it", () => {
+        expect(() => withBlock(`export A=1\n${BLOCK_START}\nexport B=2\n`, block)).toThrow("has no line");
+        expect(() => withBlock(`${BLOCK_START}\nexport B=2\n${block}\n`, null)).toThrow("has no line");
+    });
+
     test("puts the folder first on PATH once, and only for an agent", () => {
         const bin = mkdtempSync(join(tmpdir(), "pool-bin-"));
         const twice = `${renderBlock(bin)}\n${renderBlock(bin)}\necho "$PATH"`;
@@ -166,6 +171,29 @@ describe("the block in the shell files", () => {
             expect(pathWith({ [name]: "1" })).toBe(`${bin}:/usr/bin:/bin`);
         }
     });
+});
+
+test("a shim takes an empty entry of PATH as the current folder, also the last one", () => {
+    const script = '#!/bin/sh\necho "here $*"\n';
+    const here = persistentFixture("gt-here-tool", script, (path) => writeFileSync(path, script, { mode: 0o755 }));
+
+    for (const path of ["/x/pool/bin::/usr/bin", "/x/pool/bin:"]) {
+        const run = Bun.spawnSync(["/bin/sh", "-c", renderPassThrough("gt-here-tool", null), "shim", "a"], {
+            cwd: dirname(here),
+            env: { PATH: path },
+        });
+        expect([run.exitCode, run.stdout.toString()]).toEqual([0, "here a\n"]);
+    }
+});
+
+test("a bash that has only .profile gets the block there", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pool-profile-"));
+    writeFileSync(join(home, ".profile"), "alias a=b\n");
+    writeFileSync(join(home, ".bash_login"), `${renderBlock("/pool/bin")}\n`);
+    mkdirSync(poolDir(), { recursive: true });
+
+    expect((await uninstallPool(home)).files).toEqual([".bash_login"]);
+    expect(SHELL_FILES).toContain(".profile");
 });
 
 test.skipIf(!isMac)(
