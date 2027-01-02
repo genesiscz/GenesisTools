@@ -123,8 +123,8 @@ interface PersonIdleDeps {
 }
 
 /**
- * Seconds since a person's last input. Until 2027-01-02 each click of an agent counted: with nobody at the Mac the night
- * read as "in use" for 40 minutes of an hour, heavy work waited, and the phone skipped its alerts.
+ * Seconds since a person's last input. Until 2027-01-02 each click of an agent counted, so a Mac with nobody at it read
+ * as "in use": a night job waited 35 minutes for that, and a phone alert would have been skipped.
  */
 export async function personIdle(
     idleSeconds: number,
