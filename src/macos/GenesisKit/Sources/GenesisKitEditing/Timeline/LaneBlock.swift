@@ -142,16 +142,25 @@ public struct LaneBlock: View {
 
     /// The sign and the words start at the left, as on a label, and stand over the foot.
     private func name(_ ink: Color) -> some View {
-        HStack(spacing: 7) {
-            if let symbol = look.symbol, look.width > 60 { Image(systemName: symbol).font(.system(size: look.height > 30 ? 11 : 9, weight: .bold)) }
-            Text(verbatim: look.width > 70 ? look.label : look.shortLabel ?? look.label).font(.system(size: look.height > 30 ? 13 : 11, weight: .bold, design: skin.letters)).lineLimit(1)
+        let words = look.width > 70 ? look.label : look.shortLabel ?? look.label, size: CGFloat = look.height > 30 ? 13 : 11
+        let room = Self.room(words: words, size: size, width: look.width)
+        return HStack(spacing: 7) {
+            if let symbol = look.symbol, room.sign { Image(systemName: symbol).font(.system(size: size - 2, weight: .bold)) }
+            Text(verbatim: words).font(.system(size: size, weight: .bold, design: skin.letters)).lineLimit(1)
         }
         .foregroundStyle(ink)
-        .padding(.leading, look.width > 70 ? 12 : 5)
+        .padding(.leading, room.lead)
         .padding(.trailing, 5)
         .padding(.bottom, skin.shapes.edge + (look.hasKeys ? KeyDotRow.lift(look.height) : 0))
         .frame(width: look.width, alignment: .leading)
         .allowsHitTesting(false)
+    }
+
+    /// The words come first: they are whole before the block keeps its distance from the edge, and the sign stands only beside
+    /// whole words. A lane has hundreds of blocks, so the length of the words is taken from their count.
+    nonisolated static func room(words: String, size: CGFloat, width: CGFloat) -> (lead: CGFloat, sign: Bool) {
+        let free = width - 5 - CGFloat(words.count) * size * 0.6
+        return (min(12, max(5, free)), free >= 12 + size + 7)
     }
 
     /// The part of the block's own shape that its face does not cover.

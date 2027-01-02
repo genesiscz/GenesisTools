@@ -33,6 +33,17 @@ public struct TimelinePlayhead<Beside: View>: View {
         self.beside = beside
     }
 
+    /// The times of the ruler fade out beside the plate: one that the plate cut in half read as another time.
+    private var ground: some View {
+        let soft = Gradient(stops: [.init(color: skin.colors.window.opacity(0), location: 0), .init(color: skin.colors.window, location: 0.6)])
+        return HStack(spacing: 0) {
+            LinearGradient(gradient: soft, startPoint: .leading, endPoint: .trailing).frame(width: 30)
+            skin.colors.window
+            LinearGradient(gradient: soft, startPoint: .trailing, endPoint: .leading).frame(width: 30)
+        }
+        .padding(.horizontal, -30)
+    }
+
     /// The left edge of the time plate: centred on the line, and not past what is seen beside either end of the recording.
     static func plateX(at x: CGFloat, scale: TimelineScale, durationUs: Int64, trailing: CGFloat) -> CGFloat {
         min(max(0, x - plate / 2), max(0, scale.x(durationUs) + trailing - plate))
@@ -51,6 +62,7 @@ public struct TimelinePlayhead<Beside: View>: View {
                 // The time stands on the line itself, so nobody has to look for it beside the keys.
                 Text(verbatim: skin.short(TimelineTime.clock(us, tenths: true))).font(.system(size: 13, weight: .heavy, design: skin.letters).monospacedDigit()).foregroundStyle(skin.colors.window)
                     .frame(width: Self.plate, height: 21).background(skin.colors.playhead, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background { ground }
                     .offset(x: Self.plateX(at: x, scale: scale, durationUs: durationUs, trailing: trailing), y: top - 32)
                     .allowsHitTesting(false).accessibilityHidden(true)
             } else {

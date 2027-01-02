@@ -92,6 +92,15 @@ final class EditingTimelineTests: XCTestCase {
         XCTAssertEqual(TransportScrubber.inside(5, durationUs: 0), 0)
     }
 
+    func testTheWordsOfABlockComeBeforeItsSign() {
+        let wide = LaneBlock.room(words: "Zoom 1.4×", size: 11, width: 120), tight = LaneBlock.room(words: "Zoom 1.4×", size: 11, width: 82)
+        XCTAssertEqual(wide.lead, 12)
+        XCTAssertTrue(wide.sign)
+        XCTAssertEqual(tight.lead, 12)
+        XCTAssertFalse(tight.sign, "the sign would cut the words")
+        XCTAssertEqual(LaneBlock.room(words: "A text over a cut", size: 11, width: 74).lead, 5, "no room, so the words begin at the edge")
+    }
+
     func testAnArrowKeyGoesOneStep() {
         XCTAssertEqual(EditorSlider.arrowStep(1, length: 100), 1)
         XCTAssertEqual(EditorSlider.arrowStep(nil, length: 100), 5)
