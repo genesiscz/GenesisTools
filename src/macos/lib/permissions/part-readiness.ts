@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { appStatus, buildApp } from "@app/macos/lib/permissions/app";
-import { isStagedPart, partForFace } from "@app/macos/lib/permissions/parts";
+import { formerPartOf, isStagedPart, partForFace } from "@app/macos/lib/permissions/parts";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { logger } from "@genesiscz/utils/logger";
 import { readStagingMarker } from "@genesiscz/utils/macos/native-inbox";
@@ -62,7 +62,7 @@ function faceSubject(face: string): { part: string; command: string } {
     return { part, command: toolCommand("macos", "permissions", "build", "--add-part", part) };
 }
 
-function notReadyReason(part: string, policy: FaceReadyPolicy, deps: FaceDeps): string | undefined {
+function notReadyReason(face: string, part: string, policy: FaceReadyPolicy, deps: FaceDeps): string | undefined {
     const status = deps.status();
 
     if (!status.built) {
@@ -73,7 +73,9 @@ function notReadyReason(part: string, policy: FaceReadyPolicy, deps: FaceDeps): 
         return "GenesisTools.app is older than its Swift sources";
     }
 
-    if (!status.parts.includes(part)) {
+    const former = formerPartOf(face);
+
+    if (!status.parts.includes(part) && !(former && status.parts.includes(former))) {
         return `GenesisTools.app was built without the ${part} part`;
     }
 
@@ -101,7 +103,7 @@ export function faceReadiness(face: string, policy: FaceReadyPolicy, deps: FaceD
         };
     }
 
-    const reason = notReadyReason(part, policy, deps);
+    const reason = notReadyReason(face, part, policy, deps);
 
     if (!reason) {
         return { ready: true, built: false };

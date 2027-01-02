@@ -33,6 +33,7 @@ let kitProducts: [Product] = [
     .library(name: "GenesisKitOverlay", targets: ["GenesisKitOverlay"]),
     .library(name: "GenesisKitCamera", targets: ["GenesisKitCamera"]),
     .library(name: "GenesisKitEditing", targets: ["GenesisKitEditing"]),
+    .library(name: "GenesisKitVideo", targets: ["GenesisKitVideo"]),
     .library(name: "GenesisKitPosture", targets: ["GenesisKitPosture"]),
     .library(name: "GenesisKitDisk", targets: ["GenesisKitDisk"]),
     // Test targets only: the one copy of the `tools` disk fixtures (KitFixture). The GenesisTools bun tests
@@ -71,6 +72,8 @@ let kitTargets: [Target] = [
     .target(name: "GenesisKitCamera", dependencies: ["GenesisKit"], path: "Sources/GenesisKitCamera"),
     // The blocks an editor of a movie is put together from: the recording editor and the clip editor link it.
     .target(name: "GenesisKitEditing", dependencies: ["GenesisKit"], path: "Sources/GenesisKitEditing"),
+    // The readers of a movie: faces, people, text, motion, sounds, voices and followed things, as numbers over time.
+    .target(name: "GenesisKitVideo", dependencies: ["GenesisKit"], path: "Sources/GenesisKitVideo"),
     .target(name: "GenesisKitPosture", dependencies: ["GenesisKit", "GenesisKitCamera"], path: "Sources/GenesisKitPosture"),
     .target(name: "GenesisKitDisk", dependencies: ["GenesisKit"], path: "Sources/GenesisKitDisk"),
     // Disk/: the frozen CLI contracts and real `tools` JSON output the disk decoders are tested against.
@@ -92,7 +95,7 @@ let kitTargets: [Target] = [
     .testTarget(
         name: "GenesisKitTests",
         dependencies: [
-            "GenesisKitBase", "GenesisKit", "GenesisKitCharts", "GenesisKitOverlay", "GenesisKitCamera", "GenesisKitEditing", "GenesisKitPosture",
+            "GenesisKitBase", "GenesisKit", "GenesisKitCharts", "GenesisKitOverlay", "GenesisKitCamera", "GenesisKitEditing", "GenesisKitVideo", "GenesisKitPosture",
             "GenesisKitDisk",
             "GenesisKitFixtures", "GenesisKitTestHooks", "GenesisKitTestSupport", "GenesisKitCatalog",
         ],

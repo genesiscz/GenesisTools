@@ -133,7 +133,7 @@ tools clips list
 
 The window and the scan are in staging, as Clicky and the widget: the app refuses them, and nothing builds the part `clips`,
 until the owner of a Mac turns the staged faces on (`bun scripts/native/staging.ts on`) and builds the part by its name
-(`tools macos permissions build --add-part clips`).
+(`tools macos permissions build --add-part clips`). That build also makes the part `sensors`, which holds the scan.
 
 ```bash
 tools clips open    # the Clips window of the installed GenesisTools.app; it starts the service it talks to
@@ -365,7 +365,7 @@ tools clips scan <clip> --matte                  # also cut the person out, for 
 ```
 
 The facts stand beside the movie as `<movie>.facts.json`. The picture and sound models are Apple's and run in
-GenesisTools.app (part `clips`: `tools macos permissions build --add-part clips`), one at a time. The first scan after
+GenesisTools.app (part `sensors`: `tools macos permissions build --add-part sensors`), one at a time. The first scan after
 an app build takes about a minute longer, because macOS prepares the text model. Later 30 s of video take 6 to 10 s.
 
 - A webcam window needs straight edges around a face. When the person fills the picture, or is cut out without a frame,

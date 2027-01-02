@@ -25,7 +25,7 @@ const lineSchema = z.discriminatedUnion("type", [
 
 const printLineSchema = z.object({ print: z.string().optional(), error: z.string().optional() });
 
-/** What the app reads of each frame (Sensors/Measure/PictureMeasures.swift). */
+/** What the app reads of each frame (GenesisKitVideo/Measure/PictureMeasures.swift). */
 export type PictureMeasureId = "face" | "hand" | "stir" | "words" | "zones" | "sheet";
 
 export interface NativeMeasureInput {

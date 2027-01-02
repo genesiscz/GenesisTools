@@ -1,0 +1,646 @@
+{
+    "depaulo-2003": {
+        "authors": "DePaulo, Lindsay, Malone, Muhlenbruck, Charlton, Cooper",
+        "year": 2003,
+        "title": "Cues to deception",
+        "url": "https://smg.media.mit.edu/library/DePauloEtAl.Cues%20to%20Deception.pdf",
+        "read": "part"
+    },
+    "svec-2018": {
+        "authors": "Švec, Granqvist",
+        "year": 2018,
+        "title": "Tutorial and guidelines on measurement of sound pressure level in voice and speech",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/29450495",
+        "read": "abstract"
+    },
+    "lu-2008": {
+        "authors": "Lu, Cooke",
+        "year": 2008,
+        "title": "Speech production modifications produced by competing talkers, babble and stationary noise",
+        "url": "https://laslab.org/wp-content/uploads/2021/09/speech_production_modifications_produced_by_competing_talkers_babble_and_stationary_noise.pdf",
+        "read": "part"
+    },
+    "sporer-2006": {
+        "authors": "Sporer, Schwandt",
+        "year": 2006,
+        "title": "Paraverbal indicators of deception: a meta-analytic synthesis",
+        "url": "https://www.researchgate.net/publication/229806802_Paraverbal_indicators_of_deception_A_meta-analytic_synthesis",
+        "read": "part"
+    },
+    "lacerda-2025": {
+        "authors": "de Lacerda Veiga et al.",
+        "year": 2025,
+        "title": "The fundamental frequency of voice as a potential stress biomarker",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12531429",
+        "read": "part"
+    },
+    "arantes-2017": {
+        "authors": "Arantes, Eriksson, Gutzeit",
+        "year": 2017,
+        "title": "Effect of language, speaking style and speaker on long-term F0 estimation",
+        "url": "https://www.isca-archive.org/interspeech_2017/arantes17_interspeech.pdf",
+        "read": "part"
+    },
+    "ritchart-2014": {
+        "authors": "Ritchart, Arvaniti",
+        "year": 2014,
+        "title": "The form and use of uptalk in Southern Californian English",
+        "url": "https://www.isca-archive.org/speechprosody_2014/ritchart14_speechprosody.pdf",
+        "read": "part"
+    },
+    "goberman-2011": {
+        "authors": "Goberman, Hughes, Haydock",
+        "year": 2011,
+        "title": "Acoustic characteristics of public speaking: anxiety and practice effects",
+        "url": "https://www.researchgate.net/publication/220120700_Acoustic_characteristics_of_public_speaking_Anxiety_and_practice_effects",
+        "read": "part"
+    },
+    "mann-2002": {
+        "authors": "Mann, Vrij, Bull",
+        "year": 2002,
+        "title": "Suspects, lies, and videotape",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/12061624",
+        "read": "abstract"
+    },
+    "berthold-1999": {
+        "authors": "Berthold, Jameson",
+        "year": 1999,
+        "title": "Interpreting symptoms of cognitive load in speech input",
+        "url": "https://media.contaction.li/homepage-2017/pdf/um99.berthold.pdf",
+        "read": "part"
+    },
+    "kendrick-2015": {
+        "authors": "Kendrick, Torreira",
+        "year": 2015,
+        "title": "The timing and construction of preference",
+        "url": "https://eprints.whiterose.ac.uk/id/eprint/116177/1/Kendrick_and_Torreira_2015_.pdf",
+        "read": "part"
+    },
+    "stivers-2009": {
+        "authors": "Stivers et al.",
+        "year": 2009,
+        "title": "Universals and cultural variation in turn-taking in conversation",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/19553212",
+        "read": "abstract"
+    },
+    "suchotzki-2017": {
+        "authors": "Suchotzki et al.",
+        "year": 2017,
+        "title": "Lying takes time: a meta-analysis on reaction time measures of deception",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/28182460",
+        "read": "abstract"
+    },
+    "arantes-lima-2017": {
+        "authors": "Arantes, Lima",
+        "year": 2017,
+        "title": "Towards a methodology to estimate minimum sample length for speaking rate",
+        "url": "https://revistas.gel.org.br/rg/article/view/1810",
+        "read": "abstract"
+    },
+    "yuan-2006": {
+        "authors": "Yuan, Liberman, Cieri",
+        "year": 2006,
+        "title": "Towards an integrated understanding of speaking rate in conversation",
+        "url": "https://www.isca-archive.org/interspeech_2006/yuan06_interspeech.pdf",
+        "read": "part"
+    },
+    "bortfeld-2001": {
+        "authors": "Bortfeld et al.",
+        "year": 2001,
+        "title": "Disfluency rates in conversation",
+        "url": "https://heatherbortfeld.com/wp-content/uploads/2016/09/bortfeld_etal_ls2001.pdf",
+        "read": "part"
+    },
+    "clark-2002": {
+        "authors": "Clark, Fox Tree",
+        "year": 2002,
+        "title": "Using uh and um in spontaneous speaking",
+        "url": "http://www.columbia.edu/~rmk7/HC/HC_Readings/Clark_Fox.pdf",
+        "read": "part"
+    },
+    "arciuli-2010": {
+        "authors": "Arciuli, Mallard, Villar",
+        "year": 2010,
+        "title": "Um, I can tell you're lying",
+        "url": "https://doi.org/10.1017/S0142716410000044",
+        "read": "abstract"
+    },
+    "vettin-2004": {
+        "authors": "Vettin, Todt",
+        "year": 2004,
+        "title": "Laughter in conversation: features of occurrence and acoustic structure",
+        "url": "https://link.springer.com/article/10.1023/B:JONB.0000023654.73558.72",
+        "read": "abstract"
+    },
+    "scherer-2003": {
+        "authors": "Scherer",
+        "year": 2003,
+        "title": "Vocal communication of emotion: a review of research paradigms",
+        "url": "http://www.cs.columbia.edu/~julia/papers/Scherer03.pdf",
+        "read": "part"
+    },
+    "juslin-2003": {
+        "authors": "Juslin, Laukka",
+        "year": 2003,
+        "title": "Communication of emotions in vocal expression and music performance",
+        "url": "https://www.researchgate.net/publication/10581244_Communication_of_Emotions_in_Vocal_Expression_and_Music_Performance_Different_Channels_Same_Code",
+        "read": "part"
+    },
+    "damphousse-2007": {
+        "authors": "Damphousse et al.",
+        "year": 2007,
+        "title": "Assessing the validity of voice stress analysis tools in a jail setting",
+        "url": "https://www.ojp.gov/pdffiles1/nij/grants/219031.pdf",
+        "read": "part"
+    },
+    "harnsberger-2009": {
+        "authors": "Harnsberger, Hollien et al.",
+        "year": 2009,
+        "title": "Stress and deception in speech: evaluating layered voice analysis",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/19432740",
+        "read": "abstract"
+    },
+    "eriksson-2007": {
+        "authors": "Eriksson, Lacerda",
+        "year": 2007,
+        "title": "Charlatanry in forensic speech science",
+        "url": "https://www.cs.columbia.edu/~julia/papers/eriksson&lacerda07.pdf",
+        "read": "part"
+    },
+    "caso-2019": {
+        "authors": "Caso, Palena, Vrij et al.",
+        "year": 2019,
+        "title": "Observers' performance with comparable truth or small talk baselines",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6762160",
+        "read": "abstract"
+    },
+    "witkower-2019": {
+        "authors": "Witkower, Tracy",
+        "year": 2019,
+        "title": "A facial-action imposter: how head tilt influences perceptions of dominance",
+        "url": "https://drjesstracy.com/wp-content/uploads/2025/08/witkowertracyinpresspsychsci.pdf",
+        "read": "part"
+    },
+    "hammadi-2022": {
+        "authors": "Hammadi, Grondin, Ferland, Lebel",
+        "year": 2022,
+        "title": "Evaluation of head pose estimation algorithms",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9502716",
+        "read": "part"
+    },
+    "munhall-2004": {
+        "authors": "Munhall, Jones, Callan, Kuratate, Vatikiotis-Bateson",
+        "year": 2004,
+        "title": "Visual prosody and speech intelligibility",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/14738521",
+        "read": "abstract"
+    },
+    "culemann-2026": {
+        "authors": "Culemann, Hooge, Niehorster, Heine, Nyström",
+        "year": 2026,
+        "title": "Blink parameters are confounded by vertical eye orientation",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13004733",
+        "read": "part"
+    },
+    "bentivoglio-1997": {
+        "authors": "Bentivoglio, Bressman, Cassetta, Carretta, Tonali, Albanese",
+        "year": 1997,
+        "title": "Analysis of blink rate patterns in normal subjects",
+        "url": "https://albertoalbanese.it/wp-content/uploads/2022/06/Bentivoglio-1997-Mov.-Disord.pdf",
+        "read": "part"
+    },
+    "brinke-2012": {
+        "authors": "ten Brinke, Porter",
+        "year": 2012,
+        "title": "Cry me a river: extremely high-stakes interpersonal deception",
+        "url": "https://www.humintell.com/wp-content/uploads/2022/04/Crymeariver20121.pdf",
+        "read": "part"
+    },
+    "leal-2008": {
+        "authors": "Leal, Vrij, Fisher, van Hooff",
+        "year": 2008,
+        "title": "The time of the crime: cognitively induced tonic arousal suppression when lying",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/18504035",
+        "read": "abstract"
+    },
+    "soukupova-2016": {
+        "authors": "Soukupova, Cech",
+        "year": 2016,
+        "title": "Real-time eye blink detection using facial landmarks (technical report)",
+        "url": "https://cmp.felk.cvut.cz/ftp/articles/cech/Soukupova-TR-2016-05.pdf",
+        "read": "part"
+    },
+    "navascuescornago-2026": {
+        "authors": "Navascues-Cornago, Maldonado-Codina, Morgan, Read",
+        "year": 2026,
+        "title": "Video frame rate influences the accuracy of blink dynamics measurement",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/41565104",
+        "read": "abstract"
+    },
+    "deception-team-2006": {
+        "authors": "The Global Deception Research Team",
+        "year": 2006,
+        "title": "A world of lies",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2957901",
+        "read": "abstract"
+    },
+    "dohertysneddon-2005": {
+        "authors": "Doherty-Sneddon, Phelps",
+        "year": 2005,
+        "title": "Gaze aversion: a response to cognitive or social difficulty?",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/16248336",
+        "read": "abstract"
+    },
+    "girard-2021": {
+        "authors": "Girard, Cohn, Yin, Morency",
+        "year": 2021,
+        "title": "Reconsidering the Duchenne smile: formalizing and testing hypotheses",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8317937",
+        "read": "part"
+    },
+    "girard-2019": {
+        "authors": "Girard, Shandar, Liu, Cohn, Yin, Morency",
+        "year": 2019,
+        "title": "Reconsidering the Duchenne smile: artifact of smile intensity?",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7193529",
+        "read": "part"
+    },
+    "krumhuber-2009": {
+        "authors": "Krumhuber, Manstead",
+        "year": 2009,
+        "title": "Can Duchenne smiles be feigned?",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/20001124",
+        "read": "abstract"
+    },
+    "brinke-2025": {
+        "authors": "ten Brinke, Sprigings, Brown, Kam, Delmas",
+        "year": 2025,
+        "title": "Behavioral detection of emotional, high-stakes deception: registered replication",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/40146559",
+        "read": "abstract"
+    },
+    "burgoon-2018": {
+        "authors": "Burgoon",
+        "year": 2018,
+        "title": "Microexpressions are not the best way to catch a liar",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6158306",
+        "read": "part"
+    },
+    "jordan-2019": {
+        "authors": "Jordan, Brimbal, Wallace, Kassin, Hartwig, Street",
+        "year": 2019,
+        "title": "A test of the micro-expressions training tool",
+        "url": "https://onlinelibrary.wiley.com/doi/10.1002/jip.1532",
+        "read": "abstract"
+    },
+    "duran-2021": {
+        "authors": "Durán, Fernández-Dols",
+        "year": 2021,
+        "title": "Do emotions result in their predicted facial expressions? A meta-analysis",
+        "url": "https://repositorio.uam.es/bitstreams/19b1cbc7-967c-4e9b-895e-176722d167ec/download",
+        "read": "part"
+    },
+    "barrett-2019": {
+        "authors": "Barrett, Adolphs, Marsella, Martinez, Pollak",
+        "year": 2019,
+        "title": "Emotional expressions reconsidered",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6640856",
+        "read": "part"
+    },
+    "cowen-2021": {
+        "authors": "Cowen, Keltner, Schroff, Jou, Adam, Prasad",
+        "year": 2021,
+        "title": "Sixteen facial expressions occur in similar contexts worldwide",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/33328631",
+        "read": "abstract"
+    },
+    "luke-2019": {
+        "authors": "Luke",
+        "year": 2019,
+        "title": "Lessons from Pinocchio: cues to deception may be highly exaggerated",
+        "url": "https://osf.io/preprints/osf/xt8fq_v1",
+        "read": "part"
+    },
+    "pang-2022": {
+        "authors": "Pang, Canarslan, Chu",
+        "year": 2022,
+        "title": "Individual differences in conversational self-touch frequency correlate with state anxiety",
+        "url": "https://d-nb.info/1263739326/34",
+        "read": "part"
+    },
+    "sporer-2007": {
+        "authors": "Sporer, Schwandt",
+        "year": 2007,
+        "title": "Moderators of nonverbal indicators of deception: a meta-analytic synthesis",
+        "url": "https://www.researchgate.net/publication/232579068_MODERATORS_OF_NONVERBAL_INDICATORS_OF_DECEPTION_A_Meta-Analytic_Synthesis",
+        "read": "part"
+    },
+    "vrij-2019": {
+        "authors": "Vrij, Hartwig, Granhag",
+        "year": 2019,
+        "title": "Reading lies: nonverbal communication and deception",
+        "url": "https://gwern.net/doc/psychology/2019-vrij.pdf",
+        "read": "part"
+    },
+    "korner-2022": {
+        "authors": "Körner, Röseler, Schütz, Bushman",
+        "year": 2022,
+        "title": "Dominance and prestige: meta-analysis of body position effects",
+        "url": "https://psycnet.apa.org/record/2022-61115-003",
+        "read": "abstract"
+    },
+    "gao-2013": {
+        "authors": "US Government Accountability Office",
+        "year": 2013,
+        "title": "GAO-14-159: TSA should limit future funding for behavior detection activities",
+        "url": "https://www.gao.gov/assets/gao-14-159.pdf",
+        "read": "part"
+    },
+    "gao-2017": {
+        "authors": "US Government Accountability Office",
+        "year": 2017,
+        "title": "GAO-17-608R: TSA does not have valid evidence for most behavioral indicators",
+        "url": "https://www.gao.gov/assets/gao-17-608r.pdf",
+        "read": "part"
+    },
+    "amado-2016": {
+        "authors": "Amado BG, Arce R, Fariña F, Vilariño M",
+        "year": 2016,
+        "title": "Criteria-Based Content Analysis reality criteria in adults: a meta-analytic review",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC6225082",
+        "read": "part"
+    },
+    "jagodzinski-2018": {
+        "authors": "Jagodzinski R",
+        "year": 2018,
+        "title": "A critical evaluation of the usefulness of criteria-based content analysis for judging the credibility of public appeals for missing persons",
+        "url": "https://knowledge.lancashire.ac.uk/id/eprint/23955/",
+        "read": "part"
+    },
+    "sporer-2025": {
+        "authors": "Sporer SL, Hauch V, Masip J, Martschuk N",
+        "year": 2025,
+        "title": "A meta-analysis of field studies on criteria-based content analysis",
+        "url": "https://psycnet.apa.org/fulltext/2026-45334-001.html",
+        "read": "part"
+    },
+    "vrij-2021": {
+        "authors": "Vrij A, Palena N, Leal S, Caso L",
+        "year": 2021,
+        "title": "Complications, common knowledge details, self-handicapping strategies and veracity: a meta-analysis",
+        "url": "https://journals.copmadrid.org/ejpalc/archivos/1889_1861_ejpalc_13_2_0055.pdf",
+        "read": "part"
+    },
+    "palena-2021": {
+        "authors": "Palena N, Caso L, Vrij A, Nahari G",
+        "year": 2021,
+        "title": "The verifiability approach: a meta-analysis",
+        "url": "https://pure.port.ac.uk/ws/portalfiles/portal/23375868/The_Verifiability_Approach_A_Meta_Analysis.pdf",
+        "read": "part"
+    },
+    "verschuere-2021": {
+        "authors": "Verschuere B, Schutte M, van Opzeeland S, Kool I",
+        "year": 2021,
+        "title": "The verifiability approach: a preregistered direct replication of the information protocol condition",
+        "url": "https://pure.uva.nl/ws/files/59017958/acp.3769.pdf",
+        "read": "part"
+    },
+    "vredeveldt-2026": {
+        "authors": "Vredeveldt A, Van Rosmalen EAJ, Wiechert S, Verschuere B",
+        "year": 2026,
+        "title": "What does consistency reveal about credibility? Four meta-analyses (preprint, not peer reviewed)",
+        "url": "https://osf.io/download/69d64a70fb6c4d4e56b285cc",
+        "read": "part"
+    },
+    "bull-2003": {
+        "authors": "Bull P",
+        "year": 2003,
+        "title": "Slippery politicians? (The Psychologist)",
+        "url": "https://www.shareradio.co.uk/media/9216/bps-slippery-politicians.pdf",
+        "read": "part"
+    },
+    "thomas-2024": {
+        "authors": "Thomas K et al.",
+        "year": 2024,
+        "title": "A dataset, taxonomy and baselines on response clarity classification",
+        "url": "https://arxiv.org/html/2409.13879",
+        "read": "part"
+    },
+    "rogers-2011": {
+        "authors": "Rogers T, Norton MI",
+        "year": 2011,
+        "title": "The artful dodger: answering the wrong question the right way",
+        "url": "https://www.hbs.edu/ris/Publication%20Files/rogers%20norton%20the%20artful%20dodger_521e3847-bb69-46a5-a29d-38cce5ef1ac4.pdf",
+        "read": "part"
+    },
+    "thomas-2026": {
+        "authors": "Thomas K et al.",
+        "year": 2026,
+        "title": "SemEval-2026 Task 6: CLARITY, unmasking political question evasions",
+        "url": "https://arxiv.org/html/2603.14027v2",
+        "read": "part"
+    },
+    "hauch-2015": {
+        "authors": "Hauch V, Blandón-Gitlin I, Masip J, Sporer SL",
+        "year": 2015,
+        "title": "Are computers effective lie detectors? A meta-analysis of linguistic cues to deception",
+        "url": "https://jlupub.ub.uni-giessen.de/bitstreams/bb35ff10-146c-4d06-bb68-4f39aced0faa/download",
+        "read": "part"
+    },
+    "taylor-2017": {
+        "authors": "Taylor PJ, Larner S, Conchie SM, Menacere T",
+        "year": 2017,
+        "title": "Culture moderates changes in linguistic self-presentation and detail provision when deceiving others",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5493910",
+        "read": "part"
+    },
+    "bogaard-2016": {
+        "authors": "Bogaard G, Meijer EH, Vrij A, Merckelbach H",
+        "year": 2016,
+        "title": "Scientific Content Analysis (SCAN) cannot distinguish between truthful and fabricated accounts of a negative event",
+        "url": "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2016.00243/full",
+        "read": "part"
+    },
+    "areh-2026": {
+        "authors": "Areh I et al.",
+        "year": 2026,
+        "title": "Inefficacy of the SCAN technique in discriminating between genuine and false statements",
+        "url": "https://link.springer.com/article/10.1007/s11896-026-09834-1",
+        "read": "part"
+    },
+    "oberlader-2021": {
+        "authors": "Oberlader VA, Quinten L, Banse R, Volbert R, Schmidt AF, Schönbrodt FD",
+        "year": 2021,
+        "title": "Validity of content-based techniques for credibility assessment, taking research bias into account",
+        "url": "https://doi.org/10.1002/acp.3776",
+        "read": "abstract"
+    },
+    "newman-2003": {
+        "authors": "Newman ML, Pennebaker JW, Berry DS, Richards JM",
+        "year": 2003,
+        "title": "Lying words: predicting deception from linguistic styles",
+        "url": "https://web.stanford.edu/class/linguist197a/Lying%20words%20predicting%20deception.pdf",
+        "read": "part"
+    },
+    "loconte-2026": {
+        "authors": "Loconte R, Festor J, Fatjanova Z, Bolkvadze M, Kleinberg B",
+        "year": 2026,
+        "title": "A persistent accuracy ceiling in automated verbal deception detection (preprint)",
+        "url": "https://arxiv.org/pdf/2610.12118",
+        "read": "part"
+    },
+    "loconte-2023": {
+        "authors": "Loconte R, Russo R, Capuozzo P, Pietrini P, Sartori G",
+        "year": 2023,
+        "title": "Verbal lie detection using large language models",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10739834",
+        "read": "part"
+    },
+    "velutharambath-2026": {
+        "authors": "Velutharambath A, Sassenberg K, Klinger R",
+        "year": 2026,
+        "title": "What if deception cannot be detected? A cross-linguistic study on the limits of deception detection from text",
+        "url": "https://arxiv.org/pdf/2505.13147",
+        "read": "part"
+    },
+    "nist-handbook-2012": {
+        "authors": "NIST/SEMATECH",
+        "year": 2012,
+        "title": "e-Handbook of Statistical Methods, detection of outliers",
+        "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda35h.htm",
+        "read": "part"
+    },
+    "bond-2006": {
+        "authors": "Bond, DePaulo",
+        "year": 2006,
+        "title": "Accuracy of deception judgments",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/16859438",
+        "read": "abstract"
+    },
+    "bond-2008": {
+        "authors": "Bond, DePaulo",
+        "year": 2008,
+        "title": "Individual differences in judging deception: accuracy and bias",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/18605814",
+        "read": "abstract"
+    },
+    "hartwig-2011": {
+        "authors": "Hartwig, Bond",
+        "year": 2011,
+        "title": "Why do lie-catchers fail? A lens model meta-analysis",
+        "url": "https://doi.org/10.1037/a0023589",
+        "read": "abstract"
+    },
+    "aamodt-2006": {
+        "authors": "Aamodt, Custer",
+        "year": 2006,
+        "title": "Who can best catch a liar?",
+        "url": "https://maamodt.asp.radford.edu/Research%20-%20Forensic/Forensic%20Examiner%20(2006)%20-%20Deception.pdf",
+        "read": "part"
+    },
+    "meissner-2002": {
+        "authors": "Meissner, Kassin",
+        "year": 2002,
+        "title": "\"He's guilty!\": investigator bias in judgments of truth and deception",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/12412493",
+        "read": "abstract"
+    },
+    "kassin-2003": {
+        "authors": "Kassin, Goldstein, Savitsky",
+        "year": 2003,
+        "title": "Behavioral confirmation in the interrogation room",
+        "url": "https://www.ojp.gov/ncjrs/virtual-library/abstracts/behavioral-confirmation-interrogation-room-dangers-presuming-guilt",
+        "read": "abstract"
+    },
+    "franz-2015": {
+        "authors": "Franz, von Luxburg",
+        "year": 2015,
+        "title": "No evidence for unconscious lie detection",
+        "url": "https://tml-tuebingen.de/team/luxburg/publications/FranzLuxburg2015.pdf",
+        "read": "part"
+    },
+    "mehrabian-site": {
+        "authors": "Mehrabian",
+        "year": 2016,
+        "title": "\"Silent Messages\": description and ordering information",
+        "url": "http://www.kaaj.com/psych/smorder.html",
+        "read": "part"
+    },
+    "wiseman-2012": {
+        "authors": "Wiseman, Watt, ten Brinke, Porter, Couper, Rankin",
+        "year": 2012,
+        "title": "The eyes don't have it: lie detection and neuro-linguistic programming",
+        "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0040259",
+        "read": "part"
+    },
+    "nrc-2003": {
+        "authors": "National Research Council",
+        "year": 2003,
+        "title": "The polygraph and lie detection",
+        "url": "https://www.nationalacademies.org/read/10420/chapter/10",
+        "read": "part"
+    },
+    "nrc-2003-ch5": {
+        "authors": "National Research Council",
+        "year": 2003,
+        "title": "The polygraph and lie detection, chapter 5",
+        "url": "https://www.nationalacademies.org/read/10420/chapter/7",
+        "read": "part"
+    },
+    "levine-2010": {
+        "authors": "Levine, Serota, Shulman",
+        "year": 2010,
+        "title": "The impact of Lie to Me on viewers' actual ability to detect deception",
+        "url": "https://journals.sagepub.com/doi/10.1177/0093650210362686",
+        "read": "abstract"
+    },
+    "dupre-2020": {
+        "authors": "Dupré, Krumhuber, Küster, McKeown",
+        "year": 2020,
+        "title": "A performance comparison of eight commercial classifiers for facial affect recognition",
+        "url": "https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0231968",
+        "read": "part"
+    },
+    "eu-ai-act-2024": {
+        "authors": "European Union",
+        "year": 2024,
+        "title": "Regulation (EU) 2024/1689 (AI Act)",
+        "url": "https://eur-lex.europa.eu/eli/reg/2024/1689/oj",
+        "read": "part"
+    },
+    "guo-2024": {
+        "authors": "Guo et al.",
+        "year": 2024,
+        "title": "Benchmarking cross-domain audio-visual deception detection",
+        "url": "https://arxiv.org/html/2405.06995",
+        "read": "part"
+    },
+    "constancio-2023": {
+        "authors": "Constancio et al.",
+        "year": 2023,
+        "title": "Deception detection with machine learning: a systematic review",
+        "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9910662",
+        "read": "part"
+    },
+    "sanchezmonedero-2020": {
+        "authors": "Sánchez-Monedero, Dencik",
+        "year": 2020,
+        "title": "The politics of deceptive borders: iBorderCtrl",
+        "url": "https://arxiv.org/pdf/1911.09156",
+        "read": "part"
+    },
+    "nist-2022": {
+        "authors": "NIST",
+        "year": 2022,
+        "title": "CODATA value: standard acceleration of gravity",
+        "url": "https://physics.nist.gov/cgi-bin/cuu/Value?gn",
+        "read": "full"
+    },
+    "nasa-moon": {
+        "authors": "NASA Space Science Data Coordinated Archive",
+        "year": 2024,
+        "title": "Moon Fact Sheet",
+        "url": "https://nssdc.gsfc.nasa.gov/planetary/factsheet/moonfact.html",
+        "read": "part"
+    }
+}

@@ -21,7 +21,7 @@ const { log } = logger.scoped("clips-scan");
 
 const FACE = "--clips-scan";
 
-/** The sensors of the app's face `--clips-scan` (Sources/Parts/Clips), by the name its `--sensors` takes. */
+/** The sensors of the app's face `--clips-scan` (the library GenesisKitVideo), by the name its `--sensors` takes. */
 export const NATIVE_SENSORS = [
     "webcam",
     "head",
@@ -165,7 +165,7 @@ export function requireScanner(): string {
     const launcher = genesisAppLauncherPath();
 
     if (!readiness.ready) {
-        throw new Error(`The scan needs GenesisTools.app with the clips part: ${readiness.sentence}`);
+        throw new Error(`The scan needs GenesisTools.app with the sensors part: ${readiness.sentence}`);
     }
 
     if (!existsSync(launcher)) {

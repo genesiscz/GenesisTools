@@ -37,8 +37,11 @@ let allParts: [AppPart] = [
     AppPart(id: "recorder", target: "GenesisToolsRecorder", path: "Sources/Parts/Recorder", requires: ["features"],
             kits: ["GenesisKitCamera", "GenesisKitEditing"]),
     AppPart(id: "meetings", target: "GenesisToolsMeetings", path: "Sources/Parts/Meetings", requires: ["features"]),
-    // The Clips window (`--clips`) and the clips' sensors (`--clips-scan`).
-    AppPart(id: "clips", target: "GenesisToolsClips", path: "Sources/Parts/Clips", kits: ["GenesisKitEditing"]),
+    // The doors to the readers of a movie (`--clips-scan`, `--sense`), which are the kit's GenesisKitVideo: each is a
+    // process of its own, so a model that hangs or crashes takes no window with it.
+    AppPart(id: "sensors", target: "GenesisToolsSensors", path: "Sources/Parts/Sensors", kits: ["GenesisKitVideo"]),
+    // The Clips window (`--clips`).
+    AppPart(id: "clips", target: "GenesisToolsClips", path: "Sources/Parts/Clips", requires: ["sensors"], kits: ["GenesisKitEditing"]),
     // The Voices window (`--voices`): voices that are learned from a recording, for `tools say` and for Clips.
     AppPart(id: "voices", target: "GenesisToolsVoices", path: "Sources/Parts/Voices"),
 ]

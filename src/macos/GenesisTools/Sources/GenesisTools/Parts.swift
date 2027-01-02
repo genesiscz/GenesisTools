@@ -14,7 +14,7 @@ import GenesisToolsHub
 
 @objc(GenesisKitHostAdapter)
 final class GenesisKitHostAdapter: HubKitAdapter {}
-#elseif GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS || GENESIS_PART_VOICES
+#elseif GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS || GENESIS_PART_VOICES || GENESIS_PART_SENSORS
 import GenesisKit
 
 @objc(GenesisKitHostAdapter)
@@ -48,6 +48,10 @@ import GenesisToolsRecorder
 import GenesisToolsMeetings
 #endif
 
+#if GENESIS_PART_SENSORS
+import GenesisToolsSensors
+#endif
+
 #if GENESIS_PART_CLIPS
 import GenesisToolsClips
 #endif
@@ -57,7 +61,7 @@ import GenesisToolsVoices
 #endif
 
 func registerLinkedParts() {
-    #if GENESIS_PART_HUB || GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS || GENESIS_PART_VOICES
+    #if GENESIS_PART_HUB || GENESIS_PART_FEATURES || GENESIS_PART_WIDGET || GENESIS_PART_CLICKY || GENESIS_PART_MARKDOWN || GENESIS_PART_RECORDER || GENESIS_PART_MEETINGS || GENESIS_PART_CLIPS || GENESIS_PART_VOICES || GENESIS_PART_SENSORS
     FailureCapture.enable()
     #endif
     #if GENESIS_PART_FEATURES
@@ -89,8 +93,11 @@ func registerLinkedParts() {
     #if GENESIS_PART_MEETINGS
     AppParts.register(part: "meetings", faces: ["--meetings": runMeetings])
     #endif
+    #if GENESIS_PART_SENSORS
+    AppParts.register(part: "sensors", faces: ["--clips-scan": runClipsScan, "--sense": runSense])
+    #endif
     #if GENESIS_PART_CLIPS
-    AppParts.register(part: "clips", faces: ["--clips": runClipsWindow, "--clips-scan": runClipsScan])
+    AppParts.register(part: "clips", faces: ["--clips": runClipsWindow])
     #endif
     #if GENESIS_PART_VOICES
     AppParts.register(part: "voices", faces: ["--voices": runVoicesWindow, "--speak-file": runSpeakFile])

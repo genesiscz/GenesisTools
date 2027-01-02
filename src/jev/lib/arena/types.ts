@@ -1,3 +1,5 @@
+export { seededRandom } from "@genesiscz/utils/stats/random";
+
 export const ARENA_MODES = ["human", "malecns", "jev", "hybrid"] as const;
 export type ArenaMode = (typeof ARENA_MODES)[number];
 export const ARENA_ACTIONS = ["forage", "left", "right", "dash", "wait"] as const;
@@ -64,11 +66,4 @@ export function needsCircuit(mode: ArenaMode): boolean {
 }
 export function needsJev(mode: ArenaMode): boolean {
     return mode === "jev" || mode === "hybrid";
-}
-export function seededRandom(seed: number): () => number {
-    let value = seed >>> 0;
-    return () => {
-        value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
-        return value / 4294967296;
-    };
 }
