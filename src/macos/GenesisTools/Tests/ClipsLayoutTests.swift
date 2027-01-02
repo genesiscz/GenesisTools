@@ -46,6 +46,20 @@ final class ClipsLayoutTests: ClipsWindowCase {
         XCTAssertEqual(model.undoTitle, "Undo Face Larger")
     }
 
+    /// "Face below" chosen for a scene: the value of the clip still says that the face stands above, and the frame said "Game"
+    /// over the face.
+    func testTheHandsFollowAFaceBelowThatOnlyItsSceneHas() async throws {
+        let model = try await openLayouts()
+        try await until("the playhead") { model.player.second > 12 }
+        model.choose(layout: try layout("camera-below", model))
+        await model.changing?.value
+        let layout = try XCTUnwrap(model.layoutInHand), parts = try XCTUnwrap(model.partsInHand(of: layout))
+        let game = try XCTUnwrap(model.layoutShown?.parts.first { $0.id == "game" && !$0.soft })
+        XCTAssertTrue(model.isSwapped(layout), "the game stands above")
+        XCTAssertEqual(parts.seam, game.canvas.height, accuracy: 1e-9)
+        XCTAssertEqual(parts.above, game.source)
+    }
+
     func testADragInTheGameGoesToTheFrameThatAPersonDrewThere() async throws {
         let backend = try fixture()
         let model = try await openWindow(backend, clip: "the-bridge")
