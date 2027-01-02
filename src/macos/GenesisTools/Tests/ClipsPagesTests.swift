@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import XCTest
 @testable import GenesisToolsClips
 @testable import GenesisToolsHost
@@ -51,15 +52,22 @@ final class ClipsPagesTests: ClipsWindowCase {
         // A movie that cannot be read would take both away again.
         let movie = try movieFolder().appendingPathComponent("result.mp4")
         try await writeMovie(movie, seconds: 2)
+        let other = movie.deletingLastPathComponent().appendingPathComponent("without.mp4")
+        try await writeMovie(other, seconds: 2)
         backend.result = movie.path
+        backend.resultWithout = other.path
         let model = try await openWindow(backend, clip: "the-bridge")
         model.pick(proposal: "p3")
         try await until("both movies") { model.preview.canSwitch }
+        func onScreen() -> String? { (model.player.av.currentItem?.asset as? AVURLAsset)?.url.lastPathComponent }
         XCTAssertEqual(model.preview.side, .with)
+        XCTAssertEqual(onScreen(), "result.mp4")
         XCTAssertTrue(ClipsKey.compare.run(on: model))
         XCTAssertEqual(model.preview.side, .without)
+        XCTAssertEqual(onScreen(), "without.mp4")
         model.preview.flip()
         XCTAssertEqual(model.preview.side, .with)
+        XCTAssertEqual(onScreen(), "result.mp4")
         XCTAssertEqual(ClipsKey.of(keyCode: 11, characters: "b", modifiers: []), .compare)
     }
 

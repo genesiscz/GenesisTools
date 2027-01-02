@@ -17,10 +17,7 @@ struct MomentList: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.momentList")
-        let moments = shell.walkRows.compactMap { item -> ClipsActivity.Spike? in
-            if case .moment(let moment) = item.thing { return moment }
-            return nil
-        }
+        let moments = listed
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 ChoiceBar(name: "Which moments", choices: MomentChoice.Show.allCases.map { .init($0, $0.title) }, chosen: model.choice.show) { model.choice.show = $0 }
@@ -54,6 +51,17 @@ struct MomentList: View {
         .accessibilityLabel("The moments")
     }
 
+    /// "All" has the skipped ones too, in the same order as the others.
+    private var listed: [ClipsActivity.Spike] {
+        let walked = shell.walkRows
+        let moments = (walked + shell.skipped.filter { skipped in !walked.contains { $0.id == skipped.id } }).compactMap { item -> ClipsActivity.Spike? in
+            if case .moment(let moment) = item.thing { return moment }
+            return nil
+        }
+        if model.choice.order == .best { return moments.sorted { MomentChoice.isBetter($0, than: $1) } }
+        return moments.sorted { ($0.fromSec, $0.id) < ($1.fromSec, $1.id) }
+    }
+
     private func chip(_ moment: ClipsActivity.Spike) -> some View {
         let isFront = model.moment == moment.id
         // lint-rules-ignore: short list (the same moments)
@@ -69,10 +77,23 @@ struct MomentList: View {
             .frame(height: 31)
             .background(skin(.field), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay { if isFront { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(skin(.text), lineWidth: 2) } }
+            .modifier(PointedChip())
             .contentShape(Rectangle())
         }
         .buttonStyle(CardPress())
         .accessibilityAddTraits(isFront ? .isSelected : [])
         .id(moment.id)
+    }
+}
+
+/// A chip is a little brighter under the pointer.
+private struct PointedChip: ViewModifier {
+    @Environment(\.clipsSkin) private var skin
+    @State private var isPointed = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(skin(.text).opacity(isPointed ? 0.07 : 0)).allowsHitTesting(false))
+            .onHover { isPointed = $0 }
     }
 }

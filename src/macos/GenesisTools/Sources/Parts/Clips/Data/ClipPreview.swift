@@ -32,8 +32,10 @@ final class ClipPreview {
     /// The edit as it is, beside the one with the idea.
     private(set) var without: Shown?
     /// Both movies are loaded, so B and the keys switch between them.
-    var canSwitch: Bool { compares && isResult && shown?.reference != nil && player.hasTwin }
+    var canSwitch: Bool { compares && player.desk == nil && isResult && shown?.reference != nil && player.hasTwin }
     @ObservationIgnored private var withoutJob: String?
+    /// Why there is no picture without the idea, so that the missing keys have a reason on screen.
+    private(set) var withoutFailure: ClipsFailure?
 
     /// Which picture the person wants.
     var picture = Picture.result {
@@ -130,6 +132,7 @@ final class ClipPreview {
         if let withoutJob { Task { [backend] in _ = try? await backend.call(ClipsAPI.CancelJob.self, .init(jobId: withoutJob)) } }
         withoutJob = nil
         without = nil
+        withoutFailure = nil
         // The movie with the idea goes back on screen before the other one is let go.
         if side == .without, player.hasTwin { player.swapTwin() }
         side = .with
@@ -139,6 +142,7 @@ final class ClipPreview {
     /// The same preview call without a proposal is the edit as it is.
     private func loadWithout(_ asked: Int) async {
         guard asked == turn, let clip, compares else { return }
+        withoutFailure = nil
         do {
             let answer = try await backend.call(ClipsAPI.Preview.self, .init(clipId: clip, proposalId: nil))
             guard asked == turn else { return }
@@ -149,11 +153,18 @@ final class ClipPreview {
             } else if let started = answer.job {
                 withoutJob = started.id
                 if let early, early.id == started.id { heard(early) }
+            } else {
+                failWithout(ClipsFailure(sentence: "The picture without the idea could not be drawn.", detail: "The service answered with no movie and no job."))
             }
         } catch {
             guard asked == turn else { return }
-            HubPerf.log("clips: no picture without the idea: \(ClipsService.failure(error, of: "clip.preview").sentence)")
+            failWithout(ClipsService.failure(error, of: "clip.preview"))
         }
+    }
+
+    private func failWithout(_ failure: ClipsFailure) {
+        HubPerf.log("clips: no picture without the idea: \(failure.sentence) \(failure.detail)")
+        withoutFailure = failure
     }
 
     private func attachWithout() {
@@ -190,6 +201,8 @@ final class ClipPreview {
             if job.state == .done {
                 let asked = turn
                 Task { await loadWithout(asked) }
+            } else {
+                failWithout(ClipsFailure(sentence: "The picture without the idea could not be drawn.", detail: job.message ?? "The job was \(job.state.rawValue)."))
             }
             return
         }

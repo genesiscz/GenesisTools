@@ -206,6 +206,11 @@ final class ClipsPlayer {
         watch()
         if let item = av.currentItem {
             follow(item)
+            // The watch says nothing of a failure that happened while the movie was hidden.
+            if item.status == .failed {
+                itemChanged(item, .failed, item.error?.localizedDescription)
+                return
+            }
             status = item.status == .readyToPlay ? .ready : .loading
         }
         second = now

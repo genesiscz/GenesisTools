@@ -89,10 +89,23 @@ struct ClipsDanger: Decodable, Equatable {
             }
         }
 
+        /// In the clip's own movie, which the ways out edit.
         let atSec: Double
         /// The word as a page may show it.
         let masked: String
         let `where`: Place
+        /// Where "play it" goes. A card names the second of its preview, and nil when it knows none.
+        let playSec: Double?
+
+        private enum CodingKeys: String, CodingKey { case atSec, masked, `where`, playSec }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            atSec = try values.decode(Double.self, forKey: .atSec)
+            masked = try values.decode(String.self, forKey: .masked)
+            `where` = try values.decode(Place.self, forKey: .`where`)
+            playSec = values.contains(.playSec) ? try values.decodeIfPresent(Double.self, forKey: .playSec) : atSec
+        }
     }
 
     let level: Level
