@@ -123,7 +123,8 @@ export function readsForLong(method: string, params: unknown): boolean {
     return Array.isArray(ops) && ops.some((op) => readsRecording(op?.op));
 }
 const libraryTable = { methods: moviesApi.methods.filter((method) => ["list", "search"].includes(method.name)) };
-const recordingParams = z.object({ recording: z.string().min(1) }).passthrough();
+/** `holder`: the editor window that calls, so it knows its own change again. */
+const recordingParams = z.object({ recording: z.string().min(1), holder: z.string().optional() }).passthrough();
 
 function byOf(connection: Connection): string {
     return connection.state.role === "host" ? "editor" : "agent";
@@ -577,10 +578,11 @@ export async function startRecorderService(options: RecorderServiceOptions = {})
         }
 
         if (movies.has(method)) {
-            const { recording, ...rest } = recordingParams.parse(params ?? {});
+            const { recording, holder, ...rest } = recordingParams.parse(params ?? {});
             // A REPL method reads the edit file: an open session's changes not saved yet reach it first.
             openSessionOf(recording)?.flush();
-            return movies.call(method, rest, { recording });
+            const call = () => movies.call(method, rest, { recording });
+            return holder ? withRequest({ writer: writerOf(connection, holder) }, call) : call();
         }
 
         if (library.has(method)) {

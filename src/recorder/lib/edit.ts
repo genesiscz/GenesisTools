@@ -95,7 +95,7 @@ import {
     recordedMarkersOf,
 } from "./moments";
 import { PROXY_FILE, proxyAudioInputPaths, proxySoundSources } from "./proxy";
-import { requestSignal, throwIfRequestCancelled } from "./request-context";
+import { requestSignal, requestWriter, throwIfRequestCancelled } from "./request-context";
 import { hostExport } from "./service-client";
 
 const { log } = logger.scoped("recorder-edit");
@@ -518,7 +518,7 @@ export async function editProject(
     const { baseRevision } = options;
 
     if (owned) {
-        const answer = await owned.apply(ops, { by: "agent", ...options });
+        const answer = await owned.apply(ops, { ...requestWriter(), ...options });
         owned.flush();
         return { path, fresh: false, ...answer };
     }

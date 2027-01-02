@@ -2242,6 +2242,30 @@ describe("the window's REPL methods on the service", () => {
         expect(readProject(path).audio.volume).toBe(0.3);
     });
 
+    // Regression test: "Replace all" in the window came back as an agent's change, with a card about it.
+    test("a movie method that a window calls makes that window's change, and an agent's one stays an agent's", async () => {
+        const { service } = await serviceFixture({ saveDelayMs: 10_000 });
+        const path = editFixture("rs-writer-");
+        const window = await connect(service.entry);
+        const heard: RpcNotification[] = [];
+        window.onNotification((notification) => heard.push(notification));
+        await window.call<unknown>("hello", hello("host"));
+        await window.call<unknown>("session.open", { path, holder: "window-1" });
+        await window.call<unknown>("subscribe", { events: ["project.changed"] });
+        await window.call<unknown>("movie.marker", { recording: path, holder: "window-1", at: 2, label: "Mine" });
+        const agent = await connect(service.entry);
+        await agent.call<unknown>("hello", hello("client"));
+        await agent.call<unknown>("movie.marker", { recording: path, at: 3, label: "Its own" });
+        await waitUntil("both changes", () => heard.length === 2, 1_000);
+
+        expect(
+            heard.map(({ params }) => [Reflect.get(Object(params), "by"), Reflect.get(Object(params), "holder")])
+        ).toEqual([
+            ["editor", "window-1"],
+            ["agent", undefined],
+        ]);
+    });
+
     // H1-112: zod drops an unknown key from a plain object, so fix({ dryRun: true }) ran the fix and saved an undo step.
     test("a movie method refuses a key it does not take instead of running without it", async () => {
         const { service } = await serviceFixture();

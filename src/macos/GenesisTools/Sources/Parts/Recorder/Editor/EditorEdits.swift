@@ -489,16 +489,17 @@ extension EditorModel {
         ownOpsRunning += 1
         let target = recording ?? store.url.path
         if session.isOnline, session.offers("movie.\(name)") {
-            session.call("movie.\(name)", params.merging(["recording": target]) { $1 }, timeout: timeout) { [weak self] result in
+            session.call("movie.\(name)", params.merging(["recording": target, "holder": session.holder]) { $1 }, timeout: timeout) { [weak self] result in
                 guard let self else { return }
                 defer { self.ownOpsRunning -= 1 }
+                // The method changed the edit through the service, and a failed one maybe a part of it: the window takes it
+                // here, because the news of a change with its own holder is no news.
+                self.session.refetch { [weak self] next in
+                    guard let self, next != self.project else { return }
+                    self.took(next, before: self.project)
+                }
                 switch result {
                 case let .success(value):
-                    // The method changed the edit through the service: take it as this window's own change.
-                    self.session.refetch { [weak self] next in
-                        guard let self else { return }
-                        if next != self.project { self.took(next, before: self.project) }
-                    }
                     done(.success(value), "")
                 case let .failure(error): done(.failure(ApplyFailure(reason: EditorSession.reason(error))), "")
                 }
