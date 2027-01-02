@@ -139,22 +139,25 @@ export class AIZyphraTextToSpeechProvider implements AITextToSpeechProvider {
     }
 
     private async synthesizeOnce(text: string, options?: TTSOptions): Promise<TTSResult> {
+        const signal = AbortSignal.timeout(SPEECH_TIMEOUT_MS);
         const response = await this.site.fetch("/audio/speech", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(SPEECH_TIMEOUT_MS),
+            signal,
             body: SafeJSON.stringify({
                 model: this.modelId,
                 input: text,
                 // Without a voice the model speaks with its own.
                 ...(options?.voice ? { voice: options.voice } : {}),
                 response_format: "wav",
-                text_norm: textNormOf(options?.language),
+                text_norm: options?.textNormalization === false ? null : textNormOf(options?.language),
             }),
         });
 
         if (!response.ok) {
             const said = await logRefusal(response, ZYPHRA_PROVIDER_ID, "no sound was made");
+            // The time can also run out while the refusal is read, and then the request counts as one whose time ran out.
+            signal.throwIfAborted();
             throw speechRefused(refusalSentence(response.status, said), response);
         }
 
