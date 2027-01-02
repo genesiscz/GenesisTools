@@ -37,6 +37,7 @@ import {
     type Opening,
     openAnalysis,
     openQuestionSchema,
+    SENSOR_IDS,
     saveAnalysis,
     saveNotes,
     watchSchema,
@@ -52,8 +53,6 @@ import {
     talkOf,
     wordsOrWhy,
 } from "./talk";
-
-const SENSOR_IDS = ["voice", "face", "points", "words", "turns", "heard"] as const;
 
 const READER_FAIRNESS_IDS = Object.entries(FAIRNESS).flatMap(([id, { by }]) => (by === "reader" ? [id] : [])) as [
     ReaderFairnessId,
@@ -828,7 +827,7 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
         // What the run heard can answer a question too, such as laughter under the speech.
         return {
             ...said(analysis),
-            speakers: fairnessTable(analysis, await measuredTalk(analysis, { signal }), speaker),
+            speakers: fairnessTable(analysis, measuredTalk(analysis), speaker),
         };
     },
 
@@ -851,7 +850,7 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
 
     readout_meter: async ({ target: of, moment: only }) => {
         const analysis = existing(of);
-        const metered = await metersOfAnalysis(analysis);
+        const metered = metersOfAnalysis(analysis);
         const { truths } = loadNotes(analysis.id);
         const wanted = metered.filter(({ moment }) => only === undefined || moment.id === only);
 
@@ -876,10 +875,10 @@ export const measureHandlers: RpcHandlers<{ methods: typeof MEASURE_METHODS }, M
                 throw new Error("A known truth needs the analysis, --moment, --says and --source");
             }
 
-            await saveTruth(existing(of), { moment, truth: says, source });
+            saveTruth(existing(of), { moment, truth: says, source });
         }
 
-        return { ...(await testedMeter()), needs: { ...LEAST_KNOWN } };
+        return { ...testedMeter(), needs: { ...LEAST_KNOWN } };
     },
 
     readout_judge: async ({ target: of, to, moments }, { signal }) => {

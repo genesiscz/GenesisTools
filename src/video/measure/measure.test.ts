@@ -24,6 +24,7 @@ import {
     type Analysis,
     analysisDir,
     listAnalyses,
+    loadAnalysis,
     loadNotes,
     loadPass,
     loadSaved,
@@ -488,13 +489,40 @@ describe("talk about a video", () => {
             read: ({ pitch }) => ({ found: [], windows: pitch.values.length }),
         });
         await analyse(analysis, { sensors, detectors: [readsBoth], look });
-        const { lanes, moments } = await viewOf(analysis, { sensors });
+        const { lanes, moments } = viewOf(analysis, { sensors });
         const said = SafeJSON.stringify(moments);
 
         expect(lanes.map(({ title }) => title)).toEqual(["Level of the sound", "Pitch, speaker A", "Pitch, speaker B"]);
         expect(moments).toHaveLength(2);
         expect(said).not.toContain("the pitch was not read");
         expect(said.includes("laughter is heard in")).toBe(laugh === 1);
+    });
+
+    test("the values keep their moments and curves when the file, its place or the number of people changes", async () => {
+        const { analysis } = await interview("stays.mp4");
+        const clock = { kind: "steps", fromSec: 0, stepSec: 0.5, count: 120, windowSec: 0.5 } as const;
+        const values = new Float64Array(clock.count).fill(1);
+        const pass = (name: Channel["name"]): Channel => ({ ...pitch, name, clock, values });
+        const sensors = interviewSensors({ voice: [pass("voice.pitch"), pass("sound.level")] });
+        const options = { sensors, detectors: [reads], look };
+        await analyse(analysis, options);
+        const shownNow = () => {
+            const { lanes, moments, movie } = viewOf(loadAnalysis(analysis.id) ?? analysis, { sensors });
+            return { state: movie.state, lanes: lanes.length, moments: moments.length };
+        };
+        const before = shownNow();
+        expect(before).toEqual({ state: "there", lanes: 3, moments: 2 });
+
+        rmSync(analysis.movie.path);
+        expect(shownNow()).toEqual({ ...before, state: "gone" });
+
+        writeFileSync(analysis.movie.path, "another cut of it");
+        // Opening it by its path, as a drop on the window does, does not make old values new.
+        await opened(analysis.movie.path, { speakers: 3 });
+        expect(shownNow()).toEqual({ ...before, state: "changed" });
+
+        await analyse(loadAnalysis(analysis.id) ?? analysis, options);
+        expect(shownNow()).toEqual(before);
     });
 
     test("a model picks from our lists only, and what nobody said is dropped and counted", async () => {

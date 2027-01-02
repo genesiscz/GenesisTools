@@ -23,7 +23,7 @@ import {
     type Question,
     saveNotes,
 } from "./store";
-import { measuredTalk, type Talk, talkOf } from "./talk";
+import { measuredTalk, type Talk } from "./talk";
 
 export interface Metered {
     moment: Moment;
@@ -84,7 +84,7 @@ function metersWith(analysis: Analysis, talk: Talk, tested: Tested): Metered[] {
 const pointOf = (meter: Meter): number | null => (meter.state === "leans" ? meter.value : null);
 
 /** The meter of every analysis with known truths, against these truths. */
-export async function testedMeter(analyses: readonly Analysis[] = listAnalyses()): Promise<Tested> {
+export function testedMeter(analyses: readonly Analysis[] = listAnalyses()): Tested {
     const known: Known[] = [];
 
     for (const analysis of analyses) {
@@ -94,7 +94,7 @@ export async function testedMeter(analyses: readonly Analysis[] = listAnalyses()
             continue;
         }
 
-        const metered = metersWith(analysis, await measuredTalk(analysis), NOT_TESTED);
+        const metered = metersWith(analysis, measuredTalk(analysis), NOT_TESTED);
 
         for (const { moment: id, truth } of truths) {
             const one = metered.find(({ moment }) => moment.id === id);
@@ -115,8 +115,8 @@ export async function testedMeter(analyses: readonly Analysis[] = listAnalyses()
 }
 
 /** With a talk that is read already, its passes are not read a second time. */
-export const metersOfAnalysis = async (analysis: Analysis, talk?: Talk): Promise<Metered[]> =>
-    metersWith(analysis, talk ?? (await measuredTalk(analysis)), await testedMeter());
+export const metersOfAnalysis = (analysis: Analysis, talk = measuredTalk(analysis)): Metered[] =>
+    metersWith(analysis, talk, testedMeter());
 
 export interface TruthAsk {
     moment: string;
@@ -125,8 +125,8 @@ export interface TruthAsk {
 }
 
 /** Saves what somebody knows about a moment; the newest word about a moment wins. */
-export async function saveTruth(analysis: Analysis, { moment, truth, source }: TruthAsk): Promise<void> {
-    const moments = momentsOf(await talkOf(analysis, { savedOnly: true }));
+export function saveTruth(analysis: Analysis, { moment, truth, source }: TruthAsk): void {
+    const moments = momentsOf(measuredTalk(analysis));
 
     if (!moments.some(({ id }) => id === moment)) {
         throw new Error(`There is no moment ${moment} (${readoutCommand("meter")} ${analysis.id})`);

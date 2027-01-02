@@ -360,7 +360,7 @@ export function viewFrom({
     };
 }
 
-export async function viewOf(analysis: Analysis, options: Pick<RunOptions, "sensors"> = {}): Promise<View> {
+export function viewOf(analysis: Analysis, options: Pick<RunOptions, "sensors"> = {}): View {
     const { path, mark } = analysis.movie;
     const file = loadReadings(analysis.id);
     const now = movieMark(path);
@@ -375,12 +375,12 @@ export async function viewOf(analysis: Analysis, options: Pick<RunOptions, "sens
         return viewFrom({ ...input, metered: [], evidence: null });
     }
 
-    const talk = await measuredTalk(analysis, options);
-    return viewFrom({ ...input, metered: await metersOfAnalysis(analysis, talk), evidence: talk.evidence });
+    const talk = measuredTalk(analysis, options);
+    return viewFrom({ ...input, metered: metersOfAnalysis(analysis, talk), evidence: talk.evidence });
 }
 
 /** The curves of a part, so that a zoom shows more and not the same values further apart. */
-export async function lanesOf(analysis: Analysis, part: Span): Promise<{ lanes: Lane[] } & Span> {
+export function lanesOf(analysis: Analysis, part: Span): { lanes: Lane[] } & Span {
     const { range } = analysis;
     const fromSec = Math.max(range.fromSec, part.fromSec);
     const toSec = Math.min(range.toSec, part.toSec);
@@ -390,7 +390,7 @@ export async function lanesOf(analysis: Analysis, part: Span): Promise<{ lanes: 
         return { fromSec, toSec, lanes: [] };
     }
 
-    const { evidence } = await measuredTalk(analysis);
+    const { evidence } = measuredTalk(analysis);
     return {
         fromSec,
         toSec,

@@ -42,8 +42,8 @@ export const talkOf = async (analysis: Analysis, options: RunOptions = {}): Prom
     talkFrom(analysis, await sense(analysis, ["words", "turns"], options));
 
 /** The talk with all that was measured of the voice, the sounds and the faces. It starts no pass. */
-export const measuredTalk = async (analysis: Analysis, options: RunOptions = {}): Promise<Talk> =>
-    talkFrom(analysis, await senseSaved(analysis, options));
+export const measuredTalk = (analysis: Analysis, options: Pick<RunOptions, "sensors"> = {}): Talk =>
+    talkFrom(analysis, senseSaved(analysis, options));
 
 export function wordsOrWhy(talk: Talk) {
     if (talk.words) {

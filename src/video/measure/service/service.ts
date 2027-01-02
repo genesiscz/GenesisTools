@@ -77,7 +77,7 @@ export async function startReadoutService({
 
                 return { protocol: READOUT_PROTOCOL, methods: SERVICE_METHODS.map(({ name }) => name) };
             },
-            view: async ({ analysis }) => ({ ...(await viewOf(existing(analysis))), run: runs.of(analysis) }),
+            view: ({ analysis }) => ({ ...viewOf(existing(analysis)), run: runs.of(analysis) }),
             lanes: ({ analysis, from, to }) => lanesOf(existing(analysis), { fromSec: from, toSec: to }),
             open: async ({ path }) => {
                 const analysis = await openFor({ target: path });

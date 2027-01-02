@@ -330,7 +330,9 @@ export async function openAnalysis(
     );
 
     if (known) {
-        const changed = withSaid({ ...known, movie: { path, mark, durationSec } }, opening);
+        // The values were read from the file as it was then, and only a new run reads the new one.
+        const movie = existsSync(readingsPath(known.id)) ? known.movie : { path, mark, durationSec };
+        const changed = withSaid({ ...known, movie }, opening);
 
         if (SafeJSON.stringify(changed) !== SafeJSON.stringify(known)) {
             saveAnalysis(changed);
@@ -433,12 +435,22 @@ export function savePass(path: string, sensor: Sensor, { channels, words, turns,
     });
 }
 
-export function loadReadings(id: string): ReadingsFile | null {
-    return loadSaved(readingsPath(id), readingsFileSchema, MIGRATIONS.readings);
+export const SENSOR_IDS = ["voice", "face", "points", "words", "turns", "heard"] as const satisfies readonly SensorId[];
+
+/**
+ * With the values, which passes they were read from. Another file, another transcript or another number of speakers names
+ * other passes, and until the next run a value still stands beside the curve that it came from. Absent in an older file.
+ */
+const savedReadingsSchema = readingsFileSchema.extend({
+    passes: z.partialRecord(z.enum(SENSOR_IDS), z.string()).optional(),
+});
+
+export function loadReadings(id: string): z.output<typeof savedReadingsSchema> | null {
+    return loadSaved(readingsPath(id), savedReadingsSchema, MIGRATIONS.readings);
 }
 
-export function saveReadings(id: string, file: ReadingsFile): void {
-    write(readingsPath(id), readingsFileSchema.parse(file));
+export function saveReadings(id: string, file: ReadingsFile, passes?: Partial<Record<SensorId, string>>): void {
+    write(readingsPath(id), savedReadingsSchema.parse({ ...file, passes }));
 }
 
 export function loadNotes(id: string): Notes {
