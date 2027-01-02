@@ -71,10 +71,11 @@ final class RecorderHuntPreviewRebuildInputsTests: XCTestCase {
         let model = try await openModel(try await screenProject())
         try await model.pictureSettled()
         model.seek(500_000)
-        for _ in 0..<6 {
+        for gap in 0..<24 {
             model.rebuild()
             await model.renderTask?.value
-            try await Task.sleep(for: .milliseconds(30))
+            try await Task.sleep(for: .milliseconds(gap))
+            XCTAssertEqual(model.clock.outUs, 500_000, "\(gap) ms after a new movie")
         }
         try await model.pictureSettled()
         XCTAssertEqual(model.clock.outUs, 500_000)
