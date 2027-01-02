@@ -1795,16 +1795,6 @@
     "Another language",
     "Pitch tracker octave errors"
    ],
-   "rules": [
-    {
-     "detector": "pitch",
-     "title": "Pitch",
-     "say": "the middle of the pitch of this speaker where nobody else speaks; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
-   ],
    "standOut": 0,
    "sources": [
     {
@@ -1877,6 +1867,16 @@
      ]
     }
    ],
+   "rules": [
+    {
+     "detector": "pitch",
+     "title": "Pitch",
+     "say": "The middle of the pitch of this speaker where nobody else speaks; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
    "rows": [
     "pitch/speaker:A/141.99",
     "pitch/speaker:B/159.99"
@@ -1920,16 +1920,6 @@
     "Second language",
     "Reading from a script",
     "Video sped up by the uploader"
-   ],
-   "rules": [
-    {
-     "detector": "pace",
-     "title": "Speech rate",
-     "say": "words a minute of one speaker without the pauses (articulation rate): every time of 0.25 s or more without a word of this speaker is taken out; a run of 30 words is named when it stands further from the other runs of this speaker than chance puts one of so many",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
    ],
    "standOut": 0,
    "sources": [
@@ -1986,6 +1976,16 @@
      ]
     }
    ],
+   "rules": [
+    {
+     "detector": "pace",
+     "title": "Speech rate",
+     "say": "Words a minute of one speaker without the pauses (articulation rate): every time of 0.25 s or more without a word of this speaker is taken out; a run of 30 words is named when it stands further from the other runs of this speaker than chance puts one of so many",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
    "rows": [
     "pace/speaker:A/141.38",
     "pace/speaker:B/148.58"
@@ -2017,16 +2017,6 @@
     "honest forgetting",
     "a way to decline"
    ],
-   "rules": [
-    {
-     "detector": "memory",
-     "title": "Says that something is not remembered",
-     "say": "the speaker says with a verb of memory that something is gone, such as \"I can't recall\" or \"nepamatuju si\", by rules for English, Czech and Slovak; \"I have no idea\" does not count, because it need not be memory",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
-   ],
    "standOut": 0,
    "sources": [
     {
@@ -2053,6 +2043,16 @@
        "where": "Table 2, criterion 15, d = 0.25 [0.17, 0.33], k = 34",
        "quote": "15. Admitting lack of memory 34 2,305 0.25"
       }
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "detector": "memory",
+     "title": "Says that something is not remembered",
+     "say": "The speaker says with a verb of memory that something is gone, such as \"I can't recall\" or \"nepamatuju si\", by rules for English, Czech and Slovak; \"I have no idea\" does not count, because it need not be memory",
+     "proof": [
+      "Not tested on material whose answer is known."
      ]
     }
    ],
@@ -2086,16 +2086,6 @@
     "Being interrupted",
     "Stutter",
     "Transcription error"
-   ],
-   "rules": [
-    {
-     "detector": "repeats",
-     "title": "Same words again",
-     "say": "the same 1 to 4 words of one speaker said again at once, each time within 3 s; case and punctuation do not count",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
    ],
    "standOut": 0,
    "sources": [
@@ -2139,6 +2129,16 @@
      ]
     }
    ],
+   "rules": [
+    {
+     "detector": "repeats",
+     "title": "Same words again",
+     "say": "The same 1 to 4 words of one speaker said again at once, each time within 3 s; case and punctuation do not count",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
    "rows": [],
    "judge": {
     "description": null,
@@ -2169,16 +2169,6 @@
     "Octave error of the tracker",
     "Noise or music"
    ],
-   "rules": [
-    {
-     "detector": "pitch-peak",
-     "title": "Pitch peaks",
-     "say": "the highest pitch that a stretch of speech (without a hole of 0.15 s) holds for 0.1 s, when it stands further from the tops of the speaker's other stretches than chance explains, and else the farthest one; a tone under 0.2 s that is an octave or more over the middle of this voice is a mistake of the finder; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
-   ],
    "standOut": 0,
    "sources": [
     {
@@ -2205,6 +2195,16 @@
        "where": "Discussion: only pitch variability tracked listener ratings of anxiety",
        "quote": "The only acoustic measure to show significant correlation to listener ratings of anxiety was Fo SD."
       }
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "detector": "pitch-peak",
+     "title": "Pitch peaks",
+     "say": "The highest pitch that a stretch of speech (without a hole of 0.15 s) holds for 0.1 s, when it stands further from the tops of the speaker's other stretches than chance explains, and else the farthest one; a tone under 0.2 s that is an octave or more over the middle of this voice is a mistake of the finder; a pitch counts where the finder is sure of it (0.6 of 1) and the sound is over a line 40% of the way from the quiet of this recording to its loud parts; a value under 0.75 times the lower quartile of this speaker or over 2.5 times the upper one is no pitch of this voice (De Looze and Hirst 2008), and one at twice or half of what is around it (0.5 s, within 0.1 octaves) is a mistake that pitch finders make; so is a part that leaves the longer part beside it faster than 12 octaves a second, which is the top speed of people over an octave (Xu and Sun 2002)",
+     "proof": [
+      "Not tested on material whose answer is known."
      ]
     }
    ],
@@ -2237,16 +2237,6 @@
     "Rhetorical effect",
     "Reading versus free talk",
     "Edits that cut or join speech"
-   ],
-   "rules": [
-    {
-     "detector": "pause",
-     "title": "Pauses",
-     "say": "a silence of 0.25 to 8 s between two words of one speaker, in which nobody else speaks: the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
    ],
    "standOut": 0,
    "sources": [
@@ -2290,6 +2280,16 @@
      ]
     }
    ],
+   "rules": [
+    {
+     "detector": "pause",
+     "title": "Pauses",
+     "say": "A silence of 0.25 to 8 s between two words of one speaker, in which nobody else speaks: the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
    "rows": [],
    "judge": {
     "description": null,
@@ -2319,16 +2319,6 @@
     "Video call delay",
     "Interpreter",
     "The editor cut the gap"
-   ],
-   "rules": [
-    {
-     "detector": "gap",
-     "title": "Time before an answer",
-     "say": "from the last sound of the other speaker to the first sound of this one, between turns of 1 s or more and up to 8 s; below 0 when both talk; silence is where the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
    ],
    "standOut": 0,
    "sources": [
@@ -2402,6 +2392,16 @@
      ]
     }
    ],
+   "rules": [
+    {
+     "detector": "gap",
+     "title": "Time before an answer",
+     "say": "From the last sound of the other speaker to the first sound of this one, between turns of 1 s or more and up to 8 s; below 0 when both talk; silence is where the level is under a line 40% of the way from the quiet floor of this recording (its lowest 5%) to the usual level of its speech; with less than 15 dB between the two nothing is read; a sound outside the words that stays 6 dB under usual speech is no voice, and a louder one that is still under usual speech leaves the edge open; a room that gives echoes is measured and taken out, up to 1 s",
+     "proof": [
+      "Not tested on material whose answer is known."
+     ]
+    }
+   ],
    "rows": [],
    "judge": {
     "description": null,
@@ -2431,16 +2431,6 @@
     "Embarrassment",
     "A studio audience"
    ],
-   "rules": [
-    {
-     "detector": "laugh",
-     "title": "Laughter",
-     "say": "where Apple's sound classifier gives laughter a score of 0.5 or more, in windows of 1.5 s; windows that overlap are one laugh",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
-   ],
    "standOut": 0,
    "sources": [
     {
@@ -2454,6 +2444,16 @@
        "where": "Abstract",
        "quote": "Conversational laughter occurs more frequently than previously reported, averaging 5.8 bouts per 10 minutes."
       }
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "detector": "laugh",
+     "title": "Laughter",
+     "say": "Where Apple's sound classifier gives laughter a score of 0.5 or more, in windows of 1.5 s; windows that overlap are one laugh",
+     "proof": [
+      "Not tested on material whose answer is known."
      ]
     }
    ],
@@ -2483,16 +2483,6 @@
     "habit or neck comfort",
     "a new shot"
    ],
-   "rules": [
-    {
-     "detector": "tilt",
-     "title": "Head tilt",
-     "say": "the tilt of the line between the eyes, its middle in each 0.5 s of one camera shot, when it stands further from the other windows than chance explains, and else the farthest one; a window whose values scatter by more than 6 degrees is not read, because no head moves like that",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
-   ],
    "standOut": 0,
    "sources": [
     {
@@ -2519,6 +2509,16 @@
        "where": "Results, Table 2",
        "quote": "All approaches estimate head pose on lateral flexion (Roll) within 1.37"
       }
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "detector": "tilt",
+     "title": "Head tilt",
+     "say": "The tilt of the line between the eyes, its middle in each 0.5 s of one camera shot, when it stands further from the other windows than chance explains, and else the farthest one; a window whose values scatter by more than 6 degrees is not read, because no head moves like that",
+     "proof": [
+      "Not tested on material whose answer is known."
      ]
     }
    ],
@@ -2550,16 +2550,6 @@
     "Something holds, lifts or brakes the thing",
     "The camera is held at an angle"
    ],
-   "rules": [
-    {
-     "detector": "fall",
-     "title": "Free flight",
-     "say": "a parabola is laid through the heights of one flight by least squares; it needs 8 frames and lies within 5% of the height",
-     "proof": [
-      "Not tested on material whose answer is known."
-     ]
-    }
-   ],
    "standOut": 0,
    "sources": [
     {
@@ -2586,6 +2576,16 @@
        "where": "Table: Moon, Earth",
        "quote": "Surface gravity (m/s2) 1.62 9.80"
       }
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "detector": "fall",
+     "title": "Free flight",
+     "say": "A parabola is laid through the heights of one flight by least squares; it needs 8 frames and lies within 5% of the height",
+     "proof": [
+      "Not tested on material whose answer is known."
      ]
     }
    ],
@@ -2617,7 +2617,6 @@
     "privacy",
     "opinion question, not an event question"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -2651,6 +2650,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -2680,7 +2680,6 @@
     "cut or reordered video",
     "transcription or translation error"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -2697,6 +2696,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -2721,7 +2721,6 @@
     "the record is wrong or about something else",
     "words used in a different sense"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -2738,6 +2737,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -2767,7 +2767,6 @@
     "protecting others",
     "message discipline"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -2797,6 +2796,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -2824,7 +2824,6 @@
     "answer given earlier in the interview",
     "interruption"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -2867,6 +2866,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -2896,7 +2896,6 @@
     "Room noise (speakers talk louder)",
     "Emphasis"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -2939,6 +2938,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -2970,7 +2970,6 @@
     "Edited-out fillers",
     "Speech-to-text drops them"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3013,6 +3012,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3041,7 +3041,6 @@
     "Fear of the situation",
     "Compression"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3058,6 +3057,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3087,7 +3087,6 @@
     "Exercise",
     "Culture and language"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3117,6 +3116,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3145,7 +3145,6 @@
     "Question",
     "Time of day"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3175,6 +3174,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3198,7 +3198,6 @@
     "truth": "A jail field test and a lab test found chance-level results. A review found no scientific base for the tremor idea in speech."
    },
    "usualCauses": [],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3241,6 +3240,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3270,7 +3270,6 @@
     "Noise change",
     "New microphone or shot"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3313,6 +3312,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3342,7 +3342,6 @@
     "camera motion",
     "video editing"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3385,6 +3384,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3411,7 +3411,6 @@
     "microphone or hand in front",
     "video blur"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3428,6 +3427,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3455,7 +3455,6 @@
     "smiling",
     "glasses, makeup"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3472,6 +3471,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3502,7 +3502,6 @@
     "looking down",
     "a large difference between people"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3597,6 +3596,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3626,7 +3626,6 @@
     "culture and shyness",
     "a second screen"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3669,6 +3668,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3698,7 +3698,6 @@
     "speech sounds that spread the lips",
     "a joke off screen"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3767,6 +3766,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3795,7 +3795,6 @@
     "video compression noise",
     "ordinary quick expressions"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3825,6 +3824,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3854,7 +3854,6 @@
     "individual face shape",
     "culture and setting"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3910,6 +3909,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3939,7 +3939,6 @@
     "dry lips",
     "habit"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -3969,6 +3968,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -3998,7 +3998,6 @@
     "habit",
     "heat"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4041,6 +4040,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4069,7 +4069,6 @@
     "culture and personality",
     "hands out of frame"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4112,6 +4111,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4141,7 +4141,6 @@
     "back pain",
     "studio rules"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4171,6 +4170,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4196,7 +4196,6 @@
     "drugs, age",
     "effort of any kind"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4213,6 +4212,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4238,7 +4238,6 @@
    "usualCauses": [
     "not applicable"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4268,6 +4267,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4298,7 +4298,6 @@
     "speaking style",
     "caution or legal advice"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4354,6 +4353,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4382,7 +4382,6 @@
     "a rehearsed answer",
     "new information"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4399,6 +4398,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4428,7 +4428,6 @@
     "legal caution",
     "language and culture"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4462,6 +4461,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4490,7 +4490,6 @@
     "role or office (we)",
     "culture"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4533,6 +4532,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4561,7 +4561,6 @@
     "prepared text has none",
     "edited video or cleaned transcript"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4591,6 +4590,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4619,7 +4619,6 @@
     "edit",
     "topic"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4649,6 +4648,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4675,7 +4675,6 @@
     "writing style",
     "education"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4718,6 +4717,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4746,7 +4746,6 @@
     "language",
     "culture"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4776,6 +4775,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4803,7 +4803,6 @@
     "writing style",
     "translation"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4846,6 +4845,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4874,7 +4874,6 @@
     "overlapping windows",
     "measurement glitches"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4904,6 +4903,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4930,7 +4930,6 @@
     "the speaker looks credible by nature",
     "the judge tends to believe or to doubt"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -4973,6 +4972,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -4998,7 +4998,6 @@
    "usualCauses": [
     "experience raises the tendency to say \"lie\""
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5041,6 +5040,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5066,7 +5066,6 @@
    "usualCauses": [
     "label, title or comment seen first"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5096,6 +5095,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5123,7 +5123,6 @@
     "liking",
     "looks"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5166,6 +5165,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5189,7 +5189,6 @@
     "truth": "Mehrabian himself limits it to talk about feelings and attitudes."
    },
    "usualCauses": [],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5206,6 +5205,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5234,7 +5234,6 @@
     "looking at a person off camera",
     "habit"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5264,6 +5263,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5292,7 +5292,6 @@
     "no armrest",
     "habit"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5309,6 +5308,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5336,7 +5336,6 @@
     "stigma",
     "countermeasures"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5366,6 +5365,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5392,7 +5392,6 @@
     "instruction to pose",
     "expectation"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5409,6 +5408,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5432,7 +5432,6 @@
     "truth": "In that study with 108 people, viewers were no better at telling lies from truths."
    },
    "usualCauses": [],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5453,6 +5452,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5480,7 +5480,6 @@
     "light, angle, glasses, beard",
     "culture and context"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5523,6 +5522,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,
@@ -5550,7 +5550,6 @@
     "actors",
     "lighting, person identity"
    ],
-   "rules": [],
    "standOut": 0,
    "sources": [
     {
@@ -5593,6 +5592,7 @@
      ]
     }
    ],
+   "rules": [],
    "rows": [],
    "judge": {
     "description": null,

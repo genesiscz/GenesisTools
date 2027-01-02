@@ -323,8 +323,9 @@ export function viewFrom({
         refused: last?.refused ?? [],
     };
     const clues = (judged: Partial<Record<string, { judge: Blank }>>) =>
-        cluesOf(file).map(({ rows, needs: _, ...clue }) => ({
+        cluesOf(file).map(({ rows, needs: _, rules, ...clue }) => ({
             ...clue,
+            rules: rules.map((rule) => ({ ...rule, say: sentence(rule.say) })),
             evidence: evidenceOf(clue),
             rows: rows.map(({ id }) => id),
             judge: judged[clue.id]?.judge ?? emptyBlank(),

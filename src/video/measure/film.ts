@@ -288,7 +288,7 @@ function panelDrawing(input: FilmInput, closeUps: readonly CloseUp[]): DrawingDr
         words("Measured, not judged", [LANE[0], 0.045, 0.4, 0.045], range, { size: 0.03, weight: "semibold" }),
         words(
             input.readings.readings.some(isOfPerson)
-                ? "Each value is compared with other moments of the same person in this film"
+                ? "Each value is compared with other moments of the same person in this video"
                 : "Each value has its error, and the length that was drawn sets the scale",
             [LANE[0], 0.086, 0.6, 0.03],
             range,
