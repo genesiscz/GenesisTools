@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import { formatClock, formatCount, formatDuration } from "@genesiscz/utils/format";
-import { given, type Line, type PoolConfig, type RoomNow, type Ticket } from "@genesiscz/utils/pool";
+import { given, type Line, type PoolConfig, type PoolTrial, type RoomNow, type Ticket } from "@genesiscz/utils/pool";
 import { formatTable } from "@genesiscz/utils/table";
 import type { LookMemory } from "./look";
 
@@ -11,10 +11,19 @@ export interface StatusInput {
     room: RoomNow;
     line: Line;
     memory: LookMemory;
+    trials: readonly PoolTrial[];
     now: number;
 }
 
-function headline({ config, isOff, room, line }: StatusInput): string {
+/** Who has a trial, until when, and on whose words. */
+export function trialLines(trials: readonly PoolTrial[]): string[] {
+    return trials.map(({ session, state, until, by, words }) => {
+        const reason = words ? `, on your words: "${words.quote}"` : "";
+        return `  ${session}  ${state} until ${formatClock(until, { date: "short" })}, started by ${by === "agent" ? "an agent" : "you"}${reason}`;
+    });
+}
+
+function headline({ config, isOff, room, line, trials }: StatusInput): string {
     const { state } = config.policy;
 
     if (config.problem) {
@@ -22,7 +31,9 @@ function headline({ config, isOff, room, line }: StatusInput): string {
     }
 
     if (state === "off" || isOff) {
-        return "Pool off. Every command runs as without it.";
+        return trials.length > 0
+            ? `Pool off, and on trial for ${formatCount(trials.length, "session")}:\n${trialLines(trials).join("\n")}`
+            : "Pool off. Every command runs as without it.";
     }
 
     const felt = given(line.running.filter((job) => job.felt));
@@ -73,7 +84,7 @@ export function statusText(input: StatusInput): string {
     const missed = Object.values(memory.missed).filter(({ kind }) => kind === null).length;
     const parts = [headline(input)];
 
-    if (line.running.length + line.waiting.length > 0 || !headline(input).startsWith("Pool off")) {
+    if (line.running.length + line.waiting.length > 0 || !headline(input).startsWith("Pool off.")) {
         parts.push(runs(line, now), waits(line, now));
     }
 

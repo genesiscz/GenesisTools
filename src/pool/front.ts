@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
 import { cpus } from "node:os";
 import { join } from "node:path";
 import { formatLocalDate } from "@genesiscz/utils/date";
@@ -7,11 +7,15 @@ import { logger, out } from "@genesiscz/utils/logger";
 import { dayLogName, dayLogsDir } from "@genesiscz/utils/logger/day-logs";
 // The modules and not the index: this file is started by every heavy command, and the index loads every harness.
 import { waitForTurn } from "@genesiscz/utils/pool/ask";
+import { placeOf } from "@genesiscz/utils/pool/job-run";
 import { callersWorkers } from "@genesiscz/utils/pool/kinds";
 import { kindsOf } from "@genesiscz/utils/pool/policy";
-import { readPoolConfig, readRoom } from "@genesiscz/utils/pool/state";
-import { folderOf, shownCommand } from "./lib/command-line";
+import { readPoolConfig, readRoom, stateFor, ticketsDir } from "@genesiscz/utils/pool/state";
+import { endFile, ticketFile } from "@genesiscz/utils/pool/tickets";
+import { dropTrials } from "@genesiscz/utils/pool/trial";
+import { folderOf, packageOf, shownCommand } from "./lib/command-line";
 import { takeRecords } from "./lib/front-logger";
+import { watchEnd } from "./lib/watch-end";
 
 /**
  * What a shim starts, as one built file: `front.js <kind> <pid of the shim> <session> <folder> <program> <arguments…>`.
@@ -21,7 +25,12 @@ export async function front(argv: readonly string[]): Promise<string> {
     const [kind = "", pid = "", session = "", folder = "", program = "", ...args] = argv;
     const config = readPoolConfig();
     const row = kindsOf(config.policy)[kind];
-    const { state } = config.policy;
+    const state = stateFor(session, config);
+
+    if (state === "off") {
+        // A trial whose time is over: without its file the next shim of this session does not ask any more.
+        dropTrials("ended");
+    }
 
     if (!row || state === "off") {
         return "";
@@ -34,11 +43,18 @@ export async function front(argv: readonly string[]): Promise<string> {
             callers: row.workers ? callersWorkers(row.workers, args, cpus().length) : null,
             ownerPid: Number(pid),
             folder: folderOf(program, args, folder),
+            place: placeOf(packageOf(args, folder)),
             session,
             shown: shownCommand(program, args),
         },
         { state, readRoom: () => readRoom(config), say: (line) => out.printlnErr(line) }
     );
+
+    // A job inside a job has no ticket of its own, and its length is a part of the other one.
+    if (grant && existsSync(ticketFile(grant.id, ticketsDir()))) {
+        watchEnd(Number(pid), endFile(grant.id, ticketsDir()));
+    }
+
     return grant ? `${grant.class} ${grant.cores ?? "-"} ${(grant.cores && row.workers?.flag) || "-"}` : "";
 }
 

@@ -3,10 +3,11 @@ import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import { readProcess } from "@genesiscz/utils/process/processes";
 import { isAgentShell, poolSession } from "./agent";
-import { waitForTurn } from "./ask";
+import { type Grant, waitForTurn } from "./ask";
+import { type JobOutcome, type JobPlace, placeOf, recordJobRun } from "./job-run";
 import type { PoolKind } from "./kinds";
-import { kindsOf } from "./policy";
-import { isPoolSupported, isSwitchedOff, readPoolConfig, readRoom, ticketsDir } from "./state";
+import { kindsOf, type PoolState } from "./policy";
+import { isPoolSupported, isSwitchedOff, readPoolConfig, readRoom, stateFor, ticketsDir } from "./state";
 import { dropTicket } from "./tickets";
 
 export interface TurnWork {
@@ -38,21 +39,19 @@ function isInsideJob(): boolean {
     return holder !== null && !holder.zombie;
 }
 
-/**
- * The door for work inside our own process, such as the app build. The turn comes first and the tool's own lock second,
- * always: the pool keeps the line, and the lock keeps the files safe also when the pool is off. Only a process of an
- * agent asks. What the work starts is let through, because its parent has the turn.
- */
-export async function withTurn<T>(turn: TurnWork, work: () => Promise<T>): Promise<T> {
-    if (!isPoolSupported() || isSwitchedOff() || env.pool.isForcedOff() || !isAgentShell()) {
-        return await work();
+/** The turn of this work, or null: the pool is off for this session, or nobody here is an agent. */
+async function turnFor(turn: TurnWork, place: JobPlace): Promise<{ grant: Grant | null; state: PoolState }> {
+    const session = poolSession();
+
+    if (!isPoolSupported() || env.pool.isForcedOff() || !isAgentShell() || isSwitchedOff(session)) {
+        return { grant: null, state: "off" };
     }
 
     const config = readPoolConfig();
-    const { state } = config.policy;
+    const state = stateFor(session, config);
 
-    if (state === "off" || inside.getStore() || isInsideJob()) {
-        return await work();
+    if (state === "off") {
+        return { grant: null, state };
     }
 
     const grant = await waitForTurn(
@@ -62,7 +61,8 @@ export async function withTurn<T>(turn: TurnWork, work: () => Promise<T>): Promi
             callers: null,
             ownerPid: process.pid,
             folder: turn.folder ?? process.cwd(),
-            session: poolSession(),
+            place,
+            session,
             shown: turn.shown,
         },
         {
@@ -72,12 +72,55 @@ export async function withTurn<T>(turn: TurnWork, work: () => Promise<T>): Promi
             say: turn.say ?? ((line) => logger.info({ kind: turn.kind }, line)),
         }
     );
+    return { grant, state: grant ? state : "off" };
+}
+
+/** An exit code is the only answer of work that says "it failed" without an error. */
+const outcomeOf = (result: unknown): JobOutcome => (typeof result === "number" && result !== 0 ? "failed" : "ok");
+
+/**
+ * The door for work inside our own process, such as the app build. The turn comes first and the tool's own lock second,
+ * always: the pool keeps the line, and the lock keeps the files safe also when the pool is off. Only a process of an
+ * agent asks. What the work starts is let through, because its parent has the turn.
+ *
+ * Its length is measured also without the pool (`pool.run`). The work calls `begin` when it has its own lock, so the
+ * length is that of the work and the rest counts as waiting.
+ */
+export async function withTurn<T>(turn: TurnWork, work: (begin: () => void) => Promise<T>): Promise<T> {
+    if (inside.getStore() || isInsideJob()) {
+        return await work(() => {});
+    }
+
+    const askedAt = Date.now();
+    const place = placeOf(turn.folder ?? process.cwd());
+    const { grant, state } = await turnFor(turn, place);
+    let startedAt = Date.now();
+    let outcome: JobOutcome = "failed";
 
     try {
-        return await inside.run({ cores: grant?.cores ?? null }, work);
+        const result = await inside.run({ cores: grant?.cores ?? null }, () =>
+            work(() => {
+                startedAt = Date.now();
+            })
+        );
+        outcome = outcomeOf(result);
+        return result;
     } finally {
         if (grant) {
             dropTicket(grant.id, ticketsDir());
         }
+
+        recordJobRun({
+            kind: turn.kind,
+            shown: turn.shown,
+            ...place,
+            ms: Date.now() - startedAt,
+            waitedMs: startedAt - askedAt,
+            outcome,
+            state,
+            mode: null,
+            cores: grant?.cores ?? null,
+            by: isAgentShell() ? "agent" : "person",
+        });
     }
 }

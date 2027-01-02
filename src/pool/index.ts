@@ -6,6 +6,8 @@ import { Command } from "commander";
 import { registerSetupCommands } from "./commands/setup";
 import { registerShowCommands } from "./commands/show";
 import { registerSteerCommands } from "./commands/steer";
+import { registerTimesCommand } from "./commands/times";
+import { registerTrialCommands } from "./commands/trial";
 
 const program = new Command()
     .name(toolCommand("pool"))
@@ -16,7 +18,9 @@ const program = new Command()
     .enablePositionalOptions();
 
 registerShowCommands(program);
+registerTimesCommand(program);
 registerSteerCommands(program);
+registerTrialCommands(program);
 registerSetupCommands(program);
 
 await runTool(program, { tool: "pool" });

@@ -7,21 +7,23 @@ import { readSharedSnapshot } from "@genesiscz/utils/power/reading";
 import type { PowerPolicy } from "@genesiscz/utils/power/types";
 import { isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
-import { modesOf, type ReadPolicy, readPoolPolicy } from "./policy";
+import { modesOf, type PoolState, type ReadPolicy, readPoolPolicy } from "./policy";
 import { type ChosenMode, modeSignals, type RoomNow, roomNow } from "./room";
+import { readTrial } from "./trial";
 
 /** Every waiter of these 5 s uses one reading of the Mac. */
 const READING_MS = 5_000;
 
 export const poolDir = (...parts: string[]): string => genesisToolsDir("pool", ...parts);
 export const ticketsDir = (): string => poolDir("tickets");
-/** While this file exists every shim runs its program at once, and a waiter goes on within a second. */
+/** While this file exists every shim runs its program at once, and a waiter goes on within a second. Not in a trial. */
 export const offFile = (): string => poolDir("off");
 export const chosenFile = (): string => poolDir("chosen.json");
 
 /** The pool knows only macOS: its class is `taskpolicy`, and its presence and power readings are the Mac's. */
 export const isPoolSupported = (): boolean => process.platform === "darwin";
-export const isSwitchedOff = (): boolean => existsSync(offFile());
+/** Whether the pool lets this session through. A session with a trial takes its turns while the pool is off for the others. */
+export const isSwitchedOff = (session = ""): boolean => existsSync(offFile()) && readTrial(session) === null;
 
 export interface PoolConfig extends ReadPolicy {
     power: PowerPolicy;
@@ -44,6 +46,16 @@ export function readPoolConfig(path = getGenesisToolsConfigPath()): PoolConfig {
     const keys = typeof root === "object" && root !== null ? new Map(Object.entries(root)) : new Map<string, unknown>();
     const read = readPoolPolicy(keys.get("pool"));
     return { ...read, problem: problem ?? read.problem, power: parsePolicy(keys.get("power")).policy };
+}
+
+/** The state for one session: that of the config, or that of its trial while the pool is off for all others. */
+export function stateFor(session: string, { policy, problem }: PoolConfig): PoolState {
+    if (problem) {
+        return "off";
+    }
+
+    const isOff = policy.state === "off" || existsSync(offFile());
+    return isOff ? (readTrial(session)?.state ?? "off") : policy.state;
 }
 
 export function readChosen(path = chosenFile()): ChosenMode | null {

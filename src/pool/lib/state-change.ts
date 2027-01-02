@@ -5,6 +5,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import {
     type ChosenMode,
     chosenFile,
+    dropTrials,
     offFile,
     type PoolState,
     readChosen,
@@ -24,6 +25,7 @@ export async function setPoolState(state: PoolState): Promise<void> {
     if (state === "off") {
         mkdirSync(dirname(offFile()), { recursive: true });
         atomicWriteFileSync(offFile(), "");
+        dropTrials("all");
     }
 
     await getGenesisToolsStorage().setConfigValue("pool.state", state);

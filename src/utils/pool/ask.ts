@@ -4,14 +4,23 @@ import { poolCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { logger } from "@genesiscz/utils/logger";
 import { metrics } from "@genesiscz/utils/metrics";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
+import { type JobPlace, POOL_METRICS_PROJECT, recordJobRun } from "./job-run";
 import type { JobClass, KindRow } from "./kinds";
 import type { PoolState } from "./policy";
 import type { RoomNow } from "./room";
 import { isSwitchedOff, ticketsDir } from "./state";
-import { dropTicket, hasEnded, jobAbove, type Line, ownerRecord, readLine, type Ticket, writeTicket } from "./tickets";
+import {
+    dropTicket,
+    hasEnded,
+    jobAbove,
+    type Line,
+    ownerRecord,
+    readEnd,
+    readLine,
+    type Ticket,
+    writeTicket,
+} from "./tickets";
 import { FEWEST, turnOf } from "./turns";
-
-export const POOL_METRICS_PROJECT = "GenesisTools";
 
 export interface TurnRequest {
     kind: string;
@@ -22,6 +31,8 @@ export interface TurnRequest {
     ownerPid: number;
     /** The folder that a key of a folder stands for. */
     folder: string;
+    /** Whose work it is, for the metrics. */
+    place: JobPlace;
     session: string;
     shown: string;
 }
@@ -90,6 +101,8 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
         folder: request.folder,
         shown: request.shown,
         mode: null,
+        ...request.place,
+        state: deps.state,
     };
     let hasSaid = false;
 
@@ -159,7 +172,7 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
     try {
         for (;;) {
             // Switched off while it waits: it goes on at once. Its shell was killed: nobody is left to run it.
-            if (isSwitchedOff() || hasEnded(ticket.owner) || ticket.waitedMs > LONGEST_WAIT_MS) {
+            if (isSwitchedOff(request.session) || hasEnded(ticket.owner) || ticket.waitedMs > LONGEST_WAIT_MS) {
                 dropTicket(id, dir);
                 return null;
             }
@@ -195,16 +208,32 @@ async function untilNextLook(behind: Ticket | undefined, signal: AbortSignal | u
     }
 }
 
+/** The watcher writes the end a millisecond after it. Who looks just then gives it this long once. */
+const END_MS = 30;
+
 /**
- * Removes the tickets of ended processes and records them. Call it with the lock of the tickets held. The end is seen by
- * the next look of anybody, at the latest by the look of the daemon each minute, so a length is up to a minute long.
+ * Removes the tickets of ended processes and records them. Call it with the lock of the tickets held. The end comes from
+ * the watcher of the job. Without one it is the time of this look, at the latest that of the daemon each minute.
  */
 export function settle(line: Line, at: number, dir: string): void {
+    if (line.ended.some(({ id }) => readEnd(id, dir) === null)) {
+        Bun.sleepSync(END_MS);
+    }
+
     for (const job of line.ended) {
-        metrics.record(POOL_METRICS_PROJECT, "pool.run", at - (job.startedAt ?? at), {
+        const end = readEnd(job.id, dir);
+        recordJobRun({
             kind: job.kind,
+            shown: job.shown,
+            project: job.project ?? null,
+            part: job.part ?? null,
+            ms: Math.max(0, (end?.at ?? at) - (job.startedAt ?? at)),
+            waitedMs: job.waitedMs,
+            outcome: end?.outcome ?? "unknown",
+            state: job.state ?? "on",
             mode: job.mode,
-            class: job.class,
+            cores: job.cores,
+            by: "agent",
         });
     }
 

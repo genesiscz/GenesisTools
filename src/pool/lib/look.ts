@@ -8,15 +8,18 @@ import {
     type BusyJob,
     type BusyProcess,
     busyJobs,
+    dropTrials,
     type Felt,
     feltNow,
     kindOf,
     kindsOf,
     POOL_METRICS_PROJECT,
+    type PoolState,
     poolDir,
     readLine,
     readPoolConfig,
     readRoom,
+    readTrials,
     settle,
     type Ticket,
     ticketsDir,
@@ -194,6 +197,10 @@ function takeSkipped(): string[] {
     }
 }
 
+/** The state as the metrics name it: `trial` while only some sessions have the pool, so those hours stand apart. */
+export const measuredState = (state: PoolState, trials: number): PoolState | "trial" =>
+    state === "off" && trials > 0 ? "trial" : state;
+
 export interface LookResult {
     felt: Felt;
     mode: string;
@@ -218,7 +225,8 @@ export async function look(): Promise<LookResult> {
     const jobs = await sampleJobs(line.running);
     const at = Date.now();
     const round = (value: number): number => Math.round(value * 100) / 100;
-    const dims = { mode: mode.name, state: config.policy.state };
+    dropTrials("ended");
+    const dims = { mode: mode.name, state: measuredState(config.policy.state, readTrials().length) };
     metrics.record(POOL_METRICS_PROJECT, "desk.felt", round(felt.loopMs), dims);
     metrics.record(POOL_METRICS_PROJECT, "desk.late", round(felt.lateMs), dims);
 

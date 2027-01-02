@@ -1,15 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { SafeJSON } from "@genesiscz/utils/json";
+import type { Dims } from "@genesiscz/utils/metrics";
 import {
     agentVariables,
+    dropTrials,
     POOL_KINDS,
     type PoolState,
     poolDir,
+    readTrials,
     sessionVariables,
     shimPrograms,
+    trialDir,
+    trialFile,
 } from "@genesiscz/utils/pool";
 import { COMMAND_LINES } from "@genesiscz/utils/pool/__fixtures__/command-lines";
 import { ownerRecord, type Ticket, writeTicket } from "@genesiscz/utils/pool/tickets";
@@ -18,9 +24,12 @@ import { isMac } from "@genesiscz/utils/test/skip";
 import { type ShimSandbox, STAND_IN, shimSandbox } from "./lib/check";
 import { folderOf, lineOfProcess, shownCommand } from "./lib/command-line";
 import { buildFront, installPool, uninstallPool } from "./lib/install";
-import { type JobSeen, remember } from "./lib/look";
+import { type JobSeen, measuredState, remember } from "./lib/look";
 import { BLOCK_START, renderBlock, withBlock } from "./lib/shim";
-import { chooseMode, forgetChoice } from "./lib/state-change";
+import { chooseMode, forgetChoice, setPoolState } from "./lib/state-change";
+import { trialLines } from "./lib/status-text";
+import { everyEvent, jobOfCheck, jobOfPool, timesRows } from "./lib/times";
+import { agentRefusal, startTrial } from "./lib/trial-start";
 
 const [SESSION = ""] = sessionVariables();
 const AGENT = { [SESSION]: "s1" };
@@ -63,6 +72,20 @@ describe("a shim", () => {
         writeFileSync(join(box.home, "off"), "");
         expect(await box.run("swift", ["build"], AGENT)).toEqual(alone);
         expect(box.asked()).toEqual([]);
+    });
+
+    test("asks for a session on trial while the pool is off for all others", async () => {
+        const box = sandbox();
+        writeFileSync(join(box.home, "off"), "");
+        mkdirSync(join(box.home, "trial"));
+        writeFileSync(join(box.home, "trial", "s1"), "{}");
+        const workers = async (variables: Record<string, string>): Promise<string> =>
+            (await box.run("swift", ["build"], variables)).stdout.split("workers=")[1];
+        expect(await workers(AGENT)).toBe("3");
+        expect(await workers({ [SESSION]: "s2" })).toBe("");
+        // An agent that names no session must not find the folder of the trials in the place of a file.
+        expect(await workers({ CLAUDECODE: "1" })).toBe("");
+        expect(box.asked()).toHaveLength(1);
     });
 
     test("does not ask inside a job of the same session that still lives", async () => {
@@ -151,8 +174,11 @@ test.skipIf(!isMac)(
         expect(existsSync(poolDir("off"))).toBe(true);
         expect(existsSync(poolDir("check", ".bun"))).toBe(false);
         expect((await installPool(home, standIns)).files).toEqual([]);
+        mkdirSync(trialDir(), { recursive: true });
+        writeFileSync(trialFile("session-of-a-trial"), "{}");
 
         expect(uninstallPool(home).files).toEqual([".zshenv", ".zshrc"]);
+        expect(readdirSync(trialDir())).toEqual([]);
         expect(readFileSync(join(home, ".zshrc"), "utf8").trim()).toBe("alias a=b");
         expect(readFileSync(poolDir("bin", "swift"), "utf8")).not.toContain("front.js");
     },
@@ -277,69 +303,180 @@ test.skipIf(!isMac)(
     30_000
 );
 
-describe("what the lists show", () => {
-    test("is the first words, never a value of an option or a word with a secret in it", () => {
-        expect(shownCommand("node", ["/x/.bin/jest", "--token", "abc", "src/a.test.ts"])).toBe("jest src/a.test.ts");
-        expect(shownCommand("bun", ["scripts/test.ts", "KEY=abc", "it's a secret"])).toBe("test.ts");
-        expect(shownCommand("swift", ["build", "--product", "App"])).toBe("swift build");
+test.skipIf(!isMac)(
+    "the real front lets somebody watch for the end, and the end has the exit code",
+    async () => {
+        const box = sandbox(await buildFront(), "yield");
+        const shop = dirname(dirname(box.home));
+        mkdirSync(join(shop, ".git"));
+        const before = Date.now();
+        expect((await box.run("swift", ["build"], AGENT)).code).toBe(7);
+        const ended = Date.now();
+        const tickets = join(box.home, "tickets");
+        const ends = (): string[] => readdirSync(tickets).filter((name) => name.endsWith(".end"));
+
+        for (let i = 0; i < 100 && ends().length === 0; i++) {
+            await Bun.sleep(20);
+        }
+
+        const [at, status] = readFileSync(join(tickets, ends()[0]), "utf8").trim().split(" ").map(Number);
+        expect(status).toBe(7 << 8);
+        expect(at).toBeGreaterThanOrEqual(before);
+        expect(at).toBeLessThanOrEqual(ended + 50);
+        const [ticket] = readdirSync(tickets).filter((name) => name.endsWith(".json"));
+        expect(SafeJSON.parse(readFileSync(join(tickets, ticket), "utf8"))).toMatchObject({
+            project: basename(shop),
+            part: ".",
+            state: "yield",
+        });
+    },
+    30_000
+);
+
+test.skipIf(!isMac)(
+    "the real front removes a trial whose time is over and runs the command without a turn",
+    async () => {
+        const box = sandbox(await buildFront(), "off");
+        writeFileSync(join(box.home, "off"), "");
+        mkdirSync(join(box.home, "trial"));
+        const file = join(box.home, "trial", "session-over");
+        writeFileSync(file, SafeJSON.stringify({ v: 1, session: "session-over", state: "on", until: 1, by: "agent" }));
+        const run = await box.run("swift", ["build"], { [SESSION]: "session-over" });
+        expect(run).toMatchObject({ code: 7, stderr: "" });
+        expect(existsSync(file)).toBe(false);
+        expect(existsSync(join(box.home, "tickets"))).toBe(false);
+    },
+    30_000
+);
+
+describe("a trial that an agent starts", () => {
+    const wish = {
+        sessions: ["a", "b"],
+        state: "on",
+        lastsMs: 3_600_000,
+        quote: "turn it on for two sessions",
+        saidIn: "c",
+    } as const;
+
+    test("needs words of the owner, two sessions at most and two days at most", () => {
+        expect(agentRefusal(wish)).toBeNull();
+        expect(agentRefusal({ ...wish, quote: undefined })).toContain("own words");
+        expect(agentRefusal({ ...wish, saidIn: undefined })).toContain("own words");
+        expect(agentRefusal({ ...wish, quote: "yes please" })).toContain("under 5 words");
+        expect(agentRefusal({ ...wish, sessions: ["a", "b", "c"] })).toContain("2 sessions");
+        expect(agentRefusal({ ...wish, lastsMs: 49 * 3_600_000 })).toContain("48 hours");
     });
 
-    test("is the line of a process as a shim would see it", () => {
-        expect(lineOfProcess("/opt/bin/node /x/.bin/jest --ci")).toBe("node /x/.bin/jest --ci");
-        expect(lineOfProcess("/x/usr/bin/swift-build --product App")).toBe("swift build --product App");
-    });
+    test("looks the words up in what the owner wrote, and counts the trials that run", async () => {
+        const claude = mkdtempSync(join(tmpdir(), "pool-claude-"));
+        const ids = ["1", "2", "3"].map((digit) => `${digit.repeat(8)}-1111-4111-8111-111111111111`);
+        // The trials of this test end in an hour of the real clock, so the words are of today too.
+        const now = Date.now();
+        const ago = (hours: number): string => new Date(now - hours * 3_600_000).toISOString();
+        const folder = join(claude, "projects", "-code-shop");
+        mkdirSync(folder, { recursive: true });
+        const row = (uuid: number, type: string, content: unknown, timestamp: string): string =>
+            SafeJSON.stringify({
+                type,
+                uuid: `u${uuid}`,
+                sessionId: ids[2],
+                timestamp,
+                cwd: "/code/shop",
+                message: { role: type, content },
+            });
+        const rows = [
+            row(1, "user", "please turn it on for all sessions", ago(60)),
+            row(2, "user", "maybe turn it on and test it on two sessions", ago(2)),
+            row(3, "assistant", [{ type: "text", text: "turn it on for every session now" }], ago(1)),
+        ];
 
-    test("two builds of one package share a key only with one scratch folder", () => {
-        expect(folderOf("swift", ["build"], "/a")).toBe("/a/.build");
-        expect(folderOf("swift", ["build", "--package-path", "b"], "/a")).toBe("/a/b/.build");
-        expect(folderOf("swift", ["build", "--scratch-path=/tmp/x"], "/a")).toBe("/tmp/x");
-        expect(folderOf("xcodebuild", ["build"], "/a")).toBe("/a");
+        for (const id of ids) {
+            writeFileSync(join(folder, `${id}.jsonl`), id === ids[2] ? rows.join("\n") : rows[2]);
+        }
+
+        await env.testing.withOverrides({ CLAUDE_CONFIG_DIR: claude }, async () => {
+            const start = (quote: string, sessions: string[]) =>
+                startTrial({ sessions, state: "on", lastsMs: 3_600_000, quote, saidIn: ids[2] }, "agent", now);
+
+            try {
+                await expect(start("yes please", [ids[0]])).rejects.toThrow("under 5 words");
+                await expect(start("turn it on for every session now", [ids[0]])).rejects.toThrow("in no message");
+                await expect(start("please turn it on for all sessions", [ids[0]])).rejects.toThrow("48 hours");
+                expect(readTrials(now)).toEqual([]);
+
+                const words = "turn it on and test it on two sessions";
+                const started = await start(words, [ids[0], ids[1]]);
+                expect(started).toMatchObject([{ session: ids[0], words: { quote: words, sessionId: ids[2] } }, {}]);
+                expect(readTrials(now)).toHaveLength(2);
+                await expect(start(words, [ids[2]])).rejects.toThrow("2 sessions on trial at once");
+                expect(trialLines(started)[0]).toContain(`on your words: "${words}"`);
+
+                await setPoolState("off");
+                expect(readTrials(now)).toEqual([]);
+            } finally {
+                dropTrials("all");
+            }
+        });
     });
 });
 
-test("a look remembers heavy work without a turn, and forgets it after a month", () => {
-    const job = (change: Partial<JobSeen>): JobSeen => ({
-        pid: 1,
-        ticket: null,
-        cores: 5.04,
-        ageMs: 60_000,
-        kind: null,
-        shown: "esbuild",
-        ...change,
-    });
-    const empty = { last: null, missed: {}, skipped: {} };
-    const first = remember(empty, {
-        at: 1_000,
-        jobs: [
-            job({}),
-            job({ shown: "own", ticket: "t" }),
-            job({ shown: "small", cores: 1 }),
-            job({ shown: "new", ageMs: 5 }),
-        ],
-        skipped: ["tests"],
-    });
-    expect(first.missed).toEqual({ esbuild: { kind: null, times: 1, cores: 5, lastAt: 1_000 } });
-    const second = remember(first, { at: 2_000, jobs: [job({ cores: 3 })], skipped: ["tests"] });
-    expect(second.missed.esbuild).toMatchObject({ times: 2, cores: 5, lastAt: 2_000 });
-    expect(second.skipped.tests.times).toBe(2);
-    expect(remember(second, { at: 40 * 24 * 60 * 60_000, jobs: [], skipped: [] })).toMatchObject({
-        missed: {},
-        skipped: {},
-    });
+test("the hours of a trial stand apart in the metrics", () => {
+    expect([measuredState("off", 0), measuredState("off", 2), measuredState("on", 2)]).toEqual(["off", "trial", "on"]);
 });
 
-test("an agent never ends a choice of the owner, and the owner ends every choice", () => {
-    const hour = 60 * 60_000;
-    mkdirSync(poolDir(), { recursive: true });
-    const quiet = { mode: "low", until: 2 * hour, by: "agent" } as const;
-    const away = { mode: "away", until: 3 * hour, by: "owner" } as const;
+describe("the table of times", () => {
+    test("asks again until every event of the span is there, also when one ms holds several", async () => {
+        const all = [9, 8, 8, 8, 7, 5, 5, 3].map((at, id) => ({ id, at, value: 1, dims: {} }));
+        const asked: (number | undefined)[] = [];
+        const page = async (until: number | undefined) => {
+            asked.push(until);
+            return all.filter(({ at }) => until === undefined || at < until).slice(0, 4);
+        };
+        expect((await everyEvent(page, 4)).map(({ id }) => id).sort()).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+        expect(asked).toEqual([undefined, 9, 8, 4]);
+    });
 
-    try {
-        expect(chooseMode(quiet, hour).ok).toBe(true);
-        expect(chooseMode(away, hour).ok).toBe(true);
-        expect(chooseMode(quiet, hour)).toEqual({ ok: false, stays: away });
-        expect(chooseMode(quiet, 4 * hour).ok).toBe(true);
-    } finally {
-        forgetChoice();
-    }
+    const event = (value: number, dims: Dims, context?: unknown) => ({ id: 1, at: 1, value, dims, context });
+    const check = (value: number, dims: Dims, command: string, where = "GenesisTools") =>
+        jobOfCheck(event(value, { check: "test", outcome: "pass", ...dims }, { where, command }));
+
+    test("reads a check once: not when it was held, and not when the pool measured the command", () => {
+        expect(check(5, { outcome: "held" }, "bun scripts/test.ts a")).toBeNull();
+        expect(check(5, { turn: true }, "bun scripts/test.ts a")).toBeNull();
+        expect(check(5, {}, "bun scripts/test.ts src/work --parallel=4")).toMatchObject({
+            kind: "tests",
+            command: "test.ts src/work",
+            failed: false,
+        });
+        expect(check(5, { outcome: "timeout", check: "json" }, "", "Shop pre-commit")).toMatchObject({
+            kind: "json",
+            project: "Shop",
+            failed: true,
+        });
+    });
+
+    test("ranks the groups by the time they took together, and keeps two repositories apart", () => {
+        const run = (value: number, project: string, command: string, outcome = "ok") =>
+            jobOfPool(event(value, { kind: "tests", project, part: null, command, outcome }));
+        const jobs = [
+            run(1_000, "shop", "jest"),
+            run(3_000, "shop", "jest", "failed"),
+            run(9_000, "shop", "vitest"),
+            run(5_000, "blog", "jest", "unknown"),
+        ];
+        const rows = timesRows(jobs, { by: "command", sort: "together" });
+        expect(rows.map(({ name, project, togetherMs }) => [name, project, togetherMs])).toEqual([
+            ["vitest", "shop", 9_000],
+            ["jest", "blog", 5_000],
+            ["jest", "shop", 4_000],
+        ]);
+        expect(rows[2]).toMatchObject({ runs: 2, failed: 1, halfMs: 2_000, tenthMs: 2_800, longestMs: 3_000 });
+        expect(rows[1].failed).toBe(0);
+        expect(timesRows(jobs, { by: "command", sort: "runs" })[0]).toMatchObject({ project: "shop", runs: 2 });
+        expect(timesRows(jobs, { by: "project", sort: "together" }).map((row) => [row.name, row.project])).toEqual([
+            ["shop", null],
+            ["blog", null],
+        ]);
+        expect(timesRows(jobs, { by: "part", sort: "together" })[0].name).toBe("not noted");
+    });
 });

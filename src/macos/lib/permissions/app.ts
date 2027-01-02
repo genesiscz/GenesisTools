@@ -628,9 +628,24 @@ export function appBuildSlotWait(report: (line: string) => void = (line) => p.lo
  * With a `kind`, an agent's process first takes its turn in the pool (`tools pool`), then the slot: the pool keeps the
  * line and says who is in front, the lock keeps the files safe also while the pool is off. Without one only the lock.
  */
-export function withAppBuildSlot<T>(run: () => Promise<T>, kind?: "app-build" | "app-test"): Promise<T> {
-    const locked = () => withFileLock(appBuildLockPath(), run, appBuildSlotWait());
-    return kind ? withTurn({ kind, shown: shownAppJob(kind), say: (line) => p.log.info(line) }, locked) : locked();
+export function withAppBuildSlot<T>(
+    run: () => Promise<T>,
+    kind?: "app-build" | "app-test",
+    /** The package, for the metrics. Default: the folder in which this runs. */
+    folder?: string
+): Promise<T> {
+    const locked = (begin: () => void) =>
+        withFileLock(
+            appBuildLockPath(),
+            () => {
+                begin();
+                return run();
+            },
+            appBuildSlotWait()
+        );
+    return kind
+        ? withTurn({ kind, shown: shownAppJob(kind), folder, say: (line) => p.log.info(line) }, locked)
+        : locked(() => {});
 }
 
 const shownAppJob = (kind: "app-build" | "app-test"): string =>
@@ -671,10 +686,11 @@ export async function buildApp(options?: BuildAppOptions): Promise<BuildResult> 
     const requestedAt = Date.now();
     const caller = process.argv.slice(1).join(" ");
     const say = options?.onProgress ?? options?.onStep ?? ((line: string) => p.log.info(line));
-    const build = () =>
+    const build = (begin: () => void) =>
         withFileLock(
             lockPath,
             async () => {
+                begin();
                 const acquiredAt = Date.now();
                 logger.info({ lockPath, waitedMs: acquiredAt - requestedAt, caller }, "app build lock acquired");
                 let ok = false;

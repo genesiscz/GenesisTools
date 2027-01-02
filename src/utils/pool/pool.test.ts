@@ -1,26 +1,41 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { getGenesisToolsConfigPath } from "@genesiscz/utils/GenesisTools/config";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
+import { metrics, spoolDir } from "@genesiscz/utils/metrics";
 import { decide } from "@genesiscz/utils/power/decide";
 import { emptyPolicy } from "@genesiscz/utils/power/policy";
 import { readSharedSnapshot } from "@genesiscz/utils/power/reading";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import { isMac } from "@genesiscz/utils/test/skip";
 import { COMMAND_LINES } from "./__fixtures__/command-lines";
 import { agentVariables, sessionVariables } from "./agent";
-import { type AskDeps, type TurnRequest, waitForTurn } from "./ask";
+import { type AskDeps, settle, type TurnRequest, waitForTurn } from "./ask";
 import { type BusyProcess, busyJobs } from "./busy";
+import { JOB_RUN_METRIC, outcomeOfStatus, placeOf } from "./job-run";
 import { callersWorkers, kindOf, POOL_KINDS, shimPrograms } from "./kinds";
 import { kindsOf, modesOf, readPoolPolicy, SHIPPED_MODES } from "./policy";
 import { roomNow } from "./room";
-import { offFile, readPoolConfig, ticketsDir } from "./state";
-import { countedNow, dropTicket, ownerRecord, readLine, type Ticket, writeTicket } from "./tickets";
+import { isSwitchedOff, offFile, readPoolConfig, stateFor, ticketsDir } from "./state";
+import { countedNow, endFile, ownerRecord, readLine, type Ticket, writeTicket } from "./tickets";
+import { dropTrials, isTrialSession, type PoolTrial, readTrials, trialDir, trialFile } from "./trial";
 import { type Ask, turnOf } from "./turns";
 import { withTurn } from "./with-turn";
+
+/** What the metrics hear of ended jobs, oldest first, since the test began. */
+function jobRuns(
+    command: string
+): { value: number; dims: Record<string, unknown>; context: Record<string, unknown> }[] {
+    metrics.flush();
+    return readdirSync(spoolDir())
+        .flatMap((name) => readFileSync(join(spoolDir(), name), "utf8").split("\n"))
+        .filter((line) => line.includes(`"metric":"${JOB_RUN_METRIC}"`))
+        .map((line) => SafeJSON.parse(line, { strict: true }))
+        .filter(({ dims }) => dims.command === command);
+}
 
 const HERE = { cores: 16, felt: 6 };
 const AWAY = { cores: 16, felt: 16 };
@@ -274,6 +289,7 @@ describe("tickets and waiting", () => {
         callers: null,
         ownerPid,
         folder: "/work",
+        place: { project: "shop", part: "app" },
         session: "s",
         shown: `build ${ownerPid}`,
         ...change,
@@ -286,7 +302,7 @@ describe("tickets and waiting", () => {
     });
 
     afterEach(async () => {
-        dropTicket("off", dirname(offFile()));
+        rmSync(offFile(), { force: true });
         await Promise.all(
             children.splice(0).map((child) => {
                 child.kill("SIGKILL");
@@ -342,6 +358,48 @@ describe("tickets and waiting", () => {
         }
 
         expect(readLine(Date.now(), dir).waiting).toEqual([]);
+    });
+
+    test("a waiter with a trial keeps its place while the pool is off for all others", async () => {
+        const dir = freshDir();
+        const session = "33333333-cccc";
+        const first = sleeper();
+        mkdirSync(trialDir(), { recursive: true });
+        writeFileSync(offFile(), "");
+        writeFileSync(
+            trialFile(session),
+            SafeJSON.stringify({ v: 1, session, state: "yield", until: Date.now() + 60_000, by: "agent" })
+        );
+
+        try {
+            await waitForTurn(request(first.pid, { session }), deps(dir, "yield"));
+            const waiting = waitForTurn(request(sleeper().pid, { session }), deps(dir, "yield"));
+            await Bun.sleep(1_300);
+            expect(readLine(Date.now(), dir).waiting).toHaveLength(1);
+            first.kill("SIGKILL");
+            expect(await waiting).toMatchObject({ class: "utility" });
+        } finally {
+            dropTrials("all");
+        }
+    });
+
+    test("the length of a job is that of its process, also when nobody looked for a minute", () => {
+        const dir = freshDir();
+        const startedAt = Date.now() - 90_000;
+        const gone = { ...ownerRecord(process.pid), startedAt: 1_000 };
+        const seen = ticket({ owner: gone, startedAt, shown: "a seen end", project: "shop", part: "app", state: "on" });
+        const unseen = ticket({ owner: gone, startedAt, shown: "an unseen end" });
+        writeTicket(seen, dir);
+        writeTicket(unseen, dir);
+        // A test that failed after 20 s: exit code 1 stands above the 8 bits of a signal.
+        writeFileSync(endFile(seen.id, dir), `${startedAt + 20_000} 256\n`);
+
+        settle(readLine(Date.now(), dir), startedAt + 90_000, dir);
+        expect(jobRuns("a seen end")).toMatchObject([
+            { value: 20_000, dims: { outcome: "failed", project: "shop", part: "app", state: "on", by: "agent" } },
+        ]);
+        expect(jobRuns("an unseen end")).toMatchObject([{ value: 90_000, dims: { outcome: "unknown" } }]);
+        expect(readdirSync(dir)).toEqual([]);
     });
 
     test("what a job starts needs no turn of its own", async () => {
@@ -414,6 +472,105 @@ describe("work inside our own process", () => {
         }
 
         expect(existsSync(ticketsDir())).toBe(true);
+    });
+
+    test("is measured also while the pool is off, without the time in which it waited for its own lock", async () => {
+        const before = env.testing.snapshot();
+        const named = (shown: string) => ({ kind: "app-build", shown }) as const;
+
+        try {
+            asAgent("off");
+            const code = await withTurn(named("a build that fails"), async (begin) => {
+                await Bun.sleep(120);
+                begin();
+                await withTurn(named("a build inside"), async () => 0);
+                return 3;
+            });
+            expect(code).toBe(3);
+            await withTurn(named("a build that throws"), () => Promise.reject(new Error("no"))).catch(() => {});
+            env.testing.unset(session);
+            await withTurn(named("a build of a person"), async () => 0);
+        } finally {
+            env.testing.restore(before);
+        }
+
+        const [failed] = jobRuns("a build that fails");
+        expect(failed).toMatchObject({ dims: { outcome: "failed", state: "off", by: "agent" } });
+        expect(failed.value).toBeLessThan(100);
+        expect(Number(failed.context.waitedMs)).toBeGreaterThanOrEqual(115);
+        expect(jobRuns("a build inside")).toEqual([]);
+        expect(jobRuns("a build that throws")).toMatchObject([{ dims: { outcome: "failed" } }]);
+        expect(jobRuns("a build of a person")).toMatchObject([{ dims: { outcome: "ok", by: "person" } }]);
+    });
+});
+
+describe("a trial", () => {
+    const [session, other] = ["11111111-aaaa", "22222222-bbbb"];
+    const off = { policy: readPoolPolicy(undefined).policy, power: emptyPolicy(), problem: null };
+    const write = (change: Partial<PoolTrial> = {}): void => {
+        const trial: PoolTrial = { v: 1, session, state: "on", until: Date.now() + 60_000, by: "agent", ...change };
+        mkdirSync(trialDir(), { recursive: true });
+        writeFileSync(trialFile(trial.session), SafeJSON.stringify(trial));
+    };
+
+    afterEach(() => {
+        dropTrials("all");
+        rmSync(offFile(), { force: true });
+    });
+
+    test("gives the pool to one session while it is off for every other one", () => {
+        mkdirSync(dirname(offFile()), { recursive: true });
+        writeFileSync(offFile(), "");
+        write();
+
+        expect([isSwitchedOff(session), isSwitchedOff(other), isSwitchedOff()]).toEqual([false, true, true]);
+        expect([stateFor(session, off), stateFor(other, off), stateFor("", off)]).toEqual(["on", "off", "off"]);
+        expect(stateFor(session, { ...off, problem: "the config does not parse" })).toBe("off");
+        expect(stateFor(other, { ...off, policy: { ...off.policy, state: "yield" } })).toBe("off");
+    });
+
+    test("ends by itself, and its file goes, so the shims of that session stop to ask", () => {
+        write({ until: Date.now() - 1 });
+        write({ session: other });
+        expect(stateFor(session, off)).toBe("off");
+        expect(readTrials().map((trial) => trial.session)).toEqual([other]);
+        expect(dropTrials("ended")).toEqual([session]);
+        expect(readdirSync(trialDir())).toEqual([other]);
+    });
+
+    test("needs a name that is one file", () => {
+        expect(["", "../../etc/passwd", "a/b", ".hidden12", "short"].filter(isTrialSession)).toEqual([]);
+        expect(isTrialSession("0199f0c2-7a11-7d33-9f00-aaaaaaaaaaaa")).toBe(true);
+    });
+});
+
+describe("whose work it was", () => {
+    const repo = mkdtempSync(join(tmpdir(), "pool-place-"));
+    const git = (...args: string[]): void =>
+        void Bun.spawnSync(["git", "-C", join(repo, "shop"), ...args], { env: env.getProcessEnv() });
+
+    test("is the repository and the folder in it, and a worktree counts as its main checkout", () => {
+        mkdirSync(join(repo, "shop", "apps", "web"), { recursive: true });
+        git("init", "-q");
+        git("-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "one");
+        git("worktree", "add", "-q", "--detach", join(repo, "elsewhere"));
+        mkdirSync(join(repo, "elsewhere", "apps", "web"), { recursive: true });
+
+        expect(placeOf(join(repo, "shop"))).toEqual({ project: "shop", part: "." });
+        expect(placeOf(join(repo, "shop", "apps", "web"))).toEqual({ project: "shop", part: "apps/web" });
+        expect(placeOf(join(repo, "elsewhere", "apps", "web"))).toEqual({ project: "shop", part: "apps/web" });
+        expect(placeOf(repo)).toEqual({ project: null, part: null });
+    });
+
+    test("an exit code is a failure, and a signal is no failure of the command", () => {
+        expect([0, 256, 7 << 8, 15, 9, 0x8b].map(outcomeOfStatus)).toEqual([
+            "ok",
+            "failed",
+            "failed",
+            "stopped",
+            "stopped",
+            "stopped",
+        ]);
     });
 });
 

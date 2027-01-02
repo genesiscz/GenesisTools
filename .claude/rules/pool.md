@@ -7,7 +7,8 @@ paths:
 
 # tools pool
 
-The decisions and what was rejected: `docs/adr/0177-heavy-commands-of-agents-take-turns.md`. Use: `src/pool/README.md`.
+The decisions and what was rejected: `docs/adr/0177-heavy-commands-of-agents-take-turns.md`, and
+`docs/adr/0189-single-sessions-try-the-pool-on-the-owners-words.md`. Use: `src/pool/README.md`.
 
 - `src/utils/pool/` is the rule, the table and the tickets, `src/pool/` the shims, the commands and the minute look.
 - **A new kind of job is one row in `POOL_KINDS`** (`kinds.ts`) and one line in `__fixtures__/command-lines.ts`. The shims
@@ -24,4 +25,9 @@ The decisions and what was rejected: `docs/adr/0177-heavy-commands-of-agents-tak
 - **Code that saves the path of a program for later uses `bunProgram()` or `programOnPath()`**, never `Bun.which` or
   `process.execPath`: inside an agent's shell the first gives a shim, inside `tools` the second gives a copy of bun.
 - A test never runs `installPool` without a home of its own, and passes the folder of its stand-in programs.
-- An agent never switches the pool on: `install`, `yield` and `on` refuse without a person.
+- An agent never switches the pool on: `install`, `yield` and `on` refuse without a person. It may start a trial
+  (`tools pool trial start`) with the owner's words: two sessions, 48 hours. Do not widen these numbers.
+- **Ask `isSwitchedOff(session)` and `stateFor(session, config)`, never the config alone:** a session can have a trial.
+- **The end of a job comes from its watcher** (`lib/watch-end.ts`, `<ticket>.end`). `withTurn` measures its own work; the
+  work calls `begin` when it has its own lock, or the wait counts as work.
+- **The metrics service answers 10,000 events at most and does not say that it cut.** Read a span with `everyEvent`.

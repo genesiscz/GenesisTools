@@ -13,6 +13,7 @@ import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { renderShim } from "./shim";
+import { WATCH_END } from "./watch-end";
 
 const EXIT_CODE = 7;
 /** Longer than a front that waits for its lock. */
@@ -57,6 +58,7 @@ export function shimSandbox({ dir, front, kinds, state, real }: SandboxInput): S
     mkdirSync(config, { recursive: true });
     atomicWriteFileSync(join(config, "config.json"), SafeJSON.stringify({ pool: { state } }));
     atomicWriteFileSync(join(home, "front.js"), front);
+    atomicWriteFileSync(join(home, "watch-end.pl"), WATCH_END);
 
     for (const program of shimPrograms(kinds)) {
         const shim = renderShim({ program, kinds, home, bun: bunProgram(), saved: null });

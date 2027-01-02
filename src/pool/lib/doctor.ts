@@ -8,6 +8,7 @@ import {
     type PoolConfig,
     poolDir,
     readPoolConfig,
+    readTrials,
 } from "@genesiscz/utils/pool";
 import { bunProgram } from "@genesiscz/utils/process/program-on-path";
 import { binDir, frontPath, readShellFile, SHELL_FILES, shimTexts } from "./install";
@@ -114,6 +115,8 @@ async function frontFinding(): Promise<Finding> {
         : { level: "err", what: "front", detail: `exit ${code}: ${stderr.slice(0, 200) || stdout.slice(0, 200)}` };
 }
 
+const hasBlock = (path: string): boolean => readShellFile(path)?.includes(BLOCK_START) ?? false;
+
 function fileFindings(userHome: string): Finding {
     const texts = SHELL_FILES.map((name) => [name, readShellFile(join(userHome, name))] as const);
     const without = texts.filter(([, text]) => text !== null && !text.includes(BLOCK_START)).map(([name]) => name);
@@ -152,6 +155,13 @@ export async function examine(userHome = env.paths.getHome()): Promise<Finding[]
     const taskpolicy: Finding = existsSync("/usr/sbin/taskpolicy")
         ? { level: "ok", what: "class", detail: "taskpolicy is there" }
         : { level: "err", what: "class", detail: "/usr/sbin/taskpolicy is missing: nothing can run at utility" };
-    const rest = isInstalled ? [await frontFinding(), fileFindings(userHome), ...(await shellFindings())] : [];
+    // In a trial no shell file has the block: the queue of these sessions puts the shims on PATH.
+    const trials = readTrials();
+    const isOnlyTrial = trials.length > 0 && SHELL_FILES.every((name) => !hasBlock(join(userHome, name)));
+    const shells = (): Promise<Finding[]> | Finding[] =>
+        isOnlyTrial
+            ? [{ level: "ok", what: "trial", detail: `${trials.length} sessions, and no shell file has the block` }]
+            : shellFindings().then((found) => [fileFindings(userHome), ...found]);
+    const rest = isInstalled ? [await frontFinding(), ...(await shells())] : [];
     return [stateFinding(config), measured, taskpolicy, ...shims, ...rest];
 }

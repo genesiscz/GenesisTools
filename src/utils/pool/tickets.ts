@@ -5,7 +5,9 @@ import { logger } from "@genesiscz/utils/logger";
 import { buildPidRecord, classifyPidRecord, type PidRecord } from "@genesiscz/utils/process/pidfile";
 import { readProcess } from "@genesiscz/utils/process/processes";
 import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storage/atomic-file";
+import { type JobOutcome, outcomeOfStatus } from "./job-run";
 import type { JobClass } from "./kinds";
+import type { PoolState } from "./policy";
 import type { Ask } from "./turns";
 
 /**
@@ -31,6 +33,10 @@ export interface Ticket extends Ask {
     /** The first words, for the list: never the whole line, which can hold a secret. */
     shown: string;
     mode: string | null;
+    /** Whose work it is, and the state in which it got its turn. Absent in a ticket of older code. */
+    project?: string | null;
+    part?: string | null;
+    state?: PoolState;
 }
 
 /** A waiter that has not looked for so long is asleep and does not hold the line. */
@@ -53,15 +59,35 @@ export function hasEnded(owner: PidRecord): boolean {
 
 export function writeTicket(ticket: Ticket, dir: string): void {
     mkdirSync(dir, { recursive: true });
-    atomicWriteFileSync(join(dir, `${ticket.id}.json`), SafeJSON.stringify(ticket));
+    atomicWriteFileSync(ticketFile(ticket.id, dir), SafeJSON.stringify(ticket));
+}
+
+export const ticketFile = (id: string, dir: string): string => join(dir, `${id}.json`);
+/** Where the watcher of a job writes its end: `<epoch ms> <wait status>`. */
+export const endFile = (id: string, dir: string): string => join(dir, `${id}.end`);
+
+/** The end of a job as its watcher saw it, or null: no watcher, or it has not written yet. */
+export function readEnd(id: string, dir: string): { at: number; outcome: JobOutcome } | null {
+    try {
+        const [, at, status] = /^(\d{13}) (\d+)\n$/.exec(readFileSync(endFile(id, dir), "utf8")) ?? [];
+        return at ? { at: Number(at), outcome: outcomeOfStatus(Number(status)) } : null;
+    } catch (error) {
+        if (!isMissingFileError(error)) {
+            logger.debug({ error, id }, "pool: the end of a job could not be read");
+        }
+
+        return null;
+    }
 }
 
 export function dropTicket(id: string, dir: string): void {
-    try {
-        unlinkSync(join(dir, `${id}.json`));
-    } catch (error) {
-        if (!isMissingFileError(error)) {
-            logger.debug({ error, id }, "pool: a ticket could not be removed");
+    for (const path of [ticketFile(id, dir), endFile(id, dir)]) {
+        try {
+            unlinkSync(path);
+        } catch (error) {
+            if (!isMissingFileError(error)) {
+                logger.debug({ error, id }, "pool: a ticket could not be removed");
+            }
         }
     }
 }

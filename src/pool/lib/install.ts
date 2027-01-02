@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import {
+    dropTrials,
     isPoolSupported,
     kindsOf,
     type PoolConfig,
@@ -15,6 +16,7 @@ import { atomicWriteFileSync, isMissingFileError } from "@genesiscz/utils/storag
 import type { BunPlugin } from "bun";
 import { checkShims, STAND_IN } from "./check";
 import { renderBlock, renderPassThrough, renderShim, withBlock } from "./shim";
+import { WATCH_END, watcherPath } from "./watch-end";
 
 /**
  * The files that get the block. A login shell runs `path_helper`, which moves the folder back, so one file is not
@@ -97,13 +99,11 @@ export interface InstallResult {
 }
 
 /**
- * Writes the front, the shims and the block. The new shims run in a scratch folder first, and an old shim is replaced
- * only when they pass. The state of the pool does not change: while it is off, every shim runs its program at once.
+ * Writes the front and the shims, and no shell file, so nobody meets them yet. The new shims run in a scratch folder
+ * first, and an old shim is replaced only when they pass. The state of the pool does not change: while it is off, every
+ * shim runs its program at once. Answers the programs.
  */
-export async function installPool(
-    userHome = env.paths.getHome(),
-    standIns = writeStandIns(poolDir("check", "real"))
-): Promise<InstallResult> {
+export async function writeShims(standIns = writeStandIns(poolDir("check", "real"))): Promise<string[]> {
     if (!isPoolSupported()) {
         throw new Error("The pool works on macOS only: its class is the taskpolicy of macOS.");
     }
@@ -123,19 +123,27 @@ export async function installPool(
     }
 
     atomicWriteFileSync(frontPath(), front);
+    atomicWriteFileSync(watcherPath(), WATCH_END);
     const shims = shimTexts(config);
 
     for (const [program, text] of shims) {
         atomicWriteFileSync(join(binDir(), program), text, { mode: 0o755 });
     }
 
-    return { programs: [...shims.keys()], files: writeBlocks(userHome, renderBlock(binDir())) };
+    return [...shims.keys()];
+}
+
+/** `writeShims`, and the block that puts them on the PATH of every agent. */
+export async function installPool(userHome = env.paths.getHome(), standIns?: string): Promise<InstallResult> {
+    const programs = await writeShims(standIns);
+    return { programs, files: writeBlocks(userHome, renderBlock(binDir())) };
 }
 
 /** Takes the block away and leaves small files in the place of the shims that only find the real program. */
 export function uninstallPool(userHome = env.paths.getHome()): InstallResult {
     const programs = shimPrograms(kindsOf(readPoolConfig().policy)).filter((name) => existsSync(join(binDir(), name)));
     atomicWriteFileSync(poolDir("off"), "");
+    dropTrials("all");
 
     for (const program of programs) {
         atomicWriteFileSync(join(binDir(), program), renderPassThrough(program, programOnPath(program)), {

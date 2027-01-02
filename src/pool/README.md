@@ -13,10 +13,13 @@ tools pool install          # write the shims, and the block that puts them on t
 tools pool yield            # switch on the first step: builds step back, one key goes to one job
 tools pool doctor           # check the shims, the front and the shells of each agent
 tools pool off              # end it: every command runs as without the pool
+
+tools pool times            # which builds, tests and checks take long
 ```
 
 `install`, `uninstall`, `yield`, `on`, `off`, `away` and `auto` need you at a terminal: an agent cannot run them. When
-no tool works any more, `touch ~/.genesis-tools/pool/off` ends the pool too.
+no tool works any more, `touch ~/.genesis-tools/pool/off` ends the pool too, and removing the folder
+`~/.genesis-tools/pool/trial` ends every trial.
 
 ## Commands
 
@@ -25,6 +28,10 @@ Show:
 - `tools pool [--json]`: the state, the mode with its reason, the running and the waiting jobs.
 - `tools pool missed [--json]`: programs of agents that kept over 2 cores busy for over 20 seconds without a turn. A row
   is missing for them, or a shim did not see them.
+- `tools pool times [--since 7d] [--by command|part|project|kind] [--sort together|longest|half|runs] [--project <name>]
+  [--limit <n>] [--json]`: how often each command ran, how often it failed, and how long it took. It knows each test run,
+  type check and hook of GenesisTools, each app build, and every heavy command that had a turn. `part` is the folder in
+  the repository, such as one app.
 - `tools pool look [--json]`: one look now, about 3 seconds: how long a small loop and a timer take, and the busy cores
   of each agent job.
 
@@ -35,6 +42,15 @@ Steer:
   An agent may run this one.
 - `tools pool away [time]`: the big numbers, also while somebody uses the Mac.
 - `tools pool auto`: ends a choice by hand. An agent never ends a choice of yours.
+
+Try it with single sessions, while it is off for all others:
+
+- `tools pool trial`: who has a trial, until when, and on whose words.
+- `tools pool trial start <session…> [--for 12h] [--state on|yield]`: writes the shims and no shell file. An agent needs
+  your exact words, `--quote "…" --said-in <session>`, which are looked up in the messages that you wrote there in the last
+  48 hours. It may give a trial to two sessions, for 48 hours at most. The commands of the session meet the pool when
+  `~/.genesis-tools/pool/bin` stands first on their PATH.
+- `tools pool trial end`: ends every trial now.
 
 Set up:
 
@@ -125,8 +141,9 @@ tools metrics query GenesisTools pool.busy --since 7d --group-by kind,turn --agg
 tools metrics query GenesisTools pool.ask --since 7d --group-by kind --agg count,p50,p90,max
 ```
 
-`desk.late` is how late a timer came, `pool.run` the length of a job, `pool.gave-up` a job that ended while it waited,
-and `pool.skipped` a command with `GT_POOL=off`.
+`desk.late` is how late a timer came, `pool.run` the length of a job with its repository, folder, command and outcome
+(`tools pool times` shows it), `pool.gave-up` a job that ended while it waited, and `pool.skipped` a command with
+`GT_POOL=off`. The state `trial` marks the hours in which only single sessions had the pool.
 
 ## Troubleshooting
 

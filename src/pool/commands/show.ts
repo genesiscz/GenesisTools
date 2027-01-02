@@ -1,6 +1,14 @@
 import { formatClock, formatDuration } from "@genesiscz/utils/format";
 import { out } from "@genesiscz/utils/logger";
-import { isPoolSupported, isSwitchedOff, readLine, readPoolConfig, readRoom, ticketsDir } from "@genesiscz/utils/pool";
+import {
+    isPoolSupported,
+    isSwitchedOff,
+    readLine,
+    readPoolConfig,
+    readRoom,
+    readTrials,
+    ticketsDir,
+} from "@genesiscz/utils/pool";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
 import { look, readMemory } from "../lib/look";
@@ -20,11 +28,12 @@ export function registerShowCommands(program: Command): void {
         if (options.json) {
             const { state } = config.policy;
             const { running, waiting } = line;
-            out.result({ state, problem: config.problem, isOff, ...room, running, waiting, last: memory.last });
+            const trials = readTrials(now);
+            out.result({ state, problem: config.problem, isOff, trials, ...room, running, waiting, last: memory.last });
             return;
         }
 
-        out.println(statusText({ config, isOff, room, line, memory, now }));
+        out.println(statusText({ config, isOff, room, line, memory, trials: readTrials(now), now }));
     });
 
     program

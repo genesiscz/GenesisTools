@@ -24,6 +24,20 @@ export function lineOfProcess(command: string): string {
     return [program.replace(/^swift-(build|test)$/, "swift $1"), ...rest].join(" ");
 }
 
+function flagValue(args: readonly string[], ...flags: string[]): string | undefined {
+    const at = args.findIndex((word) => flags.includes(word.split("=")[0]));
+
+    if (at === -1) {
+        return undefined;
+    }
+
+    return args[at].includes("=") ? args[at].slice(args[at].indexOf("=") + 1) : args[at + 1];
+}
+
+/** The folder of the package that a command builds or tests: `--package-path` of SwiftPM, else where it runs. */
+export const packageOf = (args: readonly string[], cwd: string): string =>
+    resolve(cwd, flagValue(args, "--package-path") ?? ".");
+
 /**
  * The folder that a key of a folder stands for: the scratch folder of SwiftPM, because two trees of one package may
  * build side by side, else the folder in which the command runs.
@@ -33,14 +47,6 @@ export function folderOf(program: string, args: readonly string[], cwd: string):
         return cwd;
     }
 
-    const value = (...flags: string[]): string | undefined => {
-        const at = args.findIndex((word) => flags.includes(word.split("=")[0]));
-        return at === -1
-            ? undefined
-            : args[at].includes("=")
-              ? args[at].slice(args[at].indexOf("=") + 1)
-              : args[at + 1];
-    };
-    const scratch = value("--scratch-path", "--build-path");
-    return scratch ? resolve(cwd, scratch) : join(resolve(cwd, value("--package-path") ?? "."), ".build");
+    const scratch = flagValue(args, "--scratch-path", "--build-path");
+    return scratch ? resolve(cwd, scratch) : join(packageOf(args, cwd), ".build");
 }
