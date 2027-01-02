@@ -7,7 +7,7 @@ import type { Mark } from "../marks";
 import { runDetectors } from "../run";
 import type { ScienceId } from "../science";
 import { leanOf, type Meter, type Tested } from "./lean";
-import { momentsOf } from "./moment";
+import { type Moment, momentsOf } from "./moment";
 import { METER_MEANS, meterRow } from "./say";
 import { differenceOf, PUSHES, type Sign, signsOf } from "./sign";
 import { type Known, testOf } from "./truth";
@@ -240,6 +240,17 @@ describe("the signs of a moment", () => {
         // Once against never: 2 * (sqrt(1.375) - sqrt(0.375)).
         expect(gaps?.z).toBeCloseTo(1.12, 2);
         expect(of("repeats")?.z).toBeCloseTo(0, 5);
+    });
+
+    test("a gap in memory counts when the speaker tells it, and not when it is the reply to a question", () => {
+        const answer = { ...moments[1], question: "What did you do there?" };
+        const gaps = (moment: Moment) =>
+            signsOf({ evidence, file, marks: [] }, moment, moments).find(({ clue }) => clue === "memory-gaps");
+        // Twenty words of the answer come first.
+        expect(gaps(answer)?.z).toBeCloseTo(1.12, 2);
+        const reply = { ...answer, fromSec: 40.5 };
+        expect(gaps(reply)).toMatchObject({ z: null, say: expect.stringContaining("the reply to the question") });
+        expect(gaps({ ...reply, question: null })?.z).toBeGreaterThan(1);
     });
 
     test("what only a model marked pushes nothing until a person agrees", () => {

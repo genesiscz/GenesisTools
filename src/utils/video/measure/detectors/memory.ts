@@ -7,7 +7,7 @@ const ANY = "(?: [^ /]+){0,4}";
 
 const ENGLISH = (() => {
     const filler =
-        "(?: (?:really|quite|even|actually|honestly|exactly|clearly|fully|now|just|ever|anymore|any more|certain i|sure i|right|properly|precisely|specifically|necessarily|for the life of me|seem to|be able to|think i|think i can|know if i|possibly|always|fully))*";
+        "(?: (?:really|quite|even|actually|honestly|exactly|clearly|fully|now|just|ever|anymore|any more|(?:be )?certain i|(?:be )?sure i|right|properly|precisely|specifically|necessarily|for the life of me|seem to|be able to|think i|think i can|know if i|possibly|always|fully))*";
     const cannot =
         "(?:dont|didnt|cant|cannot|couldnt|wont|can not|do not|did not|could not|will not|(?:m|am|was|wasnt|im) (?:not |un)?able to|never could|never can|no longer)";
     const remember =
@@ -84,7 +84,7 @@ const bare = (text: string): string =>
 export const memory = detector({
     id: "memory",
     title: "Says that something is not remembered",
-    version: 2,
+    version: 3,
     group: "words",
     about: "speaker",
     science: "memory-gaps",

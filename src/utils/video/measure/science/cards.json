@@ -1693,8 +1693,8 @@
     },
     "memory-gaps": {
         "title": "Admitting a gap in memory",
-        "shows": "The speaker says they do not know or do not remember a part. This is a little more common in true accounts.",
-        "showsNot": "It does not make the rest true. A person can also use I do not recall to avoid an answer.",
+        "shows": "The speaker says, without being asked for it, that a part is not remembered. This is a little more common in true accounts.",
+        "showsNot": "It does not make the rest true. The reply to a question does not count, because a person can also use it to avoid an answer.",
         "strength": "weak",
         "lie": {
             "effect": "d",
@@ -1729,6 +1729,11 @@
                 "source": "amado-2016",
                 "where": "Table 2, criterion 15, d = 0.25 [0.17, 0.33], k = 34",
                 "quote": "15. Admitting lack of memory 34 2,305 0.25"
+            },
+            {
+                "source": "jagodzinski-2018",
+                "where": "Definition of criterion 15",
+                "quote": "this criterion is only present when the utterance is made without being prompted by the interviewer. Thus, saying \"I don't know\" or \"I can't remember\" as an answer to a direct question (...) does not count as admitting lack of memory"
             }
         ]
     },

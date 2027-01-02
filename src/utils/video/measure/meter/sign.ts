@@ -106,8 +106,14 @@ function rate(seen: Seen, moment: Moment, all: readonly Moment[], countIn: (one:
     };
 }
 
+/** What its studies do not count, although it was found. */
+interface Except {
+    is: (seen: Seen, moment: Moment, atSec: number) => boolean;
+    because: string;
+}
+
 const counted =
-    (detector: string, what: string): Look =>
+    (detector: string, what: string, except?: Except): Look =>
     (seen, moment, all) => {
         const ran = seen.file.ran.find((one) => one.detector === detector && one.of === moment.of);
 
@@ -115,13 +121,29 @@ const counted =
             return { missing: ran?.because ?? "it was not looked for with this speaker" };
         }
 
-        const countIn = (one: Moment) =>
-            seen.file.readings.filter(
-                (reading) =>
-                    reading.detector.id === detector && reading.of === one.of && isInside(one, reading.when.peakSec)
-            ).length;
+        const placesIn = (one: Moment): number[] =>
+            seen.file.readings
+                .filter(
+                    ({ detector: { id }, of, when }) => id === detector && of === one.of && isInside(one, when.peakSec)
+                )
+                .map(({ when }) => when.peakSec);
+        const countIn = (one: Moment) => placesIn(one).filter((atSec) => !except?.is(seen, one, atSec)).length;
+
+        if (except && countIn(moment) === 0 && placesIn(moment).length > 0) {
+            return { missing: except.because };
+        }
+
         return rate(seen, moment, all, countIn, what);
     };
+
+/** About one sentence, with the filler words that a reply starts with. */
+const REPLY_WORDS = 15;
+
+/** "What colour was it?" "I don't remember": the answer to a question, and no gap that somebody admits without being asked. */
+const inReply: Except = {
+    is: (seen, moment, atSec) => moment.question !== null && wordsIn(seen, { ...moment, toSec: atSec }) < REPLY_WORDS,
+    because: "it is the reply to the question, and the studies count only a gap that nobody asked about",
+};
 
 /** Marks that a person set or agreed with. What only a model says pushes no meter. */
 const marked =
@@ -150,7 +172,7 @@ const marked =
 export const PUSHES: Partial<Record<ScienceId, Look>> = {
     pitch: pitchOf,
     repeats: counted("repeats", "the same words again"),
-    "memory-gaps": counted("memory", "says that something is not remembered"),
+    "memory-gaps": counted("memory", "says that something is not remembered", inReply),
     "verifiable-details": marked("can-be-checked", "something that can be checked"),
     contradiction: marked("does-not-fit", "a passage that does not fit another one"),
 };

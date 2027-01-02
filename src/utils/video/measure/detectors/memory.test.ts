@@ -31,6 +31,7 @@ test.each([
     ["Call me before I forget.", 0],
     ["For the life of me, I cannot for the life of me recall it.", 1],
     ["Honestly, it slipped my mind.", 1],
+    ["I can't be certain I remember the door.", 1],
     ["I was there and then my mind went blank.", 1],
     ["Nemůžu si teď na to vzpomenout.", 1],
     ["Já jsem to už dávno zapomněla.", 1],

@@ -13,7 +13,8 @@ much of that reaches one moment of one person. A model that is asked for a perce
 
 1. **The meter is a sum over clues, in code** (`src/utils/video/measure/meter`). A clue pushes only when the range of its studies
    leaves out zero and what we read is what the studies counted. Today these are the pitch, repeated words and gaps in
-   memory, and two marks on words once a person set them or agreed.
+   memory, and two marks on words once a person set them or agreed. A gap in memory counts only when nobody asked for it:
+   "I don't remember" in the first 15 words of an answer is a reply, and the studies leave replies out.
 2. **It says "how many times more expected in a lie than in a truth", never the chance of a lie.** That chance needs the
    share of lies before anybody looked, which nobody knows for a video. 50 is "says nothing".
 3. **What is not known is a range.** The share of a group difference that reaches one moment goes from 0 to 1 (the point
