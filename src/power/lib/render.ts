@@ -1,4 +1,5 @@
 import { suggestCommand } from "@genesiscz/utils/cli";
+import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import { CONDITION_KEYS, CONDITIONS } from "@genesiscz/utils/power";
 import type { PowerGateView, PowerView } from "@genesiscz/utils/power/api";
@@ -12,7 +13,7 @@ import {
 import pc from "picocolors";
 import { heldGates, pauseLines, powerRows, presetText, ruleText } from "./format";
 
-const TOOL = "tools macos battery";
+const TOOL = toolCommand("power");
 const KEY_WIDTH = 12;
 
 function suggest(words: string[]): string {
@@ -52,22 +53,25 @@ function renderProblems(view: PowerView): void {
     }
 }
 
-/** GATE | RULE | DECISION, one row per gate. */
+/** "Published notes (daemon.share-md-auto-sync)": the name first, then what the config calls it. */
+function workCell(gate: PowerGateView, held: boolean): string {
+    const { id, title, member } = gate.info;
+    const name = title === member ? id : title;
+    return `${held ? pc.yellow(name) : name}${name === id ? "" : pc.dim(` (${id})`)}`;
+}
+
+/** WORK | RULE | DECISION, one row per gate. */
 export function renderGateTable(gates: readonly PowerGateView[]): void {
-    const table = createBoxTable(["GATE", "RULE", "DECISION"], { rowRules: false });
+    const table = createBoxTable(["WORK", "RULE", "DECISION"], { rowRules: false });
     for (const gate of gates) {
         const held = !gate.verdict.run;
-        table.push([
-            held ? pc.yellow(gate.info.id) : gate.info.id,
-            pc.dim(ruleText(gate)),
-            formatDotStatus(held ? "warn" : "ok", gate.summary),
-        ]);
+        table.push([workCell(gate, held), pc.dim(ruleText(gate)), formatDotStatus(held ? "warn" : "ok", gate.summary)]);
     }
 
     out.println(table.toString());
 }
 
-/** `tools macos battery`: power now, the rules' state, problems, and what is held right now. */
+/** Without a subcommand: power now, the rules' state, problems, and what is held right now. */
 export function renderStatus(view: PowerView): void {
     renderCliHeader("Battery and power rules", "power now, rules, holds");
     renderPower(view);
@@ -84,6 +88,8 @@ export function renderStatus(view: PowerView): void {
     renderCliSection("Next");
     out.println(`  ${pc.dim("rules:")}   ${suggest(["rules"])}`);
     out.println(`  ${pc.dim("preview:")} ${suggest(["check", "--assume", "battery,40"])}`);
+    out.println(`  ${pc.dim("log:")}     ${suggest(["log", "--since", "24h"])}`);
+    out.println(`  ${pc.dim("why:")}     ${suggest(["explain", "<name>"])}`);
     out.println(`  ${pc.dim("watch:")}   ${suggest(["monitor"])}`);
 }
 
@@ -118,7 +124,7 @@ export function renderRules(view: PowerView): void {
     renderCliSection("Change the rules");
     const lines: Array<[string, string[]]> = [
         ["domain default", ["rules", "set", "dev", "<preset|off|inherit>"]],
-        ["one gate", ["rules", "set", "pre-push.typecheck", "<preset|off|inherit>"]],
+        ["one piece", ["rules", "set", "<name or gate id>", "<preset|off|inherit>"]],
         ["a pattern", ["rules", "set", "pre-push.guard.*", "<preset|off|inherit>"]],
         ["new preset", ["rules", "preset", "<name>", "--when", "on=battery,below=90", "--when", "below=30"]],
         ["remove", ["rules", "preset", "<name>", "--remove", "--replace-with", "<preset>"]],

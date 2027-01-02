@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { createPowerStore } from "@genesiscz/utils/power";
 import { createPowerMethods } from "@genesiscz/utils/power/api";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import {
     CANCEL_ANSWER,
     makeScriptedBackend,
@@ -51,7 +51,7 @@ function powerCli(): PowerCli {
         daemonTasks: () => ["purge"],
         now: Date.now,
     });
-    return { store, methods };
+    return { store, methods, gates: [], tasks: [] };
 }
 
 async function edit(script: ScriptedStep[]): Promise<PowerCli> {

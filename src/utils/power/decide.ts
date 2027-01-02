@@ -1,10 +1,11 @@
-import type { PowerSignalName, PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { type GateId, gateInfo, patternCovers } from "./catalog";
-import { conditionSignals, evaluateCondition } from "./conditions";
-import { presetDef } from "./policy";
+import { firstMatch, ruleConditions, signalsOf } from "./rule";
+import type { PowerSignalName } from "./signals";
+import type { PowerSnapshot } from "./snapshot";
 import type {
     GateCaller,
     GateOverrides,
+    GateRule,
     GateVerdict,
     HeldVerdict,
     PauseScope,
@@ -48,19 +49,14 @@ export function resolveRule(input: { policy: PowerPolicy; gate: GateId }): Resol
 
     if (key !== null) {
         const rule = gates[key];
-        const origin: RuleOrigin = { kind: "gate", key, domain: info.domain };
-        if ("holdWhen" in rule) {
-            return { preset: null, holdWhen: rule.holdWhen, origin };
-        }
-
-        return fromPreset({ policy: input.policy, name: rule.preset, origin });
+        return resolved({ policy: input.policy, rule, origin: { kind: "gate", key, domain: info.domain } });
     }
 
     const domainPreset = input.policy[info.domain].preset;
     if (domainPreset !== undefined) {
-        return fromPreset({
+        return resolved({
             policy: input.policy,
-            name: domainPreset,
+            rule: { preset: domainPreset },
             origin: { kind: "domain", domain: info.domain },
         });
     }
@@ -68,13 +64,9 @@ export function resolveRule(input: { policy: PowerPolicy; gate: GateId }): Resol
     return null;
 }
 
-function fromPreset(input: { policy: PowerPolicy; name: string; origin: RuleOrigin }): ResolvedRule | null {
-    const def = presetDef(input.policy, input.name);
-    if (!def) {
-        return null;
-    }
-
-    return { preset: input.name, holdWhen: def.holdWhen, origin: input.origin };
+function resolved(input: { policy: PowerPolicy; rule: GateRule; origin: RuleOrigin }): ResolvedRule | null {
+    const holdWhen = ruleConditions(input.policy, input.rule);
+    return holdWhen && { preset: "preset" in input.rule ? input.rule.preset : null, holdWhen, origin: input.origin };
 }
 
 type PreRule =
@@ -133,7 +125,7 @@ export function neededSignals(input: PlanInput): Set<PowerSignalName> {
         return new Set();
     }
 
-    return new Set(pre.rule.holdWhen.flatMap(conditionSignals));
+    return new Set(signalsOf(pre.rule.holdWhen));
 }
 
 /** True only when `decide` would look at the reading. */
@@ -148,34 +140,26 @@ export function decide(input: DecideInput): GateVerdict {
         return pre.verdict;
     }
 
-    const unknown: string[] = [];
-    for (const condition of pre.rule.holdWhen) {
-        const result = evaluateCondition(condition, input.snapshot);
-        if (result.match) {
-            return {
-                gate: input.gate,
-                run: false,
-                hold: {
-                    action: pre.info.action,
-                    domain: pre.info.domain,
-                    family: pre.info.family,
-                    rule: pre.rule,
-                    matched: condition,
-                    reasons: result.reasons,
-                    snapshot: input.snapshot,
-                },
-            };
-        }
-
-        unknown.push(...result.unknown);
-    }
-
-    if (unknown.length > 0) {
+    const result = firstMatch(pre.rule.holdWhen, input.snapshot);
+    if (result.matched) {
         return {
             gate: input.gate,
-            run: true,
-            why: { kind: "power-unknown", rule: pre.rule, reasons: [...new Set(unknown)] },
+            run: false,
+            hold: {
+                action: pre.info.action,
+                domain: pre.info.domain,
+                family: pre.info.family,
+                rule: pre.rule,
+                matched: result.matched,
+                reasons: result.reasons,
+                snapshot: input.snapshot,
+            },
         };
+    }
+
+    if (result.unknown.length > 0) {
+        const reasons = [...new Set(result.unknown.flatMap((unknown) => unknown.reasons))];
+        return { gate: input.gate, run: true, why: { kind: "power-unknown", rule: pre.rule, reasons } };
     }
 
     return { gate: input.gate, run: true, why: { kind: "clear", rule: pre.rule } };

@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { z } from "zod";
-import { BUILTIN_PRESETS, checkGateKey, type GateKey, isBuiltinPreset } from "./catalog";
+import { checkGateKey, type GateKey } from "./catalog";
 import {
     CONDITION_KEYS,
     CONDITIONS,
-    type ConditionInput,
+    powerConditionSchema,
     splitConditionText,
     unescapeConditionItem,
 } from "./conditions";
+import type { ConditionInput } from "./conditions/values";
+import { BUILTIN_PRESETS, isBuiltinPreset } from "./presets";
 import {
     DOMAINS,
     type Domain,
@@ -23,26 +25,6 @@ import {
     type PowerPolicy,
     type PresetDef,
 } from "./types";
-
-/** One condition: at least one key, no unknown key. Built from the `CONDITIONS` rows. */
-export const powerConditionSchema = z
-    .strictObject({
-        on: CONDITIONS.on.schema.optional(),
-        batteryBelow: CONDITIONS.batteryBelow.schema.optional(),
-        adapterWattsBelow: CONDITIONS.adapterWattsBelow.schema.optional(),
-        draining: CONDITIONS.draining.schema.optional(),
-        lidClosed: CONDITIONS.lidClosed.schema.optional(),
-        keepAwake: CONDITIONS.keepAwake.schema.optional(),
-        keepAwakeBy: CONDITIONS.keepAwakeBy.schema.optional(),
-        lowPowerMode: CONDITIONS.lowPowerMode.schema.optional(),
-        thermalNotNominal: CONDITIONS.thermalNotNominal.schema.optional(),
-        systemWattsAbove: CONDITIONS.systemWattsAbove.schema.optional(),
-        wallWattsBelow: CONDITIONS.wallWattsBelow.schema.optional(),
-        inUse: CONDITIONS.inUse.schema.optional(),
-    })
-    .refine((condition) => Object.values(condition).some((value) => value !== undefined), {
-        message: "a condition needs at least one key",
-    }) satisfies z.ZodType<PowerCondition>;
 
 export const holdWhenSchema = z.array(powerConditionSchema).min(1, "holdWhen needs at least one condition");
 

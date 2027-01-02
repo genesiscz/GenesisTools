@@ -1,17 +1,11 @@
 import { defineApi, defineMethod, jsonSchemaOf } from "@genesiscz/utils/api-descriptor";
 import type { JsonSchema } from "@genesiscz/utils/api-descriptor/render";
-import {
-    type BatterySignal,
-    POWER_SIGNAL_NAMES,
-    type PowerSignalName,
-    type PowerSignalReads,
-    type PowerSnapshot,
-} from "@genesiscz/utils/macos/power";
 import { z } from "zod";
-import { BUILTIN_PRESETS, checkGateKey, type GateInfo, listGates } from "./catalog";
-import { NOBODY_THERE } from "./conditions";
+import { assumeSchema, assumeSnapshot, type PowerAssume } from "./assume";
+import { checkGateKey, type GateInfo, listGates } from "./catalog";
 import { decide, describeVerdict, resolveRule } from "./decide";
-import { failedSnapshot, readOverrides } from "./gate";
+import type { PowerGateName } from "./define";
+import { readOverrides } from "./gate";
 import {
     copyPresetDef,
     domainSchema,
@@ -20,6 +14,10 @@ import {
     powerPolicySchema,
     presetDefSchema,
 } from "./policy";
+import { BUILTIN_PRESETS } from "./presets";
+import { failedSnapshot } from "./reading";
+import { POWER_SIGNAL_NAMES, type PowerSignalName } from "./signals";
+import type { PowerSnapshot } from "./snapshot";
 import type { PolicyOp, PowerStore } from "./store";
 import type {
     GateOverrides,
@@ -32,159 +30,7 @@ import type {
     ResolvedRule,
 } from "./types";
 
-// ─── Assumed power (check --assume battery,40) ──────────────────────────────
-
-export const assumeSchema = z.strictObject({
-    source: z.enum(["ac", "battery", "ups"]).optional(),
-    percent: z.number().min(0).max(100).optional(),
-    lidClosed: z.boolean().optional(),
-    lowPowerMode: z.boolean().optional(),
-    keepAwakeBy: z.array(z.string().min(1)).optional(),
-    adapterWatts: z.number().min(0).optional(),
-    wallWatts: z.number().min(0).optional(),
-    systemWatts: z.number().min(0).optional(),
-    hot: z.boolean().optional(),
-    /** Somebody works at the Mac now, or nobody does. */
-    inUse: z.boolean().optional(),
-});
-
-export type PowerAssume = z.infer<typeof assumeSchema>;
-
-/** `battery,40`, `ac`, `battery,15,lid-closed,low-power,keep-awake=Amphetamine,adapter=30`: the CLI form. */
-export function parseAssume(text: string): { ok: true; assume: PowerAssume } | { ok: false; message: string } {
-    const assume: PowerAssume = {};
-    for (const part of text
-        .split(",")
-        .map((piece) => piece.trim())
-        .filter((piece) => piece.length > 0)) {
-        const equals = part.indexOf("=");
-        const name = equals === -1 ? part : part.slice(0, equals);
-        const value = equals === -1 ? undefined : part.slice(equals + 1);
-        const bare = value === undefined;
-        if (bare && (name === "ac" || name === "battery" || name === "ups")) {
-            assume.source = name;
-        } else if (/^\d+%?$/.test(part)) {
-            assume.percent = Number(part.replace("%", ""));
-        } else if (bare && name === "lid-closed") {
-            assume.lidClosed = true;
-        } else if (bare && name === "lid-open") {
-            assume.lidClosed = false;
-        } else if (bare && name === "low-power") {
-            assume.lowPowerMode = true;
-        } else if (bare && name === "hot") {
-            assume.hot = true;
-        } else if (bare && (name === "in-use" || name === "away")) {
-            assume.inUse = name === "in-use";
-        } else if (name === "keep-awake" && value) {
-            assume.keepAwakeBy = value.split("|").filter((app) => app.length > 0);
-        } else if (
-            (name === "adapter" || name === "wall" || name === "system") &&
-            value &&
-            /^\d+(\.\d+)?$/.test(value)
-        ) {
-            const key = name === "adapter" ? "adapterWatts" : name === "wall" ? "wallWatts" : "systemWatts";
-            assume[key] = Number(value);
-        } else {
-            return {
-                ok: false,
-                message: `unknown assumption "${part}" (ac, battery, <percent>, lid-closed, lid-open, low-power, hot, in-use, away, keep-awake=<app|app>, adapter=<W>, wall=<W>, system=<W>)`,
-            };
-        }
-    }
-
-    const parsed = assumeSchema.safeParse(assume);
-    if (!parsed.success) {
-        return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };
-    }
-
-    return { ok: true, assume: parsed.data };
-}
-
-function assumedBattery(base: BatterySignal | null, assume: PowerAssume): BatterySignal {
-    const source = assume.source ?? base?.source ?? "ac";
-    const percent = assume.percent ?? base?.battery?.percent ?? null;
-    const onBattery = source === "battery";
-    // A real reading on the other source says nothing about this one: its wall, battery watts and state are unknown.
-    const sameSource = base?.source === source;
-    const acState = sameSource ? (base?.battery?.state ?? "not-charging") : percent === 100 ? "charged" : "charging";
-    return {
-        source,
-        battery:
-            percent === null
-                ? null
-                : {
-                      percent,
-                      state: onBattery ? "discharging" : acState,
-                      minutesToEmpty: base?.battery?.minutesToEmpty ?? null,
-                      minutesToFull: base?.battery?.minutesToFull ?? null,
-                      cycleCount: base?.battery?.cycleCount ?? null,
-                  },
-        adapter: onBattery
-            ? null
-            : {
-                  ratedWatts: assume.adapterWatts ?? base?.adapter?.ratedWatts ?? null,
-                  name: base?.adapter?.name ?? null,
-              },
-        flow: {
-            wallWatts: assume.wallWatts ?? (onBattery ? 0 : sameSource ? (base?.flow.wallWatts ?? null) : null),
-            systemWatts: assume.systemWatts ?? base?.flow.systemWatts ?? null,
-            batteryWatts: onBattery
-                ? Math.max(sameSource ? (base?.flow.batteryWatts ?? 0) : 0, 1)
-                : sameSource
-                  ? (base?.flow.batteryWatts ?? null)
-                  : null,
-        },
-        reader: base?.reader ?? "ioreg",
-    };
-}
-
-/** A real reading with the assumed values laid over it; an assumed signal never fails. */
-export function assumeSnapshot(input: { base: PowerSnapshot | null; assume: PowerAssume; now: number }): PowerSnapshot {
-    const base = input.base?.signals ?? {};
-    const signals: PowerSignalReads = { ...base };
-    const a = input.assume;
-    const batteryBase = base.battery?.ok ? base.battery.value : null;
-    const touchesBattery = [a.source, a.percent, a.adapterWatts, a.wallWatts, a.systemWatts].some(
-        (v) => v !== undefined
-    );
-    if (touchesBattery) {
-        signals.battery = { ok: true, value: assumedBattery(batteryBase, a) };
-    }
-
-    if (a.lidClosed !== undefined) {
-        signals.lid = { ok: true, value: { lidClosed: a.lidClosed } };
-    }
-
-    if (a.lowPowerMode !== undefined) {
-        signals.powerMode = { ok: true, value: { mode: a.lowPowerMode ? "low" : "automatic" } };
-    }
-
-    if (a.keepAwakeBy !== undefined) {
-        const owners = a.keepAwakeBy.map((name, index) => ({
-            pid: index + 1,
-            name,
-            assertion: "PreventUserIdleSystemSleep",
-            label: null,
-            system: false,
-        }));
-        signals.keepAwake = { ok: true, value: { active: owners.length > 0, by: [...a.keepAwakeBy], owners } };
-    }
-
-    if (a.hot !== undefined) {
-        signals.thermal = {
-            ok: true,
-            value: a.hot
-                ? { level: "assumed", cpuSpeedLimit: null, nominal: false }
-                : { level: "nominal", cpuSpeedLimit: null, nominal: true },
-        };
-    }
-
-    if (a.inUse !== undefined) {
-        signals.presence = { ok: true, value: a.inUse ? { idleSeconds: 0, locked: false } : NOBODY_THERE };
-    }
-
-    return { at: input.now, signals };
-}
+export { assumeSchema, assumeSnapshot, type PowerAssume, parseAssume } from "./assume";
 
 // ─── The view (pure) ────────────────────────────────────────────────────────
 
@@ -402,6 +248,8 @@ export function createPowerMethods(deps: {
     store: PowerStore;
     readSignals: (names: PowerSignalName[]) => Promise<PowerSnapshot>;
     daemonTasks: () => readonly string[];
+    /** The names that the tools gave their work (`definePowerGate`). */
+    names?: readonly PowerGateName[];
     now: () => number;
     overrides?: () => GateOverrides;
 }): PowerMethods {
@@ -413,7 +261,7 @@ export function createPowerMethods(deps: {
         return buildPowerView({
             inputs: deps.store.read(),
             snapshot,
-            gates: listGates({ daemonTasks: deps.daemonTasks() }),
+            gates: listGates({ daemonTasks: deps.daemonTasks(), names: deps.names }),
             overrides,
             now,
             assumed: assume !== undefined,

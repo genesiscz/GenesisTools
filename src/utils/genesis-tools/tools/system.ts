@@ -116,8 +116,8 @@ export function meetingsConfigSetCommand(): string {
 }
 
 /** Lists the power rules, every gate and the problems found in the config. */
-export function macosBatteryRulesCommand(): string {
-    return toolCommand("macos battery rules");
+export function powerRulesCommand(): string {
+    return toolCommand("power rules");
 }
 
 /** Shows what macOS granted for Calendar access. */

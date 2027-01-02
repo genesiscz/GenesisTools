@@ -19,8 +19,8 @@ import {
     parsePmsetTherm,
     parsePowerMode,
     readBatterySignal,
-    readPowerSignals,
 } from "@genesiscz/utils/macos/power";
+import { readPowerSignals } from "@genesiscz/utils/power/signals";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
 
 const fixtures = join(moduleDir(import.meta), "fixtures", "power");

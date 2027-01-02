@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import type { BatterySignal, PowerSnapshot } from "@genesiscz/utils/macos/power";
+import type { BatterySignal } from "@genesiscz/utils/macos/power";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import { buildPowerView, parseAssume, toPolicyOp } from "./api";
-import { BUILTIN_PRESETS, checkGateKey, gateInfo, listGates } from "./catalog";
+import { checkGateKey, gateInfo, listGates } from "./catalog";
 import { conditionText, evaluateCondition } from "./conditions";
 import { decide, describeHold, neededSignals, OUTER_DECISION_TTL_MS } from "./decide";
 import { diffSnapshots, policyThresholds } from "./events";
 import { parseConditionText, parsePolicy, policyRevision, presetDef, withSeededGates } from "./policy";
+import { BUILTIN_PRESETS } from "./presets";
 import type { GateOverrides, PowerInputs, PowerPolicy } from "./types";
 
 const NOW = 1_800_000_000_000;

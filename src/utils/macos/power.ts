@@ -1,12 +1,8 @@
 import { logger } from "@genesiscz/utils/logger";
-import { type DeskPresence, readDeskPresence } from "@genesiscz/utils/macos/desk-presence";
-import { profiler } from "@genesiscz/utils/profile";
-
-const prof = profiler.scope("power");
 
 /**
- * The Mac's power signals: one pure parser per command text and one reader per signal, each with a deadline that
- * kills its child. `src/utils/power` asks only for the signals a rule needs (`readPowerSignals`).
+ * The Mac's power facts: one pure parser per command text and one reader per fact, each with a deadline that kills
+ * its child. The detectors in `src/utils/power/detectors/` call them; a rule reads only the facts it needs.
  */
 
 export type PowerSource = "ac" | "battery" | "ups";
@@ -82,38 +78,8 @@ export interface ThermalSignal {
     nominal: boolean;
 }
 
-/** Every signal by name. A new signal is one key here, one parser and one reader row in `POWER_SIGNAL_READERS`. */
-export interface PowerSignals {
-    battery: BatterySignal;
-    lid: LidSignal;
-    keepAwake: KeepAwakeSignal;
-    powerMode: PowerModeSignal;
-    thermal: ThermalSignal;
-    /** Not power, but it decides the same thing: whether heavy work may start now. */
-    presence: DeskPresence;
-}
-
-export type PowerSignalName = keyof PowerSignals;
-export const POWER_SIGNAL_NAMES = [
-    "battery",
-    "lid",
-    "keepAwake",
-    "powerMode",
-    "thermal",
-    "presence",
-] as const satisfies readonly PowerSignalName[];
-
 /** A signal read: its value, or why it could not be read. A failed read never reads as a value. */
 export type SignalRead<T> = { ok: true; value: T } | { ok: false; reason: string };
-
-export type PowerSignalReads = { [K in PowerSignalName]?: SignalRead<PowerSignals[K]> };
-
-/** The signals one decision run read. A signal that no condition needed is absent. */
-export interface PowerSnapshot {
-    /** Epoch ms of the read. */
-    at: number;
-    signals: PowerSignalReads;
-}
 
 /** Kept for the callers of the first reader (the daemon scheduler, transparent compress). */
 export interface PowerState {
@@ -579,49 +545,6 @@ export async function readThermalSignal(): Promise<SignalRead<ThermalSignal>> {
     }
 
     return { ok: true, value };
-}
-
-/** Never a failed read: a Mac too busy to answer says null, and the rule then counts it as used. */
-export async function readPresenceSignal(): Promise<SignalRead<DeskPresence>> {
-    return { ok: true, value: await readDeskPresence() };
-}
-
-export const POWER_SIGNAL_READERS: { [K in PowerSignalName]: () => Promise<SignalRead<PowerSignals[K]>> } = {
-    battery: readBatterySignal,
-    lid: readLidSignal,
-    keepAwake: readKeepAwakeSignal,
-    powerMode: readPowerModeSignal,
-    thermal: readThermalSignal,
-    presence: readPresenceSignal,
-};
-
-/** Reads the named signals at once (in parallel). A signal not named stays absent from the snapshot. */
-export async function readPowerSignals(
-    names: Iterable<PowerSignalName> = POWER_SIGNAL_NAMES,
-    readers: Partial<typeof POWER_SIGNAL_READERS> = {}
-): Promise<PowerSnapshot> {
-    const wanted = [...new Set(names)];
-    const signals: PowerSignalReads = {};
-    const at = Date.now();
-    await prof.measureAsync(`read ${wanted.join(",")}`, () =>
-        Promise.all(wanted.map((name) => readInto({ name, signals, readers })))
-    );
-    return { at, signals };
-}
-
-async function readInto<K extends PowerSignalName>(input: {
-    name: K;
-    signals: { [P in K]?: SignalRead<PowerSignals[P]> };
-    readers: Partial<typeof POWER_SIGNAL_READERS>;
-}): Promise<void> {
-    const reader: () => Promise<SignalRead<PowerSignals[K]>> =
-        input.readers[input.name] ?? POWER_SIGNAL_READERS[input.name];
-    try {
-        input.signals[input.name] = await reader();
-    } catch (err) {
-        logger.warn({ err, signal: input.name }, "power: a signal reader threw");
-        input.signals[input.name] = failed(`the ${input.name} reader threw`);
-    }
 }
 
 /**

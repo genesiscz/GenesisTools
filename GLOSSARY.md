@@ -94,3 +94,14 @@ these names.
   it came from. Moving it to the correct person keeps the same sample.
 - **Exclusion naming**: proposing a speaker because other candidates were ruled out. The remaining name is a
   question for individual review.
+
+## Power rules
+
+- **Detector**: one fact about the Mac (battery, lid, keep-awake, power mode, heat, somebody at the desk, load) with its one
+  reader, its line in the status and its words for a made-up Mac (`src/utils/power/detectors/`).
+- **Condition**: a question about one detector with a limit (`batteryBelow: 50`), and the sentences for a rule and for an
+  answer (`src/utils/power/conditions/`).
+- **Preset**: a named list of condition groups. One group that holds is enough.
+- **Gate**: one piece of work that asks the rules before it starts (`pre-push.typecheck`, `daemon.share-md-auto-sync`). Its
+  **title** is the name a person reads.
+- **Hold**: the answer "not now". A check on code is left out or refuses, background work waits and is asked again.

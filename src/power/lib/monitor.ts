@@ -2,7 +2,6 @@ import { abortableSleep, withTimeout } from "@genesiscz/utils/async";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
-import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import {
     describeEvent,
     diffSnapshots,
@@ -12,6 +11,7 @@ import {
     recordPowerEvent,
     recordPowerSample,
 } from "@genesiscz/utils/power";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import pc from "picocolors";
 import { readSignals } from "./context";
 import { clockSeconds, statusLine } from "./format";

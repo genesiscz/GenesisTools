@@ -4,7 +4,6 @@
  * The hub door (method table, view) is `@genesiscz/utils/power/api`.
  */
 export {
-    BUILTIN_PRESETS,
     checkGateKey,
     GATE_FAMILIES,
     GATE_FAMILY_NAMES,
@@ -14,20 +13,19 @@ export {
     type GateKey,
     type GateKeyCheck,
     gateInfo,
-    isBuiltinPreset,
     type KnownGateId,
     listGates,
     type RunnableGateId,
     type UngatedGateId,
 } from "./catalog";
 export {
-    assumeNobodyThere,
     CONDITION_KEYS,
     CONDITIONS,
     type ConditionKey,
     conditionKeys,
     conditionSignals,
     conditionText,
+    describeCondition,
     evaluateCondition,
 } from "./conditions";
 export {
@@ -40,16 +38,16 @@ export {
     OUTER_DECISION_TTL_MS,
     resolveRule,
 } from "./decide";
+export { definePowerGate, type PowerGateName } from "./define";
+export { assumeNobodyThere } from "./detectors/presence";
 export { describeEvent, diffSnapshots, type PowerEvent, type PowerEventKind, policyThresholds } from "./events";
 export {
     type CheckOutcome,
     type CheckRunOutcome,
     decisionEnv,
-    emptySnapshot,
     enforceGate,
     evaluateGate,
     exitCodeOf,
-    failedSnapshot,
     type GatedResult,
     type GateRuntime,
     HELD_EXIT_CODE,
@@ -61,8 +59,16 @@ export {
     recordPowerSample,
     reportHold,
     runGated,
-    wholeReadFailure,
 } from "./gate";
+export {
+    noteAnswers,
+    type PowerLogEntry,
+    type PowerLogKind,
+    type PowerMemory,
+    type PowerWaiting,
+    readPowerLog,
+    readPowerMemory,
+} from "./log";
 export {
     PAUSE_SCOPES,
     parseConditionText,
@@ -71,6 +77,11 @@ export {
     policyRevision,
     withSeededGates,
 } from "./policy";
+export { BUILTIN_PRESETS, isBuiltinPreset } from "./presets";
+export { emptySnapshot, failedSnapshot, wholeReadFailure } from "./reading";
+export { type ConditionsMatch, firstMatch, ruleConditions, signalsOf } from "./rule";
+export { detectorOf, POWER_SIGNAL_NAMES, type PowerSignalName, type PowerSignals, readPowerSignals } from "./signals";
+export { type PowerSnapshot, signalValue } from "./snapshot";
 export {
     applyOpsToRaw,
     createPowerStore,

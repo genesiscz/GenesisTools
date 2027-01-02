@@ -1,19 +1,17 @@
 import { outputAgentInstructions } from "@genesiscz/utils/ai/agent-instructions";
 import { env } from "@genesiscz/utils/env";
-import { macosBatteryRulesCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import { powerRulesCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { logger } from "@genesiscz/utils/logger";
-import {
-    type PowerSignalName,
-    type PowerSignalReads,
-    type PowerSnapshot,
-    readPowerSignals,
-} from "@genesiscz/utils/macos/power";
 import type { Dims } from "@genesiscz/utils/metrics";
 import { metrics } from "@genesiscz/utils/metrics";
 import { type GateId, gateInfo, type RunnableGateId } from "./catalog";
-import { conditionText, signalValue } from "./conditions";
+import { conditionText } from "./conditions";
 import { decide, describeHold, neededSignals } from "./decide";
 import { describeEvent, type PowerEvent } from "./events";
+import { noteAnswers, noteHold } from "./log";
+import { emptySnapshot } from "./reading";
+import { type PowerSignalName, readPowerSignals } from "./signals";
+import { type PowerSnapshot, signalValue } from "./snapshot";
 import { createPowerStore, type PowerStore } from "./store";
 import type { GateCaller, GateOverrides, GateVerdict, HeldVerdict, PowerInputs } from "./types";
 
@@ -67,34 +65,8 @@ function warnProblemsOnce(inputs: PowerInputs): void {
     out.printlnErr(
         `warning: power: ${inputs.problems.length} power rule entries were ignored (${inputs.problems
             .map((problem) => `${problem.path}: ${problem.message}`)
-            .join("; ")}). ${macosBatteryRulesCommand()} shows them.`
+            .join("; ")}). ${powerRulesCommand()} shows them.`
     );
-}
-
-/** An empty reading: no signal was needed. */
-export function emptySnapshot(at: number): PowerSnapshot {
-    return { at, signals: {} };
-}
-
-/** A reading where every named signal failed with one reason (a read that timed out or threw as a whole). */
-export function failedSnapshot(input: { names: Iterable<PowerSignalName>; at: number; reason: string }): PowerSnapshot {
-    const signals: PowerSignalReads = {};
-    for (const name of input.names) {
-        signals[name] = { ok: false, reason: input.reason };
-    }
-
-    return { at: input.at, signals };
-}
-
-/** The reason when the reading holds signals and none of them was read; null when one was, or none was asked. */
-export function wholeReadFailure(snapshot: PowerSnapshot): string | null {
-    const reads = Object.values(snapshot.signals).filter((read) => read !== undefined);
-    if (reads.length === 0 || reads.some((read) => read.ok)) {
-        return null;
-    }
-
-    const failed = reads.find((read) => !read.ok);
-    return failed && !failed.ok ? failed.reason : null;
 }
 
 /**
@@ -102,6 +74,20 @@ export function wholeReadFailure(snapshot: PowerSnapshot): string | null {
  * `enforceGate` and `runGated` add the sentence, the log line and the metrics.
  */
 export async function evaluateGate(input: { gate: GateId; runtime?: GateRuntime }): Promise<GateVerdict> {
+    return (await askGate(input)).verdict;
+}
+
+/** The answer a door acts on, so the change log hears of it. */
+async function enforcedAnswer(input: { gate: GateId; runtime: GateRuntime }): Promise<GateVerdict> {
+    const { verdict, snapshot, now } = await askGate(input);
+    await noteAnswers({ verdicts: [verdict], snapshot, now });
+    return verdict;
+}
+
+async function askGate(input: {
+    gate: GateId;
+    runtime?: GateRuntime;
+}): Promise<{ verdict: GateVerdict; snapshot: PowerSnapshot; now: number }> {
     const runtime = input.runtime ?? {};
     const now = (runtime.now ?? Date.now)();
     const inputs = storeOf(runtime).read();
@@ -126,7 +112,7 @@ export async function evaluateGate(input: { gate: GateId; runtime?: GateRuntime 
         );
     }
 
-    return verdict;
+    return { verdict, snapshot, now };
 }
 
 /** Decide; on a hold say it (stderr, day log, `gate.held`). Reads power at most once, only when a rule needs it. */
@@ -135,7 +121,7 @@ export async function enforceGate(
     caller: GateCaller,
     runtime: GateRuntime = {}
 ): Promise<GateVerdict> {
-    const verdict = await evaluateGate({ gate, runtime });
+    const verdict = await enforcedAnswer({ gate, runtime });
     if (!verdict.run) {
         reportHold(verdict, caller);
     }
@@ -156,7 +142,7 @@ export async function runGated(
     runtime: GateRuntime = {}
 ): Promise<GatedResult> {
     const now = (runtime.now ?? Date.now)();
-    const verdict = await evaluateGate({ gate: input.gate, runtime });
+    const verdict = await enforcedAnswer({ gate: input.gate, runtime });
     const trigger = gateInfo(input.gate)?.family ?? "run";
     if (!verdict.run) {
         reportHold(verdict, input.caller);
@@ -290,6 +276,10 @@ export function reportHold(verdict: HeldVerdict, caller: GateCaller): void {
         command: caller.command,
         matched,
     });
+    if (hold.domain === "dev") {
+        noteHold({ verdict, where: caller.where, now: Date.now() });
+    }
+
     if (hold.action === "refuse") {
         outputAgentInstructions({
             severity: "warning",

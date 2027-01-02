@@ -1,6 +1,7 @@
 import { parseDuration } from "@genesiscz/utils/format";
-import { checkGateKey, isDomain, type PowerCondition, parseConditionText } from "@genesiscz/utils/power";
+import { checkGateKey, type GateInfo, isDomain, type PowerCondition, parseConditionText } from "@genesiscz/utils/power";
 import type { PolicyOpInput } from "@genesiscz/utils/power/api";
+import { workByName } from "./work";
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; message: string };
 
@@ -35,6 +36,27 @@ export function ruleSetOp(target: string, value: string): Parsed<PolicyOpInput> 
     }
 
     return { ok: true, value: { op: "set-gate", key: check.key, rule: { preset: word } } };
+}
+
+/** `rules set` for a target that can also be a name: one op for each gate that has it. */
+export function ruleSetOps(input: {
+    target: string;
+    value: string;
+    gates: ReadonlyArray<{ info: GateInfo }>;
+}): Parsed<PolicyOpInput[]> {
+    const exact = ruleSetOp(input.target, input.value);
+    const named = exact.ok ? [] : workByName(input.gates, input.target);
+    const parsed = named.length === 0 ? [exact] : named.map(({ info }) => ruleSetOp(info.id, input.value));
+    const ops: PolicyOpInput[] = [];
+    for (const op of parsed) {
+        if (!op.ok) {
+            return op;
+        }
+
+        ops.push(op.value);
+    }
+
+    return { ok: true, value: ops };
 }
 
 /** `--when on=battery,below=90 --when below=30`: each flag is one AND-group, the groups are OR-ed. */

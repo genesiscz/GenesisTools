@@ -3,7 +3,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
-import type { PowerSignalName, PowerSnapshot } from "@genesiscz/utils/macos/power";
 import {
     type GateCaller,
     type GateOverrides,
@@ -11,6 +10,8 @@ import {
     type PowerInputs,
     parsePolicy,
 } from "@genesiscz/utils/power";
+import type { PowerSignalName } from "@genesiscz/utils/power/signals";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import type { DaemonTask, RunResult, TaskState } from "./types";
 
 const logsBaseDir = mkdtempSync(join(tmpdir(), "scheduler-test-"));
@@ -1222,6 +1223,36 @@ describe("power rules", () => {
         });
         await readTickPower({ tasks: [task, other], now, inputs: () => both, overrides: () => open, readSignals });
         expect(reads).toEqual([["battery"]]);
+    });
+
+    test("the change log hears of every task and named job, also of one that is not due or that waited 20 hours", async () => {
+        const { IN_USE_HOLD_LIMIT_MS, tickAnswers } = await import("./scheduler");
+        const now = new Date("2026-12-04T04:00:00Z");
+        const waitedLong = new Date(now.getTime() - IN_USE_HOLD_LIMIT_MS);
+        const used = { presence: { ok: true as const, value: { idleSeconds: 5, locked: false } } };
+        const snapshot = battery({ source: "ac", percent: 80, at: now.getTime() });
+        const answers = tickAnswers({
+            tasks: [task, { ...task, name: "patient" }, { ...task, name: "off", enabled: false }],
+            taskStates: new Map<string, TaskState>([
+                ["purge", { nextRunAt: new Date(now.getTime() + 60_000), attemptCount: 0, running: false }],
+                ["patient", { nextRunAt: now, attemptCount: 0, running: false, powerHeld: true, slotAt: waitedLong }],
+            ]),
+            power: {
+                inputs: inputsWith({
+                    "daemon.*": { holdWhen: [{ inUse: 10 }] },
+                    "job.build-purge": { holdWhen: [{ on: "ac" }] },
+                }),
+                overrides: open,
+                snapshot: { ...snapshot, signals: { ...snapshot.signals, ...used } },
+            },
+            now,
+        });
+        const runs = Object.fromEntries(answers.map(({ gate, run }) => [gate, run]));
+
+        expect(runs["daemon.purge"]).toBe(false);
+        expect(runs["daemon.patient"]).toBe(true);
+        expect(runs["job.build-purge"]).toBe(false);
+        expect(Object.keys(runs)).not.toContain("daemon.off");
     });
 
     test("a failed or late power read lets the run start (power unknown), and nothing is held", async () => {

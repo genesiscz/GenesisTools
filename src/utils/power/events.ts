@@ -1,7 +1,7 @@
-import type { PowerSnapshot, ThermalSignal } from "@genesiscz/utils/macos/power";
-import { BUILTIN_PRESETS } from "./catalog";
-import { signalValue } from "./conditions";
+import type { ThermalSignal } from "@genesiscz/utils/macos/power";
 import { gateEntries } from "./policy";
+import { BUILTIN_PRESETS } from "./presets";
+import { type PowerSnapshot, signalValue } from "./snapshot";
 import type { PowerCondition, PowerPolicy } from "./types";
 
 export type PowerEventKind =

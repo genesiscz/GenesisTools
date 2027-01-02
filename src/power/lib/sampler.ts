@@ -10,7 +10,7 @@ export const SAMPLE_TASK_NAME = "power-sample";
 export const DEFAULT_SAMPLE_EVERY = "10m";
 
 export function sampleTaskCommand(): string {
-    return toolCommand("macos battery sample");
+    return toolCommand("power sample");
 }
 
 export interface SamplerStatus {

@@ -1,4 +1,5 @@
-import { macosBatteryRulesCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import { powerRulesCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import type { PowerGateName } from "./define";
 import type { Domain, HoldAction } from "./types";
 
 interface MemberDef {
@@ -189,26 +190,19 @@ export interface GateInfo {
     domain: Domain;
     action: HoldAction;
     title: string;
+    /** What it does, in words a person knows; null when nobody wrote it. */
+    explain: string | null;
     runs: string | null;
     check: string;
     /** Why it is never held; null for a gate the rules may hold. */
     ungated: string | null;
 }
 
-/** Built-in presets. Their names cannot be redefined. */
-export const BUILTIN_PRESETS = {
-    off: { description: "Never holds", holdWhen: [] },
-    "on-battery": { description: "On battery", holdWhen: [{ on: "battery" }] },
-} as const;
-
-export type BuiltinPresetName = keyof typeof BUILTIN_PRESETS;
-
-export function isBuiltinPreset(name: string): name is BuiltinPresetName {
-    return Object.hasOwn(BUILTIN_PRESETS, name);
-}
-
-/** The family and member of a gate id; null for an unknown family or an unknown member of a closed family. */
-export function gateInfo(id: string): GateInfo | null {
+/**
+ * The family and member of a gate id; null for an unknown family or an unknown member of a closed family. A name from
+ * `definePowerGate()` gives it its title.
+ */
+export function gateInfo(id: string, name?: PowerGateName): GateInfo | null {
     const dot = id.indexOf(".");
     if (dot <= 0 || dot === id.length - 1) {
         return null;
@@ -233,7 +227,8 @@ export function gateInfo(id: string): GateInfo | null {
         member,
         domain: family.domain,
         action: family.action,
-        title: def?.title ?? member,
+        title: name?.title ?? def?.title ?? member,
+        explain: name?.explain ?? null,
         runs: def?.runs ?? null,
         check: def?.check ?? member,
         ungated,
@@ -241,8 +236,11 @@ export function gateInfo(id: string): GateInfo | null {
 }
 
 /** Every static gate, plus one per daemon task and job name given (open families have no fixed list). */
-export function listGates(input: { daemonTasks?: readonly string[]; jobs?: readonly string[] } = {}): GateInfo[] {
-    const ids = new Set<string>();
+export function listGates(
+    input: { daemonTasks?: readonly string[]; jobs?: readonly string[]; names?: readonly PowerGateName[] } = {}
+): GateInfo[] {
+    const names = new Map<string, PowerGateName>(input.names?.map((name) => [name.id, name]));
+    const ids = new Set<string>([...names.keys()].filter((id) => id.startsWith("job.")));
     for (const familyName of GATE_FAMILY_NAMES) {
         const family: FamilyDef = GATE_FAMILIES[familyName];
         for (const member of [...Object.keys(family.members), ...Object.keys(family.ungated)]) {
@@ -258,7 +256,7 @@ export function listGates(input: { daemonTasks?: readonly string[]; jobs?: reado
         ids.add(`job.${job}`);
     }
 
-    return [...ids].map((id) => gateInfo(id)).filter((info): info is GateInfo => info !== null);
+    return [...ids].map((id) => gateInfo(id, names.get(id))).filter((info): info is GateInfo => info !== null);
 }
 
 /** A config key, checked: an exact id the rules may hold, or `<family>[.<prefix>].*`. */
@@ -283,7 +281,7 @@ export function checkGateKey(key: string): GateKeyCheck {
         ) {
             return {
                 ok: false,
-                message: `"${key}" covers no ${familyName} gate the rules may hold (${macosBatteryRulesCommand()} --json lists them)`,
+                message: `"${key}" covers no ${familyName} gate the rules may hold (${powerRulesCommand()} --json lists them)`,
             };
         }
 
@@ -298,7 +296,7 @@ export function checkGateKey(key: string): GateKeyCheck {
 
     const info = gateInfo(key);
     if (!info) {
-        return { ok: false, message: `"${key}" is not a gate (${macosBatteryRulesCommand()} --json lists them)` };
+        return { ok: false, message: `"${key}" is not a gate (${powerRulesCommand()} --json lists them)` };
     }
 
     if (info.ungated !== null) {

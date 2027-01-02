@@ -6,7 +6,7 @@ import { logger } from "@genesiscz/utils/logger";
 import type { Storage } from "@genesiscz/utils/storage";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
-import { checkGateKey, type GateKey, isBuiltinPreset } from "./catalog";
+import { checkGateKey, type GateKey } from "./catalog";
 import {
     emptyPolicy,
     gateEntryProblem,
@@ -20,6 +20,7 @@ import {
     presetNameSchema,
     RESERVED_PRESET_NAMES,
 } from "./policy";
+import { isBuiltinPreset } from "./presets";
 import {
     DOMAINS,
     type Domain,

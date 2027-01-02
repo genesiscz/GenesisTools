@@ -25,7 +25,6 @@ import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { dayLogsDir } from "@genesiscz/utils/logger/day-logs";
-import { type PowerSignalName, type PowerSnapshot, readPowerSignals } from "@genesiscz/utils/macos/power";
 import {
     type CheckOutcome,
     createPowerStore,
@@ -49,6 +48,8 @@ import {
     reportHold,
     runGated,
 } from "@genesiscz/utils/power";
+import { type PowerSignalName, readPowerSignals } from "@genesiscz/utils/power/signals";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import { descendantPids, readProcessesWithUsage } from "@genesiscz/utils/process/processes";
 import { formatTable } from "@genesiscz/utils/table";
 import { spawnWithDeadline } from "./spawn-deadline";

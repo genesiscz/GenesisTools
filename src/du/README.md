@@ -448,7 +448,7 @@ for the full walk that runs once a week.
 - With a load of more than one per core while you work, or four while nobody is there, it waits until the last snapshot
   is a day old.
 - The first and the weekly full walk wait until the screen is locked or nobody touched the Mac for 10 minutes.
-- It runs at background priority with two threads, and the power rules of `tools macos battery` can hold it.
+- It runs at background priority with two threads, and the rules of [`tools power`](../power/README.md) can hold it.
 
 The daily clones scan reads the same state files, so the two tasks do not list the same trees twice: it lists only the
 folders that changed or that hold a file it could clone ([`tools macos clones`](../macos/README.md), "The native

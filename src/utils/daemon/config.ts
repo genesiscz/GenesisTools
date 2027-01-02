@@ -340,6 +340,11 @@ export async function updateTask(
     return updated;
 }
 
+/** A run held back by the power rules is tried again after this long. */
+export const POWER_RECHECK_MS = 15 * 60_000;
+/** A run held only because somebody uses the Mac starts anyway after this long, so a daily job never misses a day. */
+export const IN_USE_HOLD_LIMIT_MS = 20 * 3_600_000;
+
 /** The power gate of a daemon task. */
 export function daemonGateId(taskName: string): GateId {
     return `daemon.${taskName}`;

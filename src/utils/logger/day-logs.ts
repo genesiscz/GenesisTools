@@ -13,7 +13,9 @@ import { genesisToolsDir } from "@genesiscz/utils/storage/root";
  * - `failures`: `<day>-failures.jsonl`, the failed tool runs (`cli/failures/record.ts`, and the app launcher's
  *   `LauncherFailures.swift`);
  * - `processes`: `<day>-processes.jsonl`, one start line per bun process (`bun/process-mark.ts`), which names the script
- *   behind a macOS crash report.
+ *   behind a macOS crash report;
+ * - `power`: `<day>-power.jsonl`, when the power rules began to hold a job and when they let it run again
+ *   (`power/log.ts`).
  *
  * Once a day is old enough the daily pass (`@genesiscz/utils/compress/daily`) stores the file as `<name>.zst` (seekable
  * zstd). Every reader finds a day through {@link dayLogPath} or {@link listDayLogs} and reads it with `readLinesSync` /
@@ -25,6 +27,7 @@ export const DAY_LOG_KINDS = {
     profiling: { suffix: "-profiling.log" },
     failures: { suffix: "-failures.jsonl" },
     processes: { suffix: "-processes.jsonl" },
+    power: { suffix: "-power.jsonl" },
 } as const satisfies Record<string, { suffix: string }>;
 
 export type DayLogKind = keyof typeof DAY_LOG_KINDS;

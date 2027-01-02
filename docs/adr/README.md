@@ -255,3 +255,9 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0166 | [A long transcript is checked by samples, and its scans outlive the process](0166-a-long-transcript-is-checked-by-samples.md) | Accepted | 2026-12-30 |
 | 0167 | [One store for every usage event of the agents' transcripts](0167-one-store-for-every-usage-event.md) | Accepted | 2026-12-30 |
 | 0168 | [Burst metrics keep their daily totals, not their single events](0168-burst-metrics-keep-daily-totals.md) | Accepted | 2026-12-30 |
+
+## Power rules
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0188 | [A power fact, a condition and a name are each defined once, and a change of an answer is a line](0188-a-power-fact-is-defined-once.md) | Accepted | 2027-01-02 |

@@ -1,5 +1,8 @@
-import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import type { GateFamily, GateId } from "./catalog";
+import type { PowerCondition } from "./conditions";
+import type { PowerSnapshot } from "./snapshot";
+
+export type { PowerCondition };
 
 /** Whose work a gate holds: `dev` (checks on code) or `tooling` (what GenesisTools does on its own). */
 export const DOMAINS = ["dev", "tooling"] as const;
@@ -11,28 +14,6 @@ export function isDomain(name: string): name is Domain {
 
 /** skip: continue as passed; refuse: exit 75, never a pass; defer: the daemon tries again later. */
 export type HoldAction = "skip" | "refuse" | "defer";
-
-/** The keys of one condition AND together; a preset's `holdWhen` ORs its conditions. Rows: `CONDITIONS`. */
-export interface PowerCondition {
-    on?: "battery" | "ac";
-    /** 1 to 100; never true without a battery. */
-    batteryBelow?: number;
-    /** On AC through a charger rated under N W; never true on battery or with an unreported charger. */
-    adapterWattsBelow?: number;
-    /** The battery gives power: on battery, or a charger too weak for the load. */
-    draining?: true;
-    lidClosed?: boolean;
-    /** A process that is not a macOS daemon keeps the Mac awake (Amphetamine, caffeinate). */
-    keepAwake?: boolean;
-    /** Any of these processes keeps the Mac awake (names as `pmset -g assertions` prints them). */
-    keepAwakeBy?: string[];
-    lowPowerMode?: boolean;
-    thermalNotNominal?: true;
-    systemWattsAbove?: number;
-    wallWattsBelow?: number;
-    /** The keyboard or the pointer was used in the last N minutes, and the screen is not locked. */
-    inUse?: number;
-}
 
 export interface PresetDef {
     description?: string;

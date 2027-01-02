@@ -3,8 +3,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
-import type { PowerSignalName, PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { metrics, spoolDir } from "@genesiscz/utils/metrics";
+import type { PowerSignalName } from "@genesiscz/utils/power/signals";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import { Storage } from "@genesiscz/utils/storage";
 import { createPowerMethods } from "./api";
 import {
@@ -15,9 +16,9 @@ import {
     readOverrides,
     recordPowerSample,
     runGated,
-    wholeReadFailure,
 } from "./gate";
 import { parsePolicy, policyRevision } from "./policy";
+import { wholeReadFailure } from "./reading";
 import { applyOpsToRaw, createPowerStore, PolicyOpError, PowerRevisionConflictError, type PowerStore } from "./store";
 import type { GateOverrides, PowerInputs } from "./types";
 

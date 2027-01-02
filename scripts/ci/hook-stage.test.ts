@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { GATE_FAMILIES, gateInfo, type PowerInputs, parsePolicy } from "@genesiscz/utils/power";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import { descendantPids } from "@genesiscz/utils/process/processes";
 import { isProcessAlive } from "@genesiscz/utils/process-alive";
 import {

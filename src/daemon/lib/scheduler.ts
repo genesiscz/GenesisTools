@@ -1,6 +1,6 @@
+import { GATE_NAMES } from "@app/power/lib/gates";
 import { withTimeout } from "@genesiscz/utils/async";
 import { logger } from "@genesiscz/utils/logger";
-import { type PowerSignalName, type PowerSnapshot, readPowerSignals } from "@genesiscz/utils/macos/power";
 import { dispatchNotification } from "@genesiscz/utils/notifications";
 import {
     assumeNobodyThere,
@@ -10,17 +10,24 @@ import {
     emptySnapshot,
     failedSnapshot,
     type GateCaller,
+    type GateId,
     type GateOverrides,
     type GateVerdict,
     type HeldVerdict,
     neededSignals,
+    noteAnswers,
+    type PowerAnswers,
     type PowerInputs,
     type PowerStore,
     readOverrides,
+    readPowerMemory,
     reportHold,
+    waitingGates,
 } from "@genesiscz/utils/power";
+import { type PowerSignalName, readPowerSignals } from "@genesiscz/utils/power/signals";
+import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import { wakefulSleep } from "@genesiscz/utils/wakeful";
-import { daemonGateId, loadConfig, withLegacyMinimums } from "./config";
+import { daemonGateId, IN_USE_HOLD_LIMIT_MS, loadConfig, POWER_RECHECK_MS, withLegacyMinimums } from "./config";
 import { computeNextRunAt, parseInterval } from "./interval";
 import { listRunsForTask } from "./log-reader";
 import { latestSlotAtOrBefore, missedRunOf, PRIORITY_RANK, planAfterRun, planDueRun, priorityOf } from "./missed-run";
@@ -28,6 +35,8 @@ import { pruneTaskRunLogs } from "./retention";
 import { runTask } from "./runner";
 import type { DaemonTask, RunContext, RunReason, TaskState } from "./types";
 import { isFullWake, WAKE_CHECK_TIMEOUT_MS } from "./wake";
+
+export { IN_USE_HOLD_LIMIT_MS, POWER_RECHECK_MS };
 
 const { log } = logger.scoped("daemon");
 
@@ -37,10 +46,6 @@ export const EXIT_WEDGED = 86;
 export const EXIT_OWNERSHIP_LOST = 87;
 /** How long after the first SIGTERM/SIGINT the daemon force-exits if the loop never unwound. */
 export const HARD_EXIT_GRACE_MS = 20_000;
-/** A run held back by the power rules is tried again after this long. */
-export const POWER_RECHECK_MS = 15 * 60_000;
-/** A run held only because somebody uses the Mac starts anyway after this long, so a daily job never misses a day. */
-export const IN_USE_HOLD_LIMIT_MS = 20 * 3_600_000;
 /** Bound on one tick's power read (every signal the due tasks' rules need, read once). */
 export const POWER_CHECK_TIMEOUT_MS = 10_000;
 /** Watchdog sampling interval. */
@@ -273,16 +278,30 @@ export async function runSchedulerLoop(
 
                 // The rules are read while a task is due; the power only when a due task's rule needs it.
                 const due = dueTasks({ tasks: config.tasks, taskStates, activeRuns, now });
+                const waiting = due.length === 0 ? [] : waitingGates(readPowerMemory());
                 const power =
                     due.length === 0
                         ? null
                         : await readTickPower({
                               tasks: due,
+                              jobs: waiting.filter(isJobGate),
                               now,
                               inputs: powerInputsImpl,
                               overrides: powerOverridesImpl,
                               readSignals: readPowerSignalsImpl,
                           });
+
+                // With nothing due there is no reading, and a task that was switched off still leaves the memory.
+                await noteAnswers(
+                    power === null
+                        ? {
+                              verdicts: [],
+                              snapshot: emptySnapshot(now.getTime()),
+                              now: now.getTime(),
+                              tasks: switchedOnGates(config.tasks),
+                          }
+                        : tickAnswers({ tasks: config.tasks, taskStates, waiting, power, now, fullWake })
+                );
 
                 dispatchDueTasks({
                     tasks: config.tasks,
@@ -374,10 +393,12 @@ let warnedPowerProblems = false;
 /**
  * Reads the rules once, then every power signal the due tasks' rules need in one read with a deadline. A task
  * without a rule (or with an open, paused or forced gate) needs no signal, so a tick where no due task has a rule
- * spawns nothing. A failed or late read gives a reading whose signals failed: those rules let the run start.
+ * and no job waits spawns nothing. A failed or late read gives a reading whose signals failed: those rules let the run start.
  */
 export async function readTickPower(input: {
     tasks: readonly DaemonTask[];
+    /** Jobs that wait, as the change log says: nobody asks again for a job before its next start. */
+    jobs?: readonly GateId[];
     now: Date;
     inputs: () => PowerInputs;
     overrides: () => GateOverrides;
@@ -395,8 +416,8 @@ export async function readTickPower(input: {
     }
 
     const names = new Set<PowerSignalName>();
-    for (const task of input.tasks) {
-        const plan = { gate: daemonGateId(task.name), inputs, overrides, now: at };
+    for (const gate of [...input.tasks.map((task) => daemonGateId(task.name)), ...(input.jobs ?? [])]) {
+        const plan = { gate, inputs, overrides, now: at };
         for (const name of neededSignals(plan)) {
             names.add(name);
         }
@@ -604,16 +625,7 @@ export function dispatchDueTasks(options: {
  * that waited IN_USE_HOLD_LIMIT_MS is decided as if nobody used the Mac; its battery conditions still hold it.
  */
 function decideTask(input: { task: DaemonTask; state: TaskState; power: TickPower; now: Date }): GateVerdict {
-    const { state, power } = input;
-    // From the slot at every decision, the first one too: a run whose slot is that old has missed its day already.
-    const waitedMs = state.slotAt ? input.now.getTime() - state.slotAt.getTime() : 0;
-    const verdict = decide({
-        gate: daemonGateId(input.task.name),
-        inputs: power.inputs,
-        snapshot: waitedMs >= IN_USE_HOLD_LIMIT_MS ? assumeNobodyThere(power.snapshot) : power.snapshot,
-        overrides: power.overrides,
-        now: input.now.getTime(),
-    });
+    const verdict = answerOf({ ...input, gate: daemonGateId(input.task.name) });
     if (verdict.run && verdict.why.kind === "power-unknown") {
         log.warn(
             { task: input.task.name, reasons: verdict.why.reasons },
@@ -622,6 +634,68 @@ function decideTask(input: { task: DaemonTask; state: TaskState; power: TickPowe
     }
 
     return verdict;
+}
+
+function answerOf(input: { gate: GateId; state?: TaskState; power: TickPower; now: Date }): GateVerdict {
+    const { state, power } = input;
+    // From the slot at every decision, the first one too: a run whose slot is that old has missed its day already.
+    const waitedMs = state?.slotAt ? input.now.getTime() - state.slotAt.getTime() : 0;
+    return decide({
+        gate: input.gate,
+        inputs: power.inputs,
+        snapshot: waitedMs >= IN_USE_HOLD_LIMIT_MS ? assumeNobodyThere(power.snapshot) : power.snapshot,
+        overrides: power.overrides,
+        now: input.now.getTime(),
+    });
+}
+
+const switchedOnGates = (tasks: readonly DaemonTask[]) =>
+    new Set<string>(tasks.filter((task) => task.enabled).map((task) => daemonGateId(task.name)));
+
+const isJobGate = (gate: string): gate is `job.${string}` => gate.startsWith("job.");
+
+/**
+ * What the rules say now about every background task and every job, for the change log. It uses the reading of this tick
+ * and reads nothing more; a gate that needs another fact has no answer.
+ *
+ * Somebody at the Mac holds only work whose time has come: a task that runs at 04:30 does not wait at noon. So the
+ * presence counts for a task that is due or that the daemon holds, and for a job that waits. A missed run that this
+ * tick skips or defers never reaches the rules, so it waits for nobody. The battery and the heat count for all,
+ * because one line then names everything that a change of them stops.
+ */
+export function tickAnswers(input: {
+    tasks: readonly DaemonTask[];
+    taskStates: ReadonlyMap<string, TaskState>;
+    /** The gates that wait, as the change log says. */
+    waiting: readonly string[];
+    power: TickPower;
+    now: Date;
+    /** As `dispatchDueTasks` takes it. Default: true. */
+    fullWake?: boolean;
+}): PowerAnswers {
+    const { taskStates, power, now, fullWake = true } = input;
+    const quiet = { ...power, snapshot: assumeNobodyThere(power.snapshot) };
+    const tasks = input.tasks.filter((task) => task.enabled);
+    const waitingJobs = input.waiting.filter(isJobGate);
+    const jobs = new Set([...GATE_NAMES.map(({ id }) => id).filter(isJobGate), ...waitingJobs]);
+
+    return {
+        verdicts: [
+            ...tasks.map((task) => {
+                const state = taskStates.get(task.name);
+                const itsTimeCame =
+                    state !== undefined &&
+                    !state.running &&
+                    (state.powerHeld === true || state.nextRunAt <= now) &&
+                    planDueRun({ task, state, now, fullWake }).action === "run";
+                return answerOf({ gate: daemonGateId(task.name), state, power: itsTimeCame ? power : quiet, now });
+            }),
+            ...[...jobs].map((gate) => answerOf({ gate, power: waitingJobs.includes(gate) ? power : quiet, now })),
+        ],
+        snapshot: power.snapshot,
+        now: now.getTime(),
+        tasks: switchedOnGates(tasks),
+    };
 }
 
 /** Runs a task with its retries; true when an attempt succeeded. */
