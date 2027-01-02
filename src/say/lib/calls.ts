@@ -5,6 +5,7 @@ import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { type Migration, runMigrations } from "@genesiscz/utils/database/migrations";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
+import { redactSecretsInText } from "@genesiscz/utils/transclude/redact";
 import type { AncestryFrame, CallerContext } from "./caller";
 import { getSayStorage } from "./storage";
 
@@ -283,7 +284,8 @@ export function finishCall(db: Database, request: SayCallRequest, outcome: SayCa
         outcome.voice ?? null,
         outcome.cacheHit == null ? null : outcome.cacheHit ? 1 : 0,
         outcome.fallbackFrom ?? null,
-        outcome.error ?? null,
+        // The answer of a voice service can repeat the key, and the rows of this log stay.
+        outcome.error ? redactSecretsInText(outcome.error) : null,
         outcome.finishedAt ?? Date.now()
     );
 }
