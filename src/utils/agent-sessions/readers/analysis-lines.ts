@@ -1,11 +1,5 @@
 import { closeSync, fstatSync, openSync } from "node:fs";
-import {
-    fileStamp,
-    finishPrefix,
-    markBefore,
-    type PrefixMark,
-    readPrefixMark,
-} from "@genesiscz/utils/ai/transcripts/file-scan";
+import { fileStamp, parsedPrefix, verifiedPrefix } from "@genesiscz/utils/ai/transcripts/file-scan";
 import { isRecord } from "@genesiscz/utils/ai/usage/transcripts/parse-helpers";
 import type { DriverLineParser, DriverUsageEvent } from "@genesiscz/utils/ai/usage/transcripts/types";
 import { isZstdPath } from "@genesiscz/utils/compress/zstd";
@@ -99,13 +93,6 @@ export async function callsOfParser(path: string, parser: DriverLineParser): Pro
     );
 }
 
-/** The mark of a cursor at `offset` of the file at `fd`, whose consumed bytes `prefix` holds. */
-function markAt(fd: number, prefix: PrefixMark, offset: number): string {
-    const read = finishPrefix(fd, prefix);
-    // A line past the read limit is skipped, so its bytes never reached `prefix`.
-    return read.consumed === offset ? read.digest : markBefore(fd, offset);
-}
-
 export interface AppendedCallParser {
     /** `provisional`: the call was read with a model that is not known yet, and its line has to be read again. */
     visit(line: string, emit: (call: SessionCall, provisional?: boolean) => void): void;
@@ -127,8 +114,9 @@ export function appendedParserOf(parser: DriverLineParser): AppendedCallParser {
 
 /**
  * The calls appended to a transcript since `since`. A file that shrank or was written anew is read from its start: the
- * consumed bytes are checked by their prefix mark, unless no byte of the file was written since. A line the harness has
- * not finished stays for the next read, and so does a line whose call is provisional, with all that follows it.
+ * bytes whose calls were answered are checked by their prefix mark, unless no byte of the file was written since. A line
+ * the harness has not finished stays for the next read, and so does a line whose call is provisional, with all that
+ * follows it.
  */
 export function readAppendedCalls(input: {
     path: string;
@@ -148,16 +136,10 @@ export function readAppendedCalls(input: {
         const { size } = fstatSync(fd);
         // A compressed transcript never grows and its offsets count decompressed bytes, so its size is what names it.
         const compressed = isZstdPath(path);
-        let prefix =
-            !compressed && since !== undefined && since.offset <= size ? readPrefixMark(fd, since.offset) : null;
-        const resumes =
-            since !== undefined &&
-            (compressed ? since.mark === `zst ${size}` : prefix !== null && prefix.digest() === since.mark);
-        if (!compressed && !resumes) {
-            prefix = readPrefixMark(fd, 0);
-        }
-
+        const verified = compressed ? null : verifiedPrefix(fd, since?.mark);
+        const resumes = since !== undefined && (compressed ? since.mark === `zst ${size}` : verified !== null);
         const from = resumes ? since.offset : 0;
+        const prefix = compressed ? null : parsedPrefix(fd, from, resumes ? verified : null);
         const parser = input.parser(resumes ? since.state : undefined);
         const calls = new Map<string, SessionCall>();
         let held: { at: number; id: string } | undefined;
@@ -168,7 +150,6 @@ export function readAppendedCalls(input: {
             tailReader: readTail,
             onLines: (lines, readTo) => {
                 let at = readTo - Buffer.byteLength(lines, "utf8");
-                const heldBefore = held;
                 for (const line of lines.split("\n")) {
                     if (line.trim()) {
                         parser.visit(line, (call, provisional) => {
@@ -183,17 +164,13 @@ export function readAppendedCalls(input: {
                     at += Buffer.byteLength(line, "utf8") + 1;
                 }
 
-                if (prefix && heldBefore === undefined) {
-                    const bytes = Buffer.from(lines, "utf8");
-                    prefix.update(
-                        held === undefined ? bytes : bytes.subarray(0, held.at - (readTo - bytes.byteLength))
-                    );
-                }
+                prefix?.add(lines, readTo);
             },
         });
         const offset = held?.at ?? end;
         const state = parser.snapshot();
-        const mark = prefix ? markAt(fd, prefix, offset) : `zst ${size}`;
+        // Up to `end`, also past a held line: the calls after it are answered too.
+        const mark = prefix ? prefix.finish(end) : `zst ${size}`;
         // Only a file that did not move during the read, and was read to its end, may be skipped the next time.
         const generation = held === undefined && fileStamp(fd) === stamp ? stamp : undefined;
 

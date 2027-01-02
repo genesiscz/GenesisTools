@@ -434,48 +434,69 @@ export function prefixMarkOf(path: string, offset: number): string | undefined {
     }
 }
 
+/** A prefix mark that the file at `fd` still matches, with its hash at the `length` bytes that the mark names. */
+export interface VerifiedPrefix {
+    length: number;
+    prefix: PrefixMark;
+}
+
 /**
- * The mark of a file's first `size` bytes, and whether its first `known.size` bytes are still the ones `known.mark`
- * names, in one pass over them. Take it before the new bytes are parsed: a rewrite during that read then leaves a mark
- * that the file no longer has. Undefined when the file cannot be read.
+ * Whether the file still begins with the bytes that `mark` names. A mark says how many they are. Null for no mark, a
+ * mark of another form, a shorter file and other bytes.
  */
-export function continuedMarkOf(
-    path: string,
-    known: { size: number; mark?: string } | undefined,
-    size: number
-): { mark: string; continues: boolean } | undefined {
-    let fd: number | null = null;
+export function verifiedPrefix(fd: number, mark: string | undefined): VerifiedPrefix | null {
+    const length = Number(mark?.match(/^(\d+):/)?.[1]);
     try {
-        fd = openSync(path, "r");
-        if (known?.mark === undefined || known.size > size) {
-            return { mark: markBefore(fd, size), continues: known?.mark === undefined };
+        if (!(length <= fstatSync(fd).size)) {
+            return null;
         }
 
-        const prefix = readPrefixMark(fd, known.size);
-        if (prefix.digest() !== known.mark) {
-            return { mark: markBefore(fd, size), continues: false };
-        }
+        const prefix = readPrefixMark(fd, length);
+        return prefix.digest() === mark ? { length, prefix } : null;
+    } catch (error) {
+        logger.debug({ error, length }, "[transcripts] the start of a file could not be checked");
+        return null;
+    }
+}
 
-        const chunk = Buffer.allocUnsafe(Math.min(CHUNK_BYTES, size - known.size));
-        for (let at = known.size; at < size; ) {
-            const count = readSync(fd, chunk, 0, Math.min(chunk.length, size - at), at);
-            if (count === 0) {
-                throw new Error("Transcript shortened while checking its consumed prefix");
+/**
+ * The running mark of what a reader parsed: the file's first `from` bytes, then each run of whole lines it is handed.
+ * The mark comes from those lines, so a rewrite while they were read does not pass as read.
+ */
+export function parsedPrefix(fd: number, from: number, verified?: VerifiedPrefix | null) {
+    let prefix = verified?.length === from ? verified.prefix : readPrefixMark(fd, from);
+    let at = from;
+    return {
+        /** Takes the lines that end at byte `end` of the file. */
+        add(lines: string, end: number): void {
+            const bytes = Buffer.from(lines, "utf8");
+            const start = end - bytes.byteLength;
+            // A line past the read limit is skipped and never handed over: the file gives the bytes up to here.
+            if (start !== at) {
+                prefix = readPrefixMark(fd, start);
             }
 
-            prefix.update(chunk.subarray(0, count));
-            at += count;
-        }
+            prefix.update(bytes);
+            at = end;
+        },
+        /** The mark of the lines taken so far. */
+        digest: (): string => prefix.digest(),
+        /** The mark of the first `to` bytes: what was taken, and what no parser got after it (an unfinished line). */
+        finish(to: number): string {
+            const chunk = Buffer.allocUnsafe(Math.max(0, Math.min(CHUNK_BYTES, to - at)));
+            while (at < to) {
+                const count = readSync(fd, chunk, 0, Math.min(chunk.length, to - at), at);
+                if (count === 0) {
+                    throw new Error("Transcript shortened while checking its consumed prefix");
+                }
 
-        return { mark: prefix.finish().digest, continues: true };
-    } catch (error) {
-        logger.debug({ error, path, size }, "[transcripts] no mark of a grown file");
-        return undefined;
-    } finally {
-        if (fd !== null) {
-            closeSync(fd);
-        }
-    }
+                prefix.update(chunk.subarray(0, count));
+                at += count;
+            }
+
+            return finishPrefix(fd, prefix).digest;
+        },
+    };
 }
 
 /**

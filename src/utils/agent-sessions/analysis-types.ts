@@ -138,8 +138,9 @@ export interface SessionQuotaReading {
 export interface CallCursor {
     offset: number;
     /**
-     * The prefix mark of the bytes before `offset` (`readPrefixMark`): a file that was written anew does not match it.
-     * A cursor with another form of mark reads its file whole once.
+     * The prefix mark of the bytes whose calls were answered (`readPrefixMark`): a file that was written anew does not
+     * match it. It names the bytes before `offset`, and with a held call also those after it. A cursor with another form
+     * of mark reads its file whole once.
      */
     mark: string;
     /** The file at the last read (`fileStamp`): equal means that there is nothing to read. Absent: read and check. */

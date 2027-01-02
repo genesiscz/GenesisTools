@@ -55,9 +55,9 @@ function splitInput(input: number, cachedRead: number, cacheCreation: number): [
 }
 
 export function createGrokUsageParser(options: CreateGrokParserOptions): DriverLineParser {
-    // `||`, not `??`: an empty `currentModel` is "unknown", and `??` let "" through as a resolved
+    // `||`, not `??`: an empty or blank name is no name, and `??` let "" through as a resolved
     // model, so every event of that turn was billed against a model named "".
-    let sessionModel: string | undefined | null = options.currentModel || null;
+    let sessionModel: string | undefined | null = options.currentModel?.trim() || null;
     const fallbackSessionId = basename(dirname(options.file));
     return {
         parseLine(line: string, emit: (event: DriverUsageEvent) => void): void {
@@ -100,7 +100,7 @@ export function createGrokUsageParser(options: CreateGrokParserOptions): DriverL
                 // Only ever needed when a turn omits `modelUsage`, so it stays lazy: the common
                 // path never opens the sibling `summary.json`.
                 if (sessionModel === null) {
-                    sessionModel = options.resolveCurrentModel?.();
+                    sessionModel = options.resolveCurrentModel?.()?.trim() || undefined;
                 }
                 rows = [[sessionModel ?? "unknown", usage]];
             }

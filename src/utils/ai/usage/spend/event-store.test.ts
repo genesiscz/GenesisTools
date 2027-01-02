@@ -231,6 +231,98 @@ describe("the spend event store", () => {
         expect(tokens(read("s"))).toEqual([[first.file, 3_000_000]]);
     });
 
+    test("a sidechain turn that a later record names the model of stays a sidechain turn", () => {
+        const nameless = turn("a", { isSidechain: true }).replace('"model":"claude-3-5-haiku",', "");
+        writeFileSync(pathOf("agent"), nameless + turn("a", { isSidechain: true }));
+        const agent = read("agent");
+        expect(store.events(agent.file, 0).map((event) => [event.model, event.sidechain])).toEqual([
+            ["claude-3-5-haiku", true],
+        ]);
+    });
+
+    test("a transcript whose read was cut and that was written anew is read from its start", () => {
+        const lines = (name: string) => Array.from({ length: 20 }, (_, i) => turn(`${name}${i}`)).join("");
+        writeFileSync(pathOf("s"), lines("old"));
+        let windows = 0;
+        const cut: typeof readTail = (path, offset, size) => {
+            if (++windows === 3) {
+                throw new Error("killed");
+            }
+
+            return readTail(path, offset, size);
+        };
+        expect(() => read("s", { windowBytes: 1000, tailReader: cut })).toThrow("killed");
+
+        writeFileSync(pathOf("s"), lines("new").replaceAll("1000000", "3000000"));
+        const done = read("s");
+        expect(tokens(done)).toEqual([[done.file, 60_000_000]]);
+    });
+
+    const grokTurn = (eventId: string, model?: string) =>
+        `${SafeJSON.stringify({
+            timestamp: T / 1000,
+            params: {
+                sessionId: "g1",
+                update: {
+                    sessionUpdate: "turn_completed",
+                    usage: {
+                        inputTokens: 10,
+                        outputTokens: 1,
+                        ...(model ? { modelUsage: { [model]: { inputTokens: 10, outputTokens: 1 } } } : {}),
+                    },
+                },
+                _meta: { eventId, agentTimestampMs: T },
+            },
+        })}\n`;
+    const readHeld = (options: { windowBytes?: number; tailReader?: typeof readTail } = {}) => {
+        const file = join(folder, "updates.jsonl");
+        return readIntoStore({
+            store,
+            driver: grokDriver,
+            file,
+            stat: statSync(file),
+            known: store.transcript(file),
+            tailReader: options.tailReader ?? readTail,
+            windowBytes: options.windowBytes,
+        }).transcript;
+    };
+    const models = (file: number) =>
+        store
+            .events(file, 0)
+            .map((event) => event.model)
+            .sort();
+
+    test("a turn that stood after a held one and was written out of the file leaves the store", () => {
+        const file = join(folder, "updates.jsonl");
+        const kept = grokTurn("e0", "grok-a") + grokTurn("e1");
+        writeFileSync(file, kept + grokTurn("e2", "grok-c"));
+        expect(models(readHeld().file)).toEqual(["grok-a", "grok-c", "unknown"]);
+
+        writeFileSync(file, kept);
+        expect(models(readHeld().file)).toEqual(["grok-a", "unknown"]);
+    });
+
+    test("a held read that is cut still sees that a later turn was written out of the file", () => {
+        const file = join(folder, "updates.jsonl");
+        const kept = grokTurn("e0", "grok-a") + grokTurn("e1");
+        writeFileSync(file, kept + grokTurn("e2", "grok-c"));
+        readHeld();
+        appendFileSync(file, grokTurn("e3", "grok-d"));
+        let windows = 0;
+        const cut: typeof readTail = (path, offset, size) => {
+            if (++windows === 2) {
+                throw new Error("killed");
+            }
+
+            return readTail(path, offset, size);
+        };
+        const oneLine = Buffer.byteLength(grokTurn("e1")) + 1;
+        expect(() => readHeld({ windowBytes: oneLine, tailReader: cut })).toThrow("killed");
+
+        writeFileSync(file, kept + grokTurn("e9", "grok-a"));
+        expect(models(readHeld().file)).toEqual(["grok-a", "grok-a", "unknown"]);
+    });
+
     test("a Grok turn without a model is read again until the summary names it, and counts once", () => {
         const file = join(folder, "updates.jsonl");
         const turnCompleted = (eventId: string) =>
@@ -253,6 +345,7 @@ describe("the spend event store", () => {
             }).transcript;
         const seen = (number: number) => store.events(number, 0).map((event) => [event.model, event.tokens]);
 
+        writeFileSync(join(folder, "summary.json"), SafeJSON.stringify({ current_model_id: " " }));
         writeFileSync(file, turnCompleted("e1"));
         expect(seen(readGrok().file)).toEqual([["unknown", 11]]);
         appendFileSync(file, turnCompleted("e2"));

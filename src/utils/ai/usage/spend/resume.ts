@@ -1,6 +1,8 @@
-import { continuedMarkOf, prefixMarkOf } from "@genesiscz/utils/ai/transcripts/file-scan";
+import { closeSync, openSync } from "node:fs";
+import { parsedPrefix, prefixMarkOf, verifiedPrefix } from "@genesiscz/utils/ai/transcripts/file-scan";
 import { isZstdPath } from "@genesiscz/utils/compress/zstd";
 import { readCompleteLines, type readTail } from "@genesiscz/utils/fs/complete-lines";
+import { logger } from "@genesiscz/utils/logger";
 import type { MonitorDriver } from "./drivers";
 import type { SpendEventStore, StoredTranscript } from "./event-store";
 import { parseNativeChunk } from "./reports/native";
@@ -11,7 +13,10 @@ export interface ReadSpan {
     mtimeMs: number;
     /** Bytes already parsed: up to the last complete line. */
     offset: number;
-    /** The prefix mark of the whole file at `size`; absent in a row written before it was kept. */
+    /**
+     * The prefix mark of what was parsed. It names the first `size` bytes, or more after a held read, whose events go past
+     * `size`. Absent in a row of an older build, which is then read from its start once.
+     */
     mark?: string;
 }
 
@@ -65,35 +70,56 @@ export function readIntoStore(input: {
         return { transcript: known, parsed: false };
     }
 
-    const grown = known && hasOnlyGrown(file, known, stat) ? known : undefined;
-    // Before the read, and in one pass with the check of what was read before (`continuedMarkOf`).
-    const marked = continuedMarkOf(file, grown, stat.size);
-    const transcript = grown && marked?.continues !== false ? grown : store.begin(file, driver.id);
-    let { state } = transcript;
-    let held: number | undefined;
-    // A live agent appends to these files, so a stat can land mid-line. Only complete lines are read, and the offset stays
-    // before the unfinished one: advancing to the size would split it across two runs, and neither half would parse.
-    const end = readCompleteLines({
-        file,
-        offset: transcript.offset,
-        size: stat.size,
-        tailReader,
-        windowBytes,
-        onLines: (chunk, readTo) => {
-            const read = parseNativeChunk({ driver, source: driver.id, file, chunk, state });
-            state = read.state;
-            if (read.pendingAt !== undefined) {
-                held ??= readTo - Buffer.byteLength(chunk, "utf8") + read.pendingAt;
-            }
+    const compressed = isZstdPath(file);
+    const fd = openSync(file, "r");
+    try {
+        const grown = known && hasOnlyGrown(file, known, stat) ? known : undefined;
+        const verified = grown ? verifiedPrefix(fd, grown.mark) : null;
+        const transcript = grown && verified ? grown : store.begin(file, driver.id);
+        const prefix = compressed ? null : parsedPrefix(fd, transcript.offset, verified);
+        // Its offsets count decompressed bytes and it is never read on, so the mark is of the file as it is, before the read.
+        const wholeMark = compressed ? prefixMarkOf(file, stat.size) : undefined;
+        // An earlier read can have stored events past `offset` (after a held line): its mark, which covers them, stays
+        // until this read is past it.
+        const covered = verified ? { mark: transcript.mark, length: verified.length } : undefined;
+        let { state } = transcript;
+        let held: number | undefined;
+        // A live agent appends to these files, so a stat can land mid-line. Only complete lines are read, and the offset
+        // stays before the unfinished one: advancing to the size would split it across two runs, and neither half would parse.
+        const end = readCompleteLines({
+            file,
+            offset: transcript.offset,
+            size: stat.size,
+            tailReader,
+            windowBytes,
+            onLines: (chunk, readTo) => {
+                const read = parseNativeChunk({ driver, source: driver.id, file, chunk, state });
+                state = read.state;
+                if (read.pendingAt !== undefined) {
+                    held ??= readTo - Buffer.byteLength(chunk, "utf8") + read.pendingAt;
+                }
 
-            store.append(transcript, read.events, { readTo: held ?? readTo, state });
-        },
-    });
-    transcript.offset = held ?? end;
-    // A held read is not all of the file: with its size at the offset, the next run reads on from there.
-    transcript.size = held ?? stat.size;
-    transcript.mtimeMs = stat.mtimeMs;
-    transcript.mark = held === undefined ? marked?.mark : undefined;
-    store.finish(transcript);
-    return { transcript, parsed: true };
+                prefix?.add(chunk, readTo);
+                const mark = covered && readTo < covered.length ? covered.mark : prefix?.digest();
+                store.append(transcript, read.events, { readTo: held ?? readTo, state, mark });
+            },
+        });
+        transcript.offset = held ?? end;
+        // A held read is not all of the file: with its size at the offset, the next run reads on from there.
+        transcript.size = held ?? stat.size;
+        transcript.mtimeMs = stat.mtimeMs;
+        // A held read stored the events of every complete line, so its mark goes to `end`, past its size.
+        try {
+            transcript.mark = prefix ? prefix.finish(held === undefined ? stat.size : end) : wholeMark;
+        } catch (error) {
+            // A file that shrank under the read: with no mark, the next run reads it from its start.
+            logger.debug({ error, file }, "ai-spend: no mark of the parsed bytes");
+            transcript.mark = undefined;
+        }
+
+        store.finish(transcript);
+        return { transcript, parsed: true };
+    } finally {
+        closeSync(fd);
+    }
 }

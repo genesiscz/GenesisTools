@@ -499,17 +499,22 @@ export class SpendEventStore {
     }
 
     /**
-     * Adds the events of the bytes up to `readTo`, in one transaction with that offset: a run that is killed goes on from
-     * there. The first copy of an event in a transcript stays, except that a sidechain copy gives way to the turn itself.
+     * Adds the events of the bytes up to `readTo`, in one transaction with that offset and the `mark` of what was parsed:
+     * a run that is killed goes on from there. The first copy of an event in a transcript stays, except that a sidechain
+     * copy gives way to the turn itself, and a copy that names the model gives it to one without.
      */
-    append(into: StoredTranscript, events: readonly SpendEvent[], end: { readTo: number; state: unknown }): void {
+    append(
+        into: StoredTranscript,
+        events: readonly SpendEvent[],
+        end: { readTo: number; state: unknown; mark?: string }
+    ): void {
         const add = this.db.query(
             `INSERT INTO events (file, id, t, model, input, output, cache_write, cache_write_1h, cache_read, tier,
                sums_requests, recorded, sidechain, tokens, cost, copied)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT (file, id) DO UPDATE SET t = ?3, model = ?4, input = ?5, output = ?6, cache_write = ?7,
-               cache_write_1h = ?8, cache_read = ?9, tier = ?10, sums_requests = ?11, recorded = ?12, sidechain = 0,
-               tokens = ?14, cost = ?15
+               cache_write_1h = ?8, cache_read = ?9, tier = ?10, sums_requests = ?11, recorded = ?12,
+               sidechain = MIN(sidechain, ?13), tokens = ?14, cost = ?15
              WHERE (sidechain = 1 AND ?13 = 0)
                OR (model <> ?4 AND model = (SELECT model FROM models WHERE name = 'unknown'))`
         );
@@ -525,9 +530,9 @@ export class SpendEventStore {
             // Not the final size and time: until `finish`, the transcript reads as one that has grown since.
             const { changes } = this.db
                 .query(
-                    "UPDATE transcripts SET size = ?1, read_to = ?1, mark = NULL, state = ?2, mtime_ms = MAX(mtime_ms, ?3) WHERE file = ?4 AND reader = ?5"
+                    "UPDATE transcripts SET size = ?1, read_to = ?1, mark = ?2, state = ?3, mtime_ms = MAX(mtime_ms, ?4) WHERE file = ?5 AND reader = ?6"
                 )
-                .run(end.readTo, stateText(end.state), Date.now(), into.file, into.reader);
+                .run(end.readTo, end.mark ?? null, stateText(end.state), Date.now(), into.file, into.reader);
             if (changes === 0) {
                 throw new TranscriptTakenError(into.path);
             }

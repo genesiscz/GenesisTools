@@ -531,14 +531,26 @@ describe("the cursor of the appended calls", () => {
             return read;
         };
         const held = Buffer.byteLength(`${SafeJSON.stringify(named)}\n`);
+        // An empty name is no name.
+        writeFileSync(join(updates, "..", "summary.json"), SafeJSON.stringify({ current_model_id: "" }));
 
         const first = await ask();
+        expect(first.calls.map((call) => call.model)).toEqual(["grok-a", "unknown"]);
         const second = await ask(first.cursor);
         expect([first.cursor.offset, second.cursor.offset]).toEqual([held, held]);
         expect(second.restarted).toBe(false);
         expect(second.calls.map((call) => [call.id, call.model])).toEqual([["e2", "unknown"]]);
 
-        appendFileSync(join(updates, "..", "summary.json"), SafeJSON.stringify({ current_model_id: "grok-b" }));
+        // The calls after the held one were answered, so a file that lost one of them is read from its start.
+        const later = turn("e3", { "grok-a": { inputTokens: 10, outputTokens: 1 } });
+        appendFileSync(updates, `${SafeJSON.stringify(later)}\n`);
+        const grown = await ask(second.cursor);
+        expect([grown.restarted, grown.calls.map((call) => call.id)]).toEqual([false, ["e2", "e3|grok-a"]]);
+        writeFileSync(updates, [named, turn("e2")].map((row) => `${SafeJSON.stringify(row)}\n`).join(""));
+        const cut = await ask(grown.cursor);
+        expect([cut.restarted, cut.calls.map((call) => call.id)]).toEqual([true, ["e1|grok-a", "e2"]]);
+
+        writeFileSync(join(updates, "..", "summary.json"), SafeJSON.stringify({ current_model_id: "grok-b" }));
         const third = await ask(second.cursor);
         expect(third.calls.map((call) => [call.id, call.model])).toEqual([["e2", "grok-b"]]);
         expect(third.cursor.offset).toBe(statSync(updates).size);
