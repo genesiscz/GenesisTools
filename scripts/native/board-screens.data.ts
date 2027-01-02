@@ -2,8 +2,8 @@
  * The invented data of the board's pictures: answers for the pages of the Clips window, variants of its fixtures, the
  * states of the Voices window and an invented home for the settings pages. No name of a real person belongs here.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type Art, artIn, drawn, methodsOf, writePages } from "./clips-screens.pages";
 import { spokenLines } from "./screens-movie";
@@ -289,8 +289,10 @@ export function writeBoardData(folder: string, movie: string, upright: string): 
         files.set(name, file);
     }
 
-    // The window reads the pauses and moods of a voice from a file beside its fixture.
-    put(join(folder, "fixtures", "cues.json"), read(join(dirname(VOICES), "cues.json")));
+    // The window reads the pauses and moods of a voice, and the words of its questions, from files beside its fixture.
+    for (const beside of ["cues.json", "asks.json"].map((name) => join(dirname(VOICES), name)).filter(existsSync)) {
+        put(join(folder, "fixtures", basename(beside)), read(beside));
+    }
 
     for (const [name, data] of Object.entries({ ...windowVariants(), ...voiceStates() })) {
         const file = join(folder, "fixtures", `${name}.json`);

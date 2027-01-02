@@ -5,9 +5,10 @@
  * features, their pull requests and the marked parts. `steps.json` beside them says how each step went.
  *
  *   bun scripts/native/board-screens.ts --out <folder> [--meta <file.json>] [--only id,id] [--app <GenesisTools.app>]
- *       [--binary <copy of its program>] [--commit <sha of the app>] [--timeout <s>] [--list]
+ *       [--binary <copy of its program>] [--commit <sha of the app>] [--timeout <s>] [--questions <folder>] [--list]
  *
  * `--meta` holds the fields of the journey that this repository does not know (who made it, what is missing).
+ * `--questions` is the folder of `board-screens.questions.ts`, with the windows that ask for an AI account.
  * The app draws each step off screen, so nothing comes to the front.
  */
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
@@ -19,7 +20,7 @@ import { out } from "@genesiscz/utils/logger";
 import { writeBoardData, writeHome } from "./board-screens.data";
 import { FEATURES, pullRequest } from "./board-screens.features";
 import { BOARD_STEPS, type BoardStep } from "./board-screens.steps";
-import { capture } from "./clips-screens.pictures";
+import { capture, publish } from "./clips-screens.pictures";
 import { writeMovie } from "./screens-movie";
 import { appEnv, applyEdit, appPaths, type Entry, faceShots, type Made, runJourney } from "./screens-runner";
 
@@ -29,6 +30,7 @@ const { values: options } = parseArgs({
     options: {
         out: { type: "string" },
         meta: { type: "string" },
+        questions: { type: "string" },
         app: { type: "string" },
         binary: { type: "string" },
         only: { type: "string" },
@@ -74,7 +76,25 @@ async function recordingFor(step: BoardStep, data: Data, work: string, env: Reco
     return movie;
 }
 
+/** A window that a test of the app drew already. */
+async function questionShot(name: string, target: string): Promise<Made> {
+    const drawn = options.questions ? join(resolve(options.questions), `ask-${name}.png`) : null;
+
+    if (!drawn || !existsSync(drawn)) {
+        return { files: [], faults: ["the picture is not drawn yet, see --questions"] };
+    }
+
+    await publish(drawn, target);
+    return { files: [target], faults: [] };
+}
+
 async function make(step: BoardStep, data: Data, target: string, work: string, folder: string): Promise<Made> {
+    const question = step.args[0]?.match(/^\{question:(.+)\}$/);
+
+    if (question) {
+        return questionShot(question[1], target);
+    }
+
     const { binary, appHome } = appPaths(options.app, options.binary);
     let home = join(work, "home");
     let recording: string | null = null;

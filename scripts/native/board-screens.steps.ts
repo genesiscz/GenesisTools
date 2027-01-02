@@ -1,8 +1,9 @@
 /**
  * One step for each picture of the board: which window, with which invented data, and what it marks as new or changed.
  * Placeholders in the arguments are filled by `board-screens.ts`: {window}, {movie}, {poster}, {recording}, {fixture:x},
- * {pages:x} and {home:x}.
+ * {pages:x}, {home:x} and {question:x}.
  */
+import { join } from "node:path";
 import type { MarkSpec } from "./screens-marks";
 import type { ScreenStep } from "./screens-runner";
 
@@ -23,6 +24,8 @@ type Extra = Partial<Pick<BoardStep, "twice" | "marks" | "ops" | "state">>;
 
 const PARTS = "src/macos/GenesisTools/Sources/Parts";
 const RECORDING = "twitch-9000000001";
+/** From the folder of the parts to the host of the app. */
+const REQUEST_WINDOW = "../Host/RequestPresent.swift";
 
 function step(
     chapter: string,
@@ -39,7 +42,7 @@ function step(
         title,
         sentence: note,
         note,
-        src: `${PARTS}/${src}`,
+        src: join(PARTS, src),
         args,
         state: "invented data, dark",
         ...extra,
@@ -607,6 +610,15 @@ export const BOARD_STEPS: readonly BoardStep[] = [
 
     step(
         "recordings",
+        "voices-sending",
+        "The question before lines of meetings go to a service",
+        "A recording with lines of meetings goes only after this yes. Keep it here sends nothing.",
+        "Voices/VoicesView.swift",
+        voices("voices", "--place", "new", "--show", "sending"),
+        { marks: [{ names: ["Send it to elevenlabs.io", "Keep it here"], label: "New: your yes first", kind: "new" }] }
+    ),
+    step(
+        "recordings",
         "voices-recordings",
         "The recordings",
         "Each recording with its voices.",
@@ -614,6 +626,14 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         voices("voices", "--place", "recordings")
     ),
 
+    step(
+        "gpu-voice",
+        "gpu-copy",
+        "A copy for a rented GPU is asked for",
+        "What goes to the company, when, and what a start costs.",
+        "Voices/RentedVoiceViews.swift",
+        voices("gpu-asleep", "--place", "voice:alice-exact-1a2b3c4d", "--show", "copying")
+    ),
     step(
         "gpu-voice",
         "gpu-asleep",
@@ -655,6 +675,39 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "Hub/Settings/RentedGpuCard.swift",
         settings("limit"),
         { state: "at the limit" }
+    ),
+
+    step(
+        "ai-question",
+        "question-first",
+        "A tool asks for an AI account",
+        "What it is for, what it costs, which accounts may be used, and for how long the yes holds.",
+        REQUEST_WINDOW,
+        ["{question:first-dark}"]
+    ),
+    step(
+        "ai-question",
+        "question-agent",
+        "An agent asks, with the text that is sent",
+        "Who asks, what the yes is for and what not, what goes, and a menu of models for each account.",
+        REQUEST_WINDOW,
+        ["{question:agent-open-dark}"]
+    ),
+    step(
+        "ai-question",
+        "question-many",
+        "Many accounts",
+        "The list scrolls, and an account at its limit says until when.",
+        REQUEST_WINDOW,
+        ["{question:many-dark}"]
+    ),
+    step(
+        "ai-question",
+        "question-money",
+        "An account that costs money",
+        "It is never ticked by itself, and each length names where it stops.",
+        REQUEST_WINDOW,
+        ["{question:money-dark}"]
     ),
 
     step(

@@ -176,9 +176,9 @@ export const FEATURES: readonly Feature[] = [
         "recordings",
         "new",
         "Voices",
-        [1010],
+        [1010, 1012],
         "A library of the recordings that voices are learned from",
-        "Each recording stays, with the voices that came from it, and can be learned again."
+        "Each recording stays, with the voices that came from it, and can be learned again. Lines of meetings go to a service only after your yes."
     ),
     feature(
         "gpu-voice",
@@ -187,6 +187,14 @@ export const FEATURES: readonly Feature[] = [
         [1012],
         "A voice on a rented GPU",
         "A copy of a voice speaks on a rented GPU, with a state, a button to wake it and a limit for the month."
+    ),
+    feature(
+        "ai-question",
+        "new",
+        "Questions",
+        [981, 1002, 1008],
+        "The question before a tool uses an AI account",
+        "The window says who asks, what for, what is sent and what it costs. You pick the accounts, the model and the length."
     ),
     feature(
         "ai-accounts",
