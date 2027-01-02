@@ -32,7 +32,9 @@ const read = (dir: string, file: string): string => fs.readFileSync(path.join(di
 const send = async (dir: string, request: unknown): Promise<string[]> => {
     const warnings: string[] = [];
     const edits = editsOfRequest(requestFromJson(request), { cwd: dir, onWarning: (text) => warnings.push(text) });
-    await run({ cwd: dir, edits, verbose: false, diff: "none" });
+    // The first start of `swiftc` alone takes 17 to 20 s on the CI runner. A Mac has it warm, so there the result is parsed.
+    const syntaxCheck = process.platform === "darwin" || !edits.some((edit) => edit.file?.endsWith(".swift"));
+    await run({ cwd: dir, edits, verbose: false, diff: "none", syntaxCheck });
     return warnings;
 };
 
