@@ -103,29 +103,33 @@ extension EditorModel {
             screenHits = nil
             screenSearchFailure = nil
             isSearchingScreen = false
+            screenReads[.search] = nil
             selectedScreenHit = nil
             return
         }
         isSearchingScreen = true
         let target = Self.searched(recordingFolder: recordingFolder, movie: URL(fileURLWithPath: project.source.video))
         // A movie's first search reads its screen once with Vision, which can take minutes; later ones read the cache.
-        ask("findOnScreen", ["text": text], recording: target,
-            argv: ["recorder", "find-screen", target, text, "--json"], timeout: 1800) { [weak self] result in
-            guard let self, revision == self.screenSearchRevision else { return }
-            self.isSearchingScreen = false
-            self.selectedScreenHit = nil
-            switch result {
-            case let .success(data):
-                guard let hits = try? HubPerf.measure("recorder.screenFind.decode", "\(data.count) bytes", { try JSONDecoder().decode([ScreenHit].self, from: data) }) else {
+        readScreen(for: .search) { step in
+            ask("findOnScreen", ["text": text], recording: target,
+                argv: ["recorder", "find-screen", target, text, "--json"], timeout: 1800, onProgress: step) { [weak self] result in
+                guard let self, revision == self.screenSearchRevision else { return }
+                let wasStopped = self.endScreenRead(for: .search)
+                self.isSearchingScreen = false
+                self.selectedScreenHit = nil
+                switch result {
+                case let .success(data):
+                    guard let hits = try? HubPerf.measure("recorder.screenFind.decode", "\(data.count) bytes", { try JSONDecoder().decode([ScreenHit].self, from: data) }) else {
+                        self.screenHits = nil
+                        self.screenSearchFailure = "The search answered something this window does not read."
+                        return
+                    }
+                    self.screenSearchFailure = nil
+                    self.screenHits = hits
+                case let .failure(failure):
                     self.screenHits = nil
-                    self.screenSearchFailure = "The search answered something this window does not read."
-                    return
+                    self.screenSearchFailure = wasStopped ? nil : Self.screenSearchProblem(stderr: failure.reason, status: 1)
                 }
-                self.screenSearchFailure = nil
-                self.screenHits = hits
-            case let .failure(failure):
-                self.screenHits = nil
-                self.screenSearchFailure = Self.screenSearchProblem(stderr: failure.reason, status: 1)
             }
         }
     }
@@ -279,12 +283,7 @@ struct ScreenFindResults: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.screenFindResults")
         if model.isSearchingScreen {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Searching the screen text… A movie's first search reads its screen once, which can take minutes.")
-                    .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            ScreenReadRow(model: model, use: .search)
         } else if let failure = model.screenSearchFailure {
             FailureInline(message: failure, outcome: "The screen search failed", action: "Search the screen text", area: "recorder", identifier: "recorder.screen-find.failure")
         } else if let hits = model.screenHits {

@@ -40,15 +40,7 @@ import { Command } from "commander";
 import * as displayOpsModule from "./display-ops";
 import { applyDisplayOps, displayOpOverrides, displayOpSchema, displayTimeline, isDisplayOp } from "./display-ops";
 import * as edits from "./edit";
-import {
-    computeEdit,
-    exportAs,
-    exportProgressPrinter,
-    exportTargetOf,
-    parseExportSize,
-    renderInto,
-    withEditCancel,
-} from "./edit";
+import { computeEdit, exportAs, exportProgressPrinter, exportTargetOf, parseExportSize, renderInto } from "./edit";
 import { EditSessions } from "./edit-session";
 import { displaySwitchDepth, keepingSwitchStep, keptPlan, stepDisplaySwitch } from "./frames-movie";
 import { eventsOut, findOnScreenOf, privateData, screenTextEverySeconds } from "./fx-analysis";
@@ -77,6 +69,7 @@ import {
     proxyVideoFilter,
 } from "./proxy";
 import { copyRecording, currentGif, shareableMovie, trashRecording, trashRecordings } from "./quick-actions";
+import { withRequest } from "./request-context";
 import { screenHitsWithOps } from "./screen-ops";
 import { findOnScreen } from "./screen-search";
 import * as serviceClient from "./service-client";
@@ -1669,13 +1662,13 @@ it("cancelled queued undo and redo preserve history and the project", async () =
     const session = await sessions.hold(path);
     await session.apply([{ op: "volume", volume: 0.4 }], { by: "fixture" });
     const undoCancel = new AbortController();
-    const undo = withEditCancel(undoCancel.signal, () => session.undo({ by: "fixture" }));
+    const undo = withRequest({ signal: undoCancel.signal }, () => session.undo({ by: "fixture" }));
     undoCancel.abort(new Error("cancelled queued undo"));
     await expect(undo).rejects.toThrow("cancelled queued undo");
     expect(session.current.project.audio.volume).toBe(0.4);
     await session.undo({ by: "fixture" });
     const redoCancel = new AbortController();
-    const redo = withEditCancel(redoCancel.signal, () => session.redo({ by: "fixture" }));
+    const redo = withRequest({ signal: redoCancel.signal }, () => session.redo({ by: "fixture" }));
     redoCancel.abort(new Error("cancelled queued redo"));
     await expect(redo).rejects.toThrow("cancelled queued redo");
     await session.redo({ by: "fixture" });

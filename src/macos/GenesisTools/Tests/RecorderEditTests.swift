@@ -141,6 +141,34 @@ final class RecorderTranscriptCutViewTests: XCTestCase {
         XCTAssertTrue(model.noticeIsError)
     }
 
+    // Regression test: hiding a text read the screen for minutes without a word of how far it was, and nothing could stop it.
+    func testTheReadingOfTheScreenSaysHowFarItIsAndCanBeStopped() throws {
+        let project = EditProject.whole(video: folder.appendingPathComponent("talk.mp4").path, durationUs: 60_000_000,
+                                        width: 1920, height: 1080, cursor: nil, recording: nil)
+        let service = FakeServiceLink(project: project) { _, _ in throw LiveRecordingRPCClient.Failure.remote(code: 1013, message: "edit.apply was cancelled") }
+        let model = EditorModel.on(service, store: ProjectStore(url: folder.appendingPathComponent("edit.json")))
+        service.holdAnswers = true
+        var wasStopped: Bool?
+        model.readScreen(for: .hideText) { step in
+            model.applyOps(#"{"op":"hideText","text":"inbox"}"#, onProgress: step) { _ in wasStopped = model.endScreenRead(for: .hideText) }
+        }
+        XCTAssertEqual(model.screenReads[.hideText]?.words, "Reading the screen…")
+        try XCTUnwrap(service.steps["edit.apply"])(.init(fraction: 0.34, label: "Following the text"))
+        XCTAssertEqual(model.screenReads[.hideText]?.words, "Following the text, 34 %")
+
+        model.stopScreenRead(for: .hideText)
+        XCTAssertEqual(service.cancelled, [try XCTUnwrap(model.screenReads[.hideText]?.call)])
+        XCTAssertEqual(model.screenReads[.hideText]?.words, "Stopping…")
+        service.deliver()
+        XCTAssertEqual(wasStopped, true, "its failure is no news")
+        XCTAssertTrue(model.screenReads.isEmpty)
+    }
+
+    func testAnAnswerThatComesTooLateSaysWhatBecameOfTheEdit() {
+        XCTAssertEqual(EditorSession.reason(LiveRecordingRPCClient.Failure.timeout(method: "edit.apply")),
+                       "Nothing changed: the recorder service did not answer in time. Try it again in a moment.")
+    }
+
     // Regression test: 2026-11-05 review of the editor gaps, R1.2. The scissors read the words only while none were
     // read, so a transcript written again (another transcription) or a line fix left the picker on the old words.
     func testTheScissorsReadTheWordsAgainOnlyWhenTheTranscriptOrItsFixesChanged() throws {

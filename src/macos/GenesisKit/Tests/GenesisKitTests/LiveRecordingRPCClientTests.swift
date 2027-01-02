@@ -627,6 +627,18 @@ final class LiveRecordingRPCAnswerTests: XCTestCase {
         XCTAssertEqual((value as? [String: Any])?["ok"] as? Bool, true)
     }
 
+    func testALateCallThatChangesSomethingIsCancelledAtThePeerToo() throws {
+        try client.connect()
+        let late = expectation(description: "both calls are late")
+        late.expectedFulfillmentCount = 2
+        let edit = client.request("edit.apply", timeout: 0.05, cancelsWhenLate: true) { _ in late.fulfill() }
+        let read = client.request("library.list", timeout: 0.05) { _ in late.fulfill() }
+        wait(for: [late], timeout: 5)
+        let cancel = try peer.line { $0["method"] as? String == "$/cancel" }
+        XCTAssertEqual(((cancel["params"] as? [String: Any])?["id"] as? NSNumber)?.intValue, edit)
+        XCTAssertFalse(peer.received.contains { ($0["method"] as? String == "$/cancel") && (($0["params"] as? [String: Any])?["id"] as? NSNumber)?.intValue == read })
+    }
+
     func testNotifySendsAMessageWithNoID() throws {
         try client.connect()
         client.notify("window.changed", params: ["open": []])

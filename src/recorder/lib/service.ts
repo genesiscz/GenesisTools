@@ -9,7 +9,7 @@ import { RPC_ERRORS, RpcError } from "@genesiscz/utils/screen-recorder/control";
 import { callTimeoutFor } from "@genesiscz/utils/screen-recorder/live";
 import { RECORDING_EVENT, RECORDINGS_CHANGED } from "@genesiscz/utils/screen-recorder/service-link";
 import { z } from "zod";
-import { editPathOf, editProject, setEditOwner, withEditCancel } from "./edit";
+import { editPathOf, editProject, setEditOwner } from "./edit";
 import {
     type ChangeWriter,
     type EditSession,
@@ -20,6 +20,7 @@ import {
 import { ConnectedAppHost, type HeadlessDeps, HeadlessHost, type HostCallContext, type RecorderHost } from "./host";
 import { listLibrary, runFaceProcess } from "./library";
 import { searchLibrary } from "./moments";
+import { withRequest } from "./request-context";
 import { setRecorderHostResolver } from "./service-client";
 import {
     HOST_METHODS,
@@ -606,7 +607,9 @@ export async function startRecorderService(options: RecorderServiceOptions = {})
         state: () => ({ id: ++lastConnectionId, holds: new Map(), gestures: new Map(), recordings: new Set() }),
         // A cancelled request's edit never lands: every edit it makes checks this request's signal before it saves.
         call: ({ method, params, connection, context }) =>
-            withEditCancel(context.signal, () => answer(method, params, connection, context)),
+            withRequest({ signal: context.signal, progress: (update) => context.progress(update) }, () =>
+                answer(method, params, connection, context)
+            ),
         onClose: (connection) => {
             for (const [key, path] of connection.state.gestures) {
                 sessions.get(path)?.cancelGesture(key);

@@ -23,12 +23,14 @@ import {
     type OwnedEdit,
     openProject,
     ownedEdit,
+    readRecordingFor,
+    readsRecording,
     readUndoJournal,
-    throwIfEditCancelled,
     type UndoStep,
     writeUndoJournal,
 } from "./edit";
 import { recordedMarkersOf } from "./moments";
+import { throwIfRequestCancelled } from "./request-context";
 
 const { log } = logger.scoped("recorder-edit-session");
 
@@ -145,7 +147,11 @@ export class EditSession {
         readonly path: string,
         opened: { project: EditProject; fresh: boolean; text: string | null },
         private readonly sound: { movie: string; facts?: AudioFacts },
-        private readonly options: { onChange: (change: ProjectChanged) => void; saveDelayMs: number }
+        private readonly options: {
+            onChange: (change: ProjectChanged) => void;
+            saveDelayMs: number;
+            read: typeof readRecordingFor;
+        }
     ) {
         this.project = opened.project;
         this.fresh = opened.fresh;
@@ -170,7 +176,12 @@ export class EditSession {
     /** Opens a recording's edit (a library id, `last`, a folder, a movie or an edit file). */
     static async open(
         value: string,
-        options: { onChange: (change: ProjectChanged) => void; saveDelayMs?: number }
+        options: {
+            onChange: (change: ProjectChanged) => void;
+            saveDelayMs?: number;
+            /** Test seam: the read of the recording before the ops that need it. */
+            read?: typeof readRecordingFor;
+        }
     ): Promise<EditSession> {
         const opened = await openProject(value, { prepareAudio: true });
         // The text and the project of one read, so a save between two reads is never taken for this session's own.
@@ -189,6 +200,7 @@ export class EditSession {
             {
                 onChange: options.onChange,
                 saveDelayMs: options.saveDelayMs ?? SAVE_DELAY_MS,
+                read: options.read ?? readRecordingFor,
             }
         );
     }
@@ -213,6 +225,29 @@ export class EditSession {
 
     /** Applies ops as one change and one undo step. `baseRevision`: refused when the edit is at another revision. */
     apply(
+        ops: readonly EditOp[],
+        options: ChangeWriter & { baseRevision?: number; playheadUs?: number }
+    ): Promise<EditAnswer> {
+        // Every other change keeps its place: it takes its turn in this same tick, as an undo right after it does.
+        return ops.some(readsRecording)
+            ? this.readAhead(ops).then(() => this.applyInTurn(ops, options))
+            : this.applyInTurn(ops, options);
+    }
+
+    /** The minutes of a first read, outside of the turns. What fails here fails again in the turn, with its words. */
+    private async readAhead(ops: readonly EditOp[]): Promise<void> {
+        try {
+            await this.options.read(this.project, ops);
+        } catch (error) {
+            throwIfRequestCancelled();
+            log.debug(
+                { error, path: this.path },
+                "the read ahead of an edit failed; the edit reads again and says why"
+            );
+        }
+    }
+
+    private applyInTurn(
         ops: readonly EditOp[],
         options: ChangeWriter & { baseRevision?: number; playheadUs?: number }
     ): Promise<EditAnswer> {
@@ -269,7 +304,7 @@ export class EditSession {
     /** Puts the edit back as it was before its last change; the revision still rises. */
     undo(options: ChangeWriter): Promise<EditAnswer & { undone: string[] }> {
         return this.exclusive(async () => {
-            throwIfEditCancelled();
+            throwIfRequestCancelled();
             this.syncWithDisk();
             const step = this.undoSteps.at(-1);
 
@@ -295,7 +330,7 @@ export class EditSession {
     /** Makes the last undone change again. */
     redo(options: ChangeWriter): Promise<EditAnswer & { redone: string[] }> {
         return this.exclusive(async () => {
-            throwIfEditCancelled();
+            throwIfRequestCancelled();
             this.syncWithDisk();
             const step = this.redoSteps.pop();
 
@@ -458,7 +493,7 @@ export class EditSession {
         for (let attempt = 0; ; attempt++) {
             try {
                 // A cancel that came while this waited out another process's save leaves the change unsaved.
-                throwIfEditCancelled();
+                throwIfRequestCancelled();
                 this.flush();
 
                 // `flush` keeps a change unsaved when the recording's folder is gone; a blocking save must not report
@@ -570,7 +605,7 @@ export class EditSession {
             throw this.closedError();
         }
 
-        throwIfEditCancelled();
+        throwIfRequestCancelled();
         this.project = { ...next, revision: this.project.revision + 1, updatedBy: by };
         // In memory the edit exists now; the file may not yet (diskText stays null until the save).
         this.fresh = false;

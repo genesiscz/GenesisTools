@@ -134,6 +134,8 @@ final class EditorModel {
     /// True while a continuous change is open (not one undo step yet).
     var edited = false
     var exportProgress: Double?
+    /// The reads of the recording's screen text that run now (EditorModel+ScreenRead.swift).
+    var screenReads: [ScreenRead.Use: ScreenRead] = [:]
     var notice: String?
     var noticeIsError = false
     /// Why the preview has no picture (the movie cannot be read, the edit keeps nothing); the preview shows it in place

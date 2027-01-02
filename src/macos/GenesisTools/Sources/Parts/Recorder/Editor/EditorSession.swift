@@ -113,11 +113,15 @@ final class EditorSession {
         }
     }
 
+    func cancel(_ call: Int) { host()?.cancel(call) }
+
     /// The service's answer to an edit (`edit.apply`, `edit.undo`, `edit.redo`, `gesture.commit`). The call names this
     /// window's holder, so the change's notification tells this window's own change from another window's.
+    @discardableResult
     func edit(_ method: String, _ params: [String: Any], timeout: TimeInterval = 30,
-              done: @escaping (Result<RecorderProtocol.EditAnswer, Error>) -> Void) {
-        call(method, params.merging(["path": path, "holder": holder]) { $1 }, timeout: timeout) { [weak self] result in
+              onProgress: ((LiveRecordingRPCClient.CallProgress) -> Void)? = nil,
+              done: @escaping (Result<RecorderProtocol.EditAnswer, Error>) -> Void) -> Int? {
+        call(method, params.merging(["path": path, "holder": holder]) { $1 }, timeout: timeout, onProgress: onProgress) { [weak self] result in
             done(result.flatMap { value in
                 Result { try RecorderProtocol.decode(RecorderProtocol.EditAnswer.self, from: value) }
             }.map { answer in
@@ -155,8 +159,12 @@ final class EditorSession {
 
     /// The message of a refused call, for the window's notice.
     static func reason(_ error: Error) -> String {
-        if case let LiveRecordingRPCClient.Failure.remote(_, message) = error { return plain(message) }
-        return error.localizedDescription
+        switch error {
+        case let LiveRecordingRPCClient.Failure.remote(_, message): plain(message)
+        // A person does not know the name of a call, and wants to know what became of the edit.
+        case LiveRecordingRPCClient.Failure.timeout: "Nothing changed: the recorder service did not answer in time. Try it again in a moment."
+        default: error.localizedDescription
+        }
     }
 
     /// An agent reads which op was refused ("deleteClip refused, nothing was saved: ..."); a person pressed a key and does not

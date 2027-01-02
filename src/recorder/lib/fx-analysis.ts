@@ -79,6 +79,7 @@ import { probeVideo } from "@genesiscz/utils/video/probe";
 import { z } from "zod";
 import { exportAs, exportProgressPrinter, openProject, readTranscriptSegments } from "./edit";
 import { boxInProxy, proxyCanvas, readDisplayPlan } from "./proxy";
+import { readProgress, throwIfRequestCancelled } from "./request-context";
 import { displaySizes, extendBoxRuns, findOnScreen, frameShows, frameTexts, type ScreenHit } from "./screen-search";
 
 const { log } = logger.scoped("recorder-fx-analysis");
@@ -286,6 +287,8 @@ export async function ocrVideo(options: {
         // reads is on disk, removed after the read: a long export never needs GBs of temp space, and a dense stretch is
         // decoded once. The slots take the frames in order.
         for await (const picture of readGridPictures(plan, { video: options.video, timeoutMs: 20 * 60_000 })) {
+            throwIfRequestCancelled();
+
             for (; index < plan.slots.length && plan.slots[index].frame === picture.frame; index++) {
                 const atUs = plan.slots[index].atUs;
                 const digest = createHash("sha1").update(picture.png).digest("hex");
@@ -336,12 +339,17 @@ export async function ocrVideo(options: {
     }
 }
 
+/** The two parts of a first read, in the words that a window shows. */
+const READING_SCREEN = "Reading the screen";
+const FOLLOWING_TEXT = "Following the text";
+
 /** One movie frame every `screenTextEverySeconds`, read with Vision. */
 function movieScreenText(project: EditProject): Promise<ScreenTextFrame[]> {
     return ocrVideo({
         video: project.source.video,
         toUs: project.source.durationUs,
         fps: 1 / screenTextEverySeconds(project.source.durationUs),
+        onFrame: readProgress(READING_SCREEN),
     });
 }
 
@@ -494,10 +502,22 @@ async function denseScreenText(
         complete: (cached) => grids.every(({ times }) => times.every((atUs) => cached[String(atUs)])),
         compute: async (cached) => {
             const known: Record<string, ScreenTextFrame["lines"]> = { ...(cached ?? {}) };
+            const total = grids.reduce((sum, { times }) => sum + times.length, 0);
+            const progress = readProgress(FOLLOWING_TEXT);
+            let before = 0;
 
             for (const { start, toUs, times } of grids) {
+                const read = before;
+                before += times.length;
+
                 if (times.some((atUs) => !known[String(atUs)])) {
-                    for (const frame of await ocrVideo({ video, fromUs: start, toUs, fps: DENSE_FPS })) {
+                    for (const frame of await ocrVideo({
+                        video,
+                        fromUs: start,
+                        toUs,
+                        fps: DENSE_FPS,
+                        onFrame: (done) => progress(read + done, total),
+                    })) {
                         const atUs = Math.round(Math.round((frame.atUs - start) / stepUs) * stepUs + start);
                         known[String(atUs)] = frame.lines;
                     }
@@ -694,6 +714,7 @@ async function screenTextIn(
         fromUs: scan.fromUs,
         toUs,
         fps: 1 / screenTextEverySeconds(project.source.durationUs),
+        onFrame: readProgress(READING_SCREEN),
     });
     return { frames, source: "movie" };
 }

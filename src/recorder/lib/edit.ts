@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdtemp, rename, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -96,6 +95,7 @@ import {
     recordedMarkersOf,
 } from "./moments";
 import { PROXY_FILE, proxyAudioInputPaths, proxySoundSources } from "./proxy";
+import { requestSignal, throwIfRequestCancelled } from "./request-context";
 import { hostExport } from "./service-client";
 
 const { log } = logger.scoped("recorder-edit");
@@ -229,21 +229,21 @@ export function ownedEdit(editPath: string): OwnedEdit | undefined {
     return editOwner?.sessionOf(editPath);
 }
 
-const editCancel = new AsyncLocalStorage<AbortSignal>();
+/** Ops that read the whole recording once; the analysis cache keeps what they read. */
+const READS_RECORDING: ReadonlySet<EditOp["op"]> = new Set(["hideText", "hidePrivate", "speedUpWaits"]);
 
-/**
- * Runs `work` with `signal` as the cancel of every edit it makes: `editProject` and an open session check it right
- * before they change or save, so a request the caller cancelled (the recorder service's `$/cancel`) never saves after
- * its cancel was answered. The REPL's Movie methods reach these functions through layers that take no signal, so the
- * service sets it once around each request instead.
- */
-export function withEditCancel<T>(signal: AbortSignal, work: () => T): T {
-    return editCancel.run(signal, work);
+export function readsRecording(op: EditOp): boolean {
+    return READS_RECORDING.has(op.op);
 }
 
-/** Throws the cancel of the request this runs for (an RpcError of code 1013 from the service), if it came. */
-export function throwIfEditCancelled(): void {
-    editCancel.getStore()?.throwIfAborted();
+/**
+ * Reads what `ops` need of the recording into the analysis cache, and changes nothing. An open session does it before
+ * the ops take their turn: a first read takes minutes, and every change behind it would wait and then be too late.
+ */
+export async function readRecordingFor(project: EditProject, ops: readonly EditOp[]): Promise<void> {
+    for (const op of ops.filter(readsRecording)) {
+        await probeFacts({ project, op });
+    }
 }
 
 /** The edit file of a recording argument, whether or not it exists yet. */
@@ -546,7 +546,7 @@ export async function editProject(
 
         const base = opened;
         const next = edit.project;
-        throwIfEditCancelled();
+        throwIfRequestCancelled();
         const attempt = saveIfAt(base.path, base.fresh ? null : base.project.revision, () => {
             const written = writeProject(base.path, next);
             pushUndo({
@@ -1528,7 +1528,7 @@ async function cleanRecordingAudio(options: {
 }): Promise<{ path: string; made: boolean; lanes: EditProject["audio"]["lanes"] }> {
     const { project, facts, settings } = options;
     const source = project.source.video;
-    const signal = editCancel.getStore();
+    const signal = requestSignal();
     const clean =
         facts.movieTracks > 0
             ? await ensureDenoisedSource({ source, settings, signal })

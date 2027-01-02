@@ -49,13 +49,14 @@ import screenOpsFixture from "./__fixtures__/screen-hit-ops.json";
 import fixture from "./__fixtures__/service-protocol.json";
 import schemasFixture from "./__fixtures__/service-protocol.schemas.json";
 import * as edits from "./edit";
-import { editProject, type OwnedEdit, readUndoSteps, setEditOwner, withEditCancel } from "./edit";
+import { editProject, type OwnedEdit, readUndoSteps, setEditOwner } from "./edit";
 import { EditSession, EditSessions, type ProjectChanged, SAVE_DELAY_MS, withEditSession } from "./edit-session";
 import type { HeadlessDeps, RecorderHost } from "./host";
 import { EDITOR_TABS, editorWindowKeyOf, shortRecordingId } from "./library";
 import { chaptersOfPart } from "./moments";
 import { applyEdit, callerParams, redoLastEdit, sendOnce, serviceRoutedMovie, undoLastEdit } from "./movie-client";
 import { editorGolden, helloMethods, protocolJsonSchemas, screenHitOpsFixture } from "./protocol-fixtures";
+import { readProgress, withRequest } from "./request-context";
 import { type RecorderService, type RecorderServiceOptions, startRecorderService } from "./service";
 import * as serviceClient from "./service-client";
 import { hostCloseEditor, hostStill, ServiceConnectionLost, ServiceHost, withServiceClient } from "./service-client";
@@ -150,9 +151,9 @@ async function sessionOfKind(kind: "resident" | "short-lived", path: string) {
     return <T>(work: (session: OwnedEdit) => Promise<T> | T) => withEditSession(path, work);
 }
 
-async function openSession(path: string, saveDelayMs = 10_000) {
+async function openSession(path: string, saveDelayMs = 10_000, read?: typeof edits.readRecordingFor) {
     const changes: ProjectChanged[] = [];
-    const session = await EditSession.open(path, { onChange: (change) => changes.push(change), saveDelayMs });
+    const session = await EditSession.open(path, { onChange: (change) => changes.push(change), saveDelayMs, read });
     closing.push(() => session.close());
     return { session, changes };
 }
@@ -181,6 +182,51 @@ describe("an edit session", () => {
         // The CLI's undo, after the session, reads the same history.
         session.close();
         expect((await undoEdit(path)).project.texts?.map((text) => text.text)).toEqual(["A"]);
+    });
+
+    test("a change lands while an edit before it still reads the recording", async () => {
+        const path = editFixture("gt-es-read-ahead-");
+        const read = Promise.withResolvers<void>();
+        const { session, changes } = await openSession(path, 10_000, () => read.promise);
+        const hidden = session.apply([{ op: "hideText", text: "inbox" }], { by: "editor" }).catch(String);
+        const box = await session.apply([{ op: "text", from: 1, to: 2, text: "A" }], { by: "editor" });
+
+        expect(box.revision).toBe(2);
+        read.resolve();
+        // The fixture has no movie to read, so the edit itself is refused, in its own turn and in its own words.
+        expect(await hidden).toContain("hideText refused, nothing was saved");
+        expect(changes).toHaveLength(1);
+    });
+
+    test("an edit that is cancelled while it reads the recording never takes its turn", async () => {
+        const path = editFixture("gt-es-read-cancel-");
+        const read = Promise.withResolvers<void>();
+        const { session, changes } = await openSession(path, 10_000, () => read.promise);
+        const stop = new AbortController();
+        const hidden = withRequest({ signal: stop.signal }, () =>
+            session.apply([{ op: "hideText", text: "inbox" }], { by: "editor" })
+        ).catch(String);
+        stop.abort(new Error("stopped by the person"));
+        read.reject(new Error("the read ended"));
+
+        expect(await hidden).toBe("Error: stopped by the person");
+        expect(changes).toEqual([]);
+    });
+
+    test("a long read says each whole per cent one time, and only to the request it runs for", () => {
+        const heard: Array<{ fraction?: number; label?: string }> = [];
+        const read = () => {
+            const progress = readProgress("Reading the screen");
+
+            for (let done = 1; done <= 400; done++) {
+                progress(done, 400);
+            }
+        };
+        read();
+        withRequest({ progress: (update) => heard.push(update) }, read);
+
+        expect(heard).toHaveLength(101);
+        expect(heard.at(-1)).toEqual({ fraction: 1, label: "Reading the screen" });
     });
 
     test.each(["resident", "short-lived"] as const)(
@@ -492,7 +538,7 @@ describe("one undo and redo journal for the session and the file", () => {
         closing.push(() => spy.mockRestore());
         const revision = readProject(path).revision;
 
-        await expect(withEditCancel(controller.signal, () => undoEdit(path))).rejects.toThrow(
+        await expect(withRequest({ signal: controller.signal }, () => undoEdit(path))).rejects.toThrow(
             "cancelled by the caller"
         );
         // The undo's own debounced save would land by now.
