@@ -49,7 +49,8 @@ its own `@State hovering`, a hover `.animation(` on the chain that sets its live
 (`func …Row(` with controls) and store reads repeated inside a `ForEach`. The engine is `swiftRowAudit` in
 `scripts/ci/swift-lint-rules.ts` (a brace-balanced struct and chain scanner over the masked source). The same module
 holds the CI **gates** `bun scripts/ci/lint-rules.ts` runs on every Swift file, each proven by a planted violation in
-`scripts/ci/lint-rules.test.ts`: `swift-liverow-outside-control` (`.liveRow(` before a `.rowButton` or
+`scripts/ci/lint-rules.test.ts`: `swift-pointer-after-position` (a gesture, a tooltip or a hover after `.position(` in
+one chain: it takes the whole parent), `swift-liverow-outside-control` (`.liveRow(` before a `.rowButton` or
 `.instantTooltip(` in one chain), `swift-rowlive-read-in-liverow-struct` (a view reads `rowLive` and sets `.liveRow(`
 itself: it reads its parent's value), `swift-control-chained-to-row-construction` (a `.rowButton`/`.instantTooltip(`
 on a row's construction in a `ForEach` with no `.liveRow(` after it), `swift-presentation-inside-liverow` (a

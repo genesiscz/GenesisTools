@@ -39,6 +39,10 @@
   them every time (the ax-tool smoke test's own AppKit app, and GenesisKit's `GenResizeDragSurface`). A control an
   agent must drive without the user's pointer owns its press in AppKit, with `acceptsFirstMouse` true and
   `mouseDownCanMoveWindow` false, and reports translations to SwiftUI (2026-10-29).
+- **A gesture needs a real mouse in a window with a title bar.** An `NSEvent` made by hand and sent with
+  `window.sendEvent` moves a SwiftUI `DragGesture` in a borderless test window and never in a titled one (six ways tried,
+  2027-01-02), so such a test proves the code after the gesture, not that a hand reaches it. Once for each new handle:
+  open the real app, drag with `CGEvent`s, and read the saved value.
 - **A watcher that counts events names normal use a defect.** The layout-loop watch counted width writes per second
   and fired on every sidebar drag once content reflowed per step; it needs the shape of a loop (reversals), not the
   rate (2026-10-29).
@@ -51,6 +55,12 @@
 
 - **A `repeatForever` animation can repeatedly invalidate layout.** Measure the affected view and
   animated properties; use a layer animation for a measured hot path (see performance.md).
+- **The app says it was built with SDK 14.0, a test and a small program of yours say the newest one, and SwiftUI behaves
+  differently for the two.** `vtool -show-build <binary>` prints the number. With 14.0 a gesture or a tooltip after
+  `.position(` takes the whole parent, so the last handle of a frame lay over all others and every drag on the picture
+  was dead, while each test and each small program worked (2027-01-02). To test a view as the app shows it, build it into
+  a small program and give that the app's number: `vtool -set-build-version macos 14.0 14.0 -replace -output <new> <old>`,
+  then `codesign -f -s - <new>`. Gate: `swift-pointer-after-position`.
 - **`withAnimation` around a first load** animates every row; skip it when nothing was on screen.
 - **`Process.waitUntilExit()` inside a body** spins the run loop and can double-free StackLayout
   (crash). Load in a store on a background queue (`.claude/rules/macos-app.md`, "Never block the main thread").
