@@ -275,6 +275,7 @@ function makeRestackMock(opts?: {
                 alreadyLinear: over?.alreadyLinear ?? !rebased,
             };
         },
+        async checkBranch() {},
     };
     return { restack, calls };
 }
@@ -1030,7 +1031,11 @@ describe("safeMergePull — stack retarget order (cli/cli#1168)", () => {
             client.updatePullBase = armed("updatePullBase");
             client.unstack = armed("unstack");
             client.deleteBranch = armed("deleteBranch");
-            const restack: StackRestackOps = { restackBranch: armed("restackBranch") };
+            const checked: string[] = [];
+            const restack: StackRestackOps = {
+                restackBranch: armed("restackBranch"),
+                checkBranch: async ({ branch }) => void checked.push(branch),
+            };
 
             const result = await safeMergePull({
                 owner: "o",
@@ -1047,10 +1052,23 @@ describe("safeMergePull — stack retarget order (cli/cli#1168)", () => {
             expect(result.dryRun).toBe(true);
             expect(result.mergeSha).toBe("");
             expect(result.dependentsFound.map((d) => d.number)).toEqual([2]);
-            const reads = new Set(["getPull", "listOpenPullsByBase", "listPullCommits"]);
+            const reads = new Set(["getPull", "listOpenPullsByBase", "listPullCommits", "listBaseForcePushTips"]);
             expect(calls.every((c) => reads.has(c.op))).toBe(true);
+            // Only the stack-safe rebase has something to refuse, and the dry run asks for it.
+            expect(checked).toEqual(method === "rebase" && !noRestack ? ["branch-a"] : []);
         }
     );
+
+    test("a dry run of --rebase fails where the real one would refuse", async () => {
+        const { client } = makeMock({ pr: basePr() });
+        const { restack } = makeRestackMock();
+        restack.checkBranch = async () => {
+            throw new Error("branch-a holds 2 merge commit(s)");
+        };
+        await expect(
+            safeMergePull({ owner: "o", repo: "r", number: 1, method: "rebase", dryRun: true, client, restack })
+        ).rejects.toThrow("holds 2 merge commit(s)");
+    });
 
     test("the same armed spies fire on a real rebase, so the dry-run control is not vacuous", async () => {
         const { client } = makeMock({ pr: basePr() });
@@ -1058,6 +1076,7 @@ describe("safeMergePull — stack retarget order (cli/cli#1168)", () => {
             restackBranch: async () => {
                 throw new Error("dry run reached restackBranch");
             },
+            async checkBranch() {},
         };
 
         await expect(

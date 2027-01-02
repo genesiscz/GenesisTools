@@ -798,6 +798,17 @@ export async function safeMergePull(options: SafeMergeOptions): Promise<SafeMerg
     }
 
     if (dryRun) {
+        if (stackSafeRebase && pr.headSha) {
+            await restack.checkBranch({
+                owner,
+                repo,
+                branch: pr.headRef,
+                expectedHeadSha: pr.headSha,
+                newBase: pr.baseRef,
+                priorBaseShas: await earlierBaseTips({ client, owner, repo, number, log }),
+            });
+        }
+
         logLine(log, "Dry run: stopping before the merge call (nothing written)");
         return {
             owner,

@@ -240,6 +240,12 @@ Plan `.claude/plans/2026-12-07-ToolsWorkWeb.md`.
 | 0157 | [X is read through a ladder of drivers that say what they can give, and the answers are merged](0157-x-is-read-through-drivers-that-say-what-they-can-give.md) | Accepted | 2026-12-29 |
 | 0158 | [An agent looks at a video in two calls: its facts with a plan, then pictures](0158-an-agent-looks-at-a-video-in-two-calls.md) | Accepted | 2026-12-29 |
 
+## Worktrees
+
+| Number | Decision | Status | Date |
+| --- | --- | --- | --- |
+| 0163 | [A worktree shares its source files after git wrote them](0163-a-worktree-shares-its-source-after-git-wrote-it.md) | Accepted | 2026-12-30 |
+
 ## Disk space
 
 | Number | Decision | Status | Date |

@@ -252,7 +252,7 @@ export function createMergeCommand(): Command {
         .option("--merge", "Create a merge commit")
         .option(
             "--rebase",
-            "Stack-safe rebase: restack head onto base if needed, force-with-lease, FF base (preserves SHAs), retarget dependents; their branches stay untouched"
+            "Stack-safe rebase: restack head onto base if needed, force-with-lease, FF base (preserves SHAs), retarget dependents; their branches stay untouched. Refuses a branch that holds merge commits"
         )
         .option("--squash", "Squash and merge")
         .option(

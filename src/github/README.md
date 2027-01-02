@@ -475,7 +475,9 @@ PRs instead ([cli/cli#1168](https://github.com/cli/cli/issues/1168)).
    - `--rebase` restacks the head onto the base when needed, pushes it with `git push --force-with-lease`, then
      fast-forwards the base to the head, so the commit SHAs stay. The restack starts from the tip the PR's base had
      before its last force push (GitHub records it on the PR as a base force push). A child whose parent a previous
-     merge rebased therefore drops exactly the parent's old commits.
+     merge rebased therefore drops exactly the parent's old commits. A branch whose own commits hold a merge commit is
+     refused before anything is written, also in a `--dry-run`: a fast-forward would put the merge commit on the base, and
+     a rebase would drop it with the conflicts it solved. The refusal names the commits and the rebase to run.
    - `--ff-only` moves the base ref to the head SHA (`git.updateRef` with `force=false`, after a compare preflight).
      It keeps the commit SHAs and fails when the base is not an ancestor of the head.
 2. Finds the open PRs whose base is the merged head branch.
@@ -641,6 +643,9 @@ other owners. Without any token, the tool reads public data at the unauthenticat
 - **`merge` refuses: the PR's recorded base "would show N foreign commits".** The PR page is stale. Push the head
   after the base holds everything under it, or retarget the PR to the branch it sits on. `--allow-stale-page` merges
   anyway.
+- **`merge --rebase` refuses: the branch "holds N merge commit(s)".** It took its base in by merge commits, as a branch
+  does during its review rounds. Rebase it on its base, check that `git diff origin/<branch>` prints nothing, push it with
+  `--force-with-lease` and merge again. `--ff-only` and `--merge` land the merge commits as they are.
 - **`merge` prints `MERGED` and exits 1.** The PR is merged; a retarget or a restack after it failed. Run the
   recovery commands it printed under "remaining work".
 - **`merge --rebase` cannot push a branch that changes `.github/workflows/`.** The restack pushes over HTTPS with the

@@ -99,7 +99,7 @@ the rounds and lost review fixes in #733, #735 and #738; a merge commit replays 
    before its parent merged, and never push a master-based PR on top of unmerged commits (the #717 rule above).
 5. A restack that resolved a conflict is new code: CI green on every pushed head, and judge the resolutions.
 6. **Merge bottom-up with `tools github merge --rebase <N>`.** Each head already sits on its merged parent, so every
-   merge is a fast-forward and no SHA changes. The tool refuses a PR whose recorded base would show foreign commits
+   merge is a fast-forward and no SHA changes. The tool refuses a branch that still holds a merge commit of its rounds. The tool refuses a PR whose recorded base would show foreign commits
    (its stale-page check); a babysit run never passes `--allow-stale-page`. After each merge,
    `gh api repos/<owner>/<repo>/pulls/<N> --jq .changed_files` must equal
    `git diff --name-only <the parent's merged head> <N's head> | wc -l`, and the next child must show
