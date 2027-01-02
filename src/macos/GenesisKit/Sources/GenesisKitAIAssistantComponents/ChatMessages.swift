@@ -24,18 +24,28 @@ nonisolated enum ChatFollow: Equatable {
     case end
 
     /// The offset to scroll to. `question` is the top of the last question in the list, `answer` the top of the text
-    /// under it, and `waits` that a card waits for a press at the end.
-    func offset(content: CGFloat, container: CGFloat, question: CGFloat?, answer: CGFloat?, waits: Bool) -> CGFloat? {
+    /// under it, `waits` that a card waits for a press at the end, and `card` the top of that card.
+    func offset(content: CGFloat, container: CGFloat, question: CGFloat?, answer: CGFloat?, waits: Bool,
+                card: CGFloat? = nil) -> CGFloat? {
         let end = max(0, content - container)
-        switch self {
-        case .nothing: return nil
-        case .end: return end
-        case .answer:
-            guard let question, let answer, !waits else { return end }
-            // The question stays in view too when few steps stand between them.
-            let first = answer - question <= container * 0.4 ? question : answer
-            return min(end, max(0, first - 12))
-        }
+        if self == .nothing { return nil }
+        // A card that waits shows its head. One that is higher than the window stands with its top at the top.
+        if waits, let card { return min(end, max(0, card - ChatFollow.above)) }
+        guard self == .answer, !waits, let question, let answer else { return end }
+        // The whole answer with everything under it fits.
+        if end <= answer - ChatFollow.above { return end }
+        // The question stays in view too when few steps stand between them.
+        let first = answer - question <= container * 0.4 ? question : answer
+        return min(end, max(0, first - ChatFollow.above))
+    }
+
+    /// The space that stays over the first line that is read.
+    private static let above: CGFloat = 12
+
+    /// Where the text of the answer begins: of the answer that grows while the chat is busy, then of the stored one.
+    static func answerTop(live: CGFloat?, stored: [UUID: CGFloat], last: ChatEntry?, isBusy: Bool) -> CGFloat? {
+        guard !isBusy, let last, last.message.role == .model else { return live }
+        return stored[last.id] ?? live
     }
 }
 
@@ -56,8 +66,21 @@ package enum ChatList {
     }
 }
 
-/// The tops of the last question and of the text of its answer, from the top of the list.
-private struct Tops: Equatable { var question, answer: CGFloat? }
+/// The tops of the last question, of the text of its answer and of a card that waits, from the top of the list.
+private struct Tops: Equatable {
+    var card, question, live: CGFloat?
+    /// By answer, because a row keeps the closure that it was made with and cannot know whether it is still the last one.
+    var stored: [UUID: CGFloat] = [:]
+}
+
+/// The top of the card that waits, in the list. Of several answers the lowest counts.
+struct ChatWaitingTop: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() { value = max(value ?? next, next) }
+    }
+}
 
 /// The list. It draws rows that its owner builds, so it knows no state of a chat. It follows the answer while it grows,
 /// unless the person scrolled away: by the exact place from macOS 15 on, and by an anchor on macOS 14.
@@ -103,8 +126,8 @@ public struct ChatMessages<Row: View, Live: View>: View {
     public var body: some View {
         ScrollViewReader { proxy in
             if #available(macOS 15, *) {
-                list.modifier(FollowsByPlace(tops: $tops, proxy: proxy, chat: chat, isBusy: isBusy, waits: waits,
-                                             hit: hit, share: share))
+                list.modifier(FollowsByPlace(tops: $tops, proxy: proxy, chat: chat, last: entries.last, isBusy: isBusy,
+                                             waits: waits, hit: hit, share: share))
             } else {
                 list.defaultScrollAnchor(.bottom)
                     .id(chat)
@@ -122,22 +145,22 @@ public struct ChatMessages<Row: View, Live: View>: View {
                 let questions = ChatList.questions(entries)
                 let last = entries.last { $0.message.role == .person }?.id
                 ForEach(entries) { entry in
-                    row(entry, questions[entry.id]) { top in
-                        // The one before a running turn is not its answer.
-                        if !isBusy, entry.id == entries.last?.id { tops.answer = top }
-                    }
+                    row(entry, questions[entry.id]) { tops.stored[entry.id] = $0 }
                     .onGeometryChange(for: CGFloat?.self) { geometry in
                         entry.id == last ? geometry.frame(in: .named(ChatList.space)).minY : nil
                     } action: { top in
                         if let top { tops.question = top }
                     }
                 }
-                live({ tops.question = $0 }, { tops.answer = $0 })
+                live({ tops.question = $0 }, { tops.live = $0 })
             }
             .frame(maxWidth: ChatList.column)
             .frame(maxWidth: .infinity)
             .padding(look.sizes.md)
             .coordinateSpace(.named(ChatList.space))
+            .onPreferenceChange(ChatWaitingTop.self) { top in
+                MainActor.assumeIsolated { tops.card = top }
+            }
         }
     }
 }
@@ -148,6 +171,7 @@ private struct FollowsByPlace: ViewModifier {
     @Binding var tops: Tops
     let proxy: ScrollViewProxy
     let chat: ChatID
+    let last: ChatEntry?
     let isBusy: Bool
     let waits: Bool
     let hit: ChatFindHit?
@@ -157,6 +181,8 @@ private struct FollowsByPlace: ViewModifier {
     @State private var isAtEnd = true
     @State private var follows = ChatFollow.end
     @State private var sizes = Sizes(content: 0, container: 0)
+    /// The person pressed the button to the end while a card waits: its buttons are read, not its head.
+    @State private var isAtButtons = false
     /// The hit that stands now, for the second try.
     @State private var standing: ChatFindHit?
 
@@ -181,7 +207,12 @@ private struct FollowsByPlace: ViewModifier {
             }
             .onChange(of: tops) { follow() }
             // A card that comes to wait is scrolled to, also under text of the model.
-            .onChange(of: waits) { follow() }
+            .onChange(of: waits) {
+                isAtButtons = false
+                follow()
+            }
+            // The stored answer can be where the grown one was not.
+            .onChange(of: isBusy) { follow() }
             .onScrollPhaseChange { old, new in
                 // Only what the person does decides whether the list follows.
                 if new == .interacting { follows = .nothing }
@@ -190,10 +221,12 @@ private struct FollowsByPlace: ViewModifier {
             // A lazy list keeps its place. After a long chat a new one stood outside the window.
             .id(chat)
             .overlay(alignment: .bottom) {
-                // While the list stands at the answer by itself, more below it is nothing that was missed.
-                if !isAtEnd, follows != .answer {
+                // While the list stands at the answer by itself, more below it is nothing that was missed. The buttons of
+                // a card that waits are.
+                if !isAtEnd, follows != .answer || waits {
                     Button {
                         follows = .end
+                        isAtButtons = waits
                         position.scrollTo(edge: .bottom)
                     } label: {
                         Label(ChatMessages<EmptyView, EmptyView>.latestTitle(waits: waits), systemImage: "arrow.down")
@@ -211,13 +244,16 @@ private struct FollowsByPlace: ViewModifier {
             }
             .onChange(of: chat) {
                 follows = .end
-                tops = Tops()
+                isAtButtons = false
+                // The card says its place only when it changes, so it is kept.
+                tops = Tops(card: tops.card)
             }
             .onChange(of: isBusy) { _, busy in
                 // A new question is at the end, wherever the person was.
                 guard busy else { return }
                 follows = .answer
-                tops = Tops()
+                // The card says its place only when it changes, so it is kept.
+                tops = Tops(card: tops.card)
                 position.scrollTo(edge: .bottom)
             }
             .onChange(of: hit) { _, hit in
@@ -239,10 +275,14 @@ private struct FollowsByPlace: ViewModifier {
     }
 
     private func follow() {
-        if follows == .end {
+        let card = isAtButtons ? nil : tops.card
+        if follows == .end, !waits || card == nil {
             position.scrollTo(edge: .bottom)
-        } else if let y = follows.offset(content: sizes.content, container: sizes.container, question: tops.question,
-                                         answer: tops.answer, waits: waits) {
+            return
+        }
+        let answer = ChatFollow.answerTop(live: tops.live, stored: tops.stored, last: last, isBusy: isBusy)
+        if let y = follows.offset(content: sizes.content, container: sizes.container, question: tops.question,
+                                  answer: answer, waits: waits, card: card) {
             position.scrollTo(y: y)
         }
     }
