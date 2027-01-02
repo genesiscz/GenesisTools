@@ -403,7 +403,7 @@ final class RecorderScreenFindViewTests: XCTestCase {
         model.selectedShape = "s1"
         let image = try EditorShots.write(ShapeRow(model: model, shape: shape).padding(18), name: "shape-selected", width: 300)
         let text = try EditorShots.text(image).lowercased()
-        for word in ["shows", "start at playhead", "draws on", "fades in", "at once"] {
+        for word in ["shows", "start at the playhead", "draws on", "fades in", "at once"] {
             XCTAssertTrue(text.contains(word), "\(word) missing from: \(text)")
         }
         XCTAssertFalse(text.contains("starts"), text)
