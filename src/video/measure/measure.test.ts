@@ -458,6 +458,14 @@ describe("talk about a video", () => {
 
         // A press on "No" gives no words of its own, and the meter still has to say what is not fair.
         answerFair(analysis, { speaker: "B", question: "same-topic", answer: "no" });
+        const byModel = {
+            speaker: "B",
+            question: "same-topic",
+            answer: "yes",
+            because: "alike",
+            model: "a model",
+        } as const;
+        expect(() => answerFair(analysis, byModel)).toThrow("A person answered");
         expect(fairnessTable(analysis, talk, "B")[0].fair.because).toEndWith(
             "it is about a topic that does not compare"
         );

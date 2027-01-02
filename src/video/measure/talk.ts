@@ -202,6 +202,11 @@ export function answerFair(analysis: Analysis, { speaker, question, answer, beca
     const notes = loadNotes(analysis.id);
     const of = `speaker:${speaker}`;
     const by: Writer = model ? { kind: "model", model } : { kind: "person" };
+
+    if (model && notes.fairness[of]?.[question]?.by.kind === "person") {
+        throw new Error(`A person answered ${question} of speaker ${speaker} already`);
+    }
+
     const why = because ?? (answer === "no" ? FAIRNESS[question].no : "a person answered so");
     const entry: FairAnswer = { answer, because: why, by, at: new Date().toISOString(), agreed: false };
     saveNotes(analysis.id, {
