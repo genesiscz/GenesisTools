@@ -166,9 +166,47 @@ struct ReplaceWordsRow: View {
     }
 }
 
+/// The caption line that is heard at the playhead. Only the mark of a row reads it, so a playing movie draws two marks
+/// at a change of the line and no list.
+@Observable final class CaptionLineNow {
+    fileprivate(set) var index: Int?
+
+    static func index(in lines: [CaptionTrack.Line], atSourceUs: Int64) -> Int? {
+        lines.firstIndex { ($0.fromUs..<max($0.fromUs, $0.toUs)).contains(atSourceUs) }
+    }
+
+    /// Reads the clock and draws nothing.
+    fileprivate struct Watch: View {
+        let model: EditorModel
+        let clock: PlayheadClock
+        let now: CaptionLineNow
+
+        var body: some View {
+            let _ = RenderProbe.hit("recorder.captionLineNowWatch")
+            let at = CaptionLineNow.index(in: model.zoom.captionLines, atSourceUs: TimelineMap.sourceTime(atOutput: clock.outUs, in: model.project))
+            Color.clear.onChange(of: at, initial: true) { now.index = at }.accessibilityHidden(true)
+        }
+    }
+
+    fileprivate struct Mark: View {
+        let now: CaptionLineNow
+        let index: Int
+        @Environment(\.editorSkin) private var skin
+
+        var body: some View {
+            let _ = RenderProbe.hit("recorder.captionLineNowMark")
+            if now.index == index {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(skin.colors.text.opacity(0.09))
+                    .padding(.horizontal, -6).accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 /// The lines of the transcript, one row each.
 struct CaptionLineRows: View {
     @Bindable var model: EditorModel
+    @State private var now = CaptionLineNow()
 
     /// "14 lines", or "2 of 14 lines edited"
     static func count(_ model: EditorModel) -> String {
@@ -180,12 +218,14 @@ struct CaptionLineRows: View {
         let _ = RenderProbe.hit("recorder.captionLineRows")
         let fixes = model.project.transcript?.fixes ?? [:]
         LazyVStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(model.zoom.captionLines.enumerated()), id: \.offset) { _, line in
+            ForEach(Array(model.zoom.captionLines.enumerated()), id: \.offset) { index, line in
                 CaptionLineRow(shown(line, fix: fixes[EditProject.TranscriptSettings.key(line)]), actions: actions(line)) {
                     CaptionLineCutButton(model: model, line: line)
                 }
+                .background { CaptionLineNow.Mark(now: now, index: index) }
             }
         }
+        .background { CaptionLineNow.Watch(model: model, clock: model.clock, now: now) }
     }
 
     /// A fix without words hides the line, and the row shows what was heard.
