@@ -201,7 +201,8 @@ private struct WorkLine: View {
         }
         .buttonStyle(.plain)
         .onHover { isPointed = $0 }
-        .modifier(TooltipWhen(text: isNarrow ? line : nil))
+        // Two lines hold about 50 letters, and a longer sentence is cut there.
+        .modifier(TooltipWhen(text: isNarrow || line.count > 50 ? line : nil))
         .accessibilityLabel([line.hasSuffix(".") ? String(line.dropLast()) : line, work.needsYou > 0 && !isAsking ? "\(work.needsYou) \(work.needsYou == 1 ? "needs" : "need") you" : nil, "Show the work"].compactMap { $0 }.joined(separator: ", "))
     }
 

@@ -346,7 +346,10 @@ struct VideoRoom: View {
         if !hasMovie { return "Not drawn yet" }
         // While the finished file is made, the draft is still the one of this board.
         let isNow = video.state == .ready && !isOld || video.state == .working && video.entries.allSatisfy { $0.part.draft == .have }
-        return isNow ? isWide ? "Draft, the finished one is sharper" : "Draft" : isWide ? "The draft is older than the board" : "Older draft"
+        if isNow { return isWide ? "Draft, the finished one is sharper" : "Draft" }
+        // The draft is the one of this board. Only the picture of it with its notes and joins is missing, and the window makes that by itself.
+        if video.state == .ready { return isWide ? "The preview is made new now" : "Made new now" }
+        return isWide ? "The draft is older than the board" : "Older draft"
     }
 
     private func keys(_ isWide: Bool) -> some View {

@@ -571,6 +571,11 @@ final class ClipsVideosTests: ClipsWindowCase {
         let state = video.state
         video.state = .working
         XCTAssertNotEqual(VideoRoom.fact(of: video, hasMovie: true, isWide: true), "Finished", "its job still reads the loudness")
+        video.made = nil
+        video.state = .ready
+        XCTAssertEqual(VideoRoom.fact(of: video, hasMovie: true, isOld: true, isWide: false), "Made new now", "the draft is the one of the board")
+        video.state = .stale
+        XCTAssertEqual(VideoRoom.fact(of: video, hasMovie: true, isWide: false), "Older draft")
         video.state = state
 
         model.cards = { [] }
