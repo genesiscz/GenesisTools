@@ -697,3 +697,20 @@ Keep measured findings separate from hypotheses; faster CPU numbers alone do not
 - **A grouped form puts the second line of a footer at the right edge.** `.frame(maxWidth: .infinity, alignment:
   .leading)` places the block and not its lines. Add `.multilineTextAlignment(.leading)`. One line hides the fault, so
   look at each footer at the narrowest width of the window.
+
+## A drag that comes half of the way, and tests that hid it — 2027-01-02 05:06
+
+- **A `DragGesture` in its default `.local` space on a view that moves with the hand takes back half of each step.** The
+  view follows the pointer, so the next event measures the pointer against the moved view. A block dragged by 40 points
+  moved 0.5 s where 1.08 s lay under the hand, and nobody saw an error: it only felt heavy. Give the gesture
+  `coordinateSpace: .global` (or a named space of the view that stands still) whenever the gesture changes the frame of
+  the view that carries it: the block of a lane, a trim grip, a line between two halves.
+- **A scale that follows the content changes under the hand.** With "Fit" on, a trim made the movie shorter, so the points
+  per second grew during the drag. Hold the scale from the press to the release.
+- **A test that asks "did it move" passes on the half way.** Ask for the exact distance, at two distances. An older test
+  explained the missing half away as a limit of synthetic events; synthetic events are exact once the gesture is.
+- **Send a `mouseMoved` before the press** in a test, or the hover that arms the grip never comes, and let the fake
+  service answer the operation that ends the drag, or the block jumps back and the test fails for another reason.
+- **A hand on a picture reads what the picture shows.** The line between two halves wrote a value of the whole document
+  while the part under the playhead had a value of its own: the line jumped back on release. Read and write the row that
+  was drawn, never the default that it may have overridden.
