@@ -9,11 +9,21 @@ import { dirname, join, resolve } from "node:path";
 import { logger } from "@genesiscz/utils/logger";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
+import type { ConsentAsk } from "./types";
 
 const { log } = logger.scoped("ai-use");
 
 /** A file this young can belong to a question that is not posted yet. */
 const UNPOSTED_MS = 10 * 60_000;
+
+/**
+ * Names what a question showed, without its words, so that a "just this once" goes only to a run that sends the same.
+ * While the text does not exist yet, the question showed the case at hand and why there is no text.
+ */
+export function sendsKeyOf({ purpose, sends }: Pick<ConsentAsk, "purpose" | "sends">): string {
+    const shown = typeof sends.text === "string" ? ["text", sends.text] : ["later", purpose, sends.text.later];
+    return createHash("sha256").update(shown.join("\0")).digest("hex");
+}
 
 export const sendsFolder = (): string => genesisToolsDir("ai", "sends");
 

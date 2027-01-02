@@ -33,9 +33,10 @@ import { guessTokens } from "./guess";
 import { unusableAccounts } from "./health";
 import { currentChatModels } from "./models";
 import { clockTime, providerWord } from "./notice";
-import { sweepSendsFiles, writeSendsFile } from "./sends-file";
+import { sendsKeyOf, sweepSendsFiles, writeSendsFile } from "./sends-file";
 import {
     endYes,
+    isFor,
     QuestionGone,
     readConsent,
     saveAnswer,
@@ -269,6 +270,7 @@ export async function openAiUse(
     const run = randomBytes(6).toString("hex");
     const startedAt = deps.now();
     const tag: UsageTag = usageTagOf(ask, run);
+    const sends = sendsKeyOf(ask);
     sweepSendsFiles({
         open: new Set(
             deps
@@ -593,7 +595,7 @@ export async function openAiUse(
 
             // Another run that waited for the same question can have written its yes already. Only an answer that
             // allows an account looks for it; every other one ends below with its own words.
-            const state = stateOf(readConsent(), use.tool, use.use, deps.now());
+            const state = stateOf(readConsent(), use.tool, use.use, deps.now(), sends);
             if (outcome.status === "done" && chosenIn(outcome, ticked).length > 0) {
                 if (state.kind === "yes") {
                     return state.yes;
@@ -623,7 +625,7 @@ export async function openAiUse(
     async function question(why: AskWhy): Promise<Yes> {
         questions += 1;
         const request = await buildRequest(why);
-        await saveOpen(use, request.id);
+        await saveOpen(use, request.id, sends);
         if (asker === "person") {
             options.onWait?.(`Waiting for your answer: may ${use.toolTitle} use your AI account?`);
         }
@@ -631,9 +633,9 @@ export async function openAiUse(
         return answered(await deps.ask(request, asker, options.signal), request.ticked, request.id);
     }
 
-    /** A "once" goes to one run only. */
+    /** A "once" goes to one run only, and only for what its question showed. */
     async function take(yes: Yes): Promise<boolean> {
-        return yes.howLong !== "once" || (await takeOnce(yes.id, run));
+        return yes.howLong !== "once" || (isFor(yes, sends) && (await takeOnce(yes.id, run)));
     }
 
     async function fresh(why: AskWhy): Promise<Yes> {
@@ -670,7 +672,7 @@ export async function openAiUse(
     async function findYes(): Promise<Yes> {
         await takeLateAnswer();
         const now = deps.now();
-        const state = stateOf(readConsent(), use.tool, use.use, now);
+        const state = stateOf(readConsent(), use.tool, use.use, now, sends);
         if (state.kind === "yes") {
             refuseNamed(state.yes);
             const held = known(state.yes.accounts);
