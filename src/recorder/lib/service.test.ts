@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { readProcessCommand } from "@genesiscz/utils/process-identity";
+import { analysisCachePath } from "@genesiscz/utils/recording-editor/analysis-cache";
 import { cameraMoviePath } from "@genesiscz/utils/recording-editor/camera";
 import * as denoise from "@genesiscz/utils/recording-editor/denoise";
 import {
@@ -198,8 +199,47 @@ describe("an edit session", () => {
         expect(changes).toHaveLength(1);
     });
 
+    // Each of them measures the whole movie, and held every other change until it was done.
+    test("the loudness and the silent parts are measured once, and the edit takes them from the cache", async () => {
+        const path = editFixture("gt-es-measured-");
+        const { video } = readProject(path).source;
+        const bytes = Buffer.alloc(64 * 1024);
+        bytes.write(path, 0);
+        writeFileSync(video, bytes);
+        const keep = (name: string, of: unknown, data: unknown) => {
+            const cache = analysisCachePath(video, name);
+            mkdirSync(dirname(cache), { recursive: true });
+            writeFileSync(cache, SafeJSON.stringify({ key: SafeJSON.stringify(of), data }));
+        };
+        keep("loudness", { mutedTracks: [], clips: [{ fromUs: 0, toUs: 10_000_000, speed: 1 }] }, -22);
+        keep(
+            "idle",
+            {
+                durationUs: 10_000_000,
+                minUs: 2_000_000,
+                keepUs: 300_000,
+                include: true,
+                mutedTracks: [],
+                pointer: null,
+            },
+            [[4_000_000, 7_000_000]]
+        );
+        const { session } = await openSession(path);
+
+        // The movie is no movie, so a second measurement would fail.
+        const louder = await session.apply([{ op: "normalize", targetLufs: -16 }], { by: "editor" });
+        expect(louder.project.audio.volume).toBeCloseTo(2, 1);
+        const shorter = await session.apply([{ op: "removeIdle", minSeconds: 2, keepSeconds: 0.3 }], { by: "editor" });
+        expect(shorter.project.clips.map(({ fromUs, toUs }) => [fromUs, toUs])).toEqual([
+            [0, 4_000_000],
+            [7_000_000, 10_000_000],
+        ]);
+    });
+
     test("only a call that reads the whole recording lets the later calls of its window pass", () => {
         expect(readsForLong("edit.apply", { ops: [{ op: "text" }, { op: "hideText", text: "inbox" }] })).toBe(true);
+        expect(readsForLong("edit.apply", { ops: [{ op: "normalize" }] })).toBe(true);
+        expect(readsForLong("edit.apply", { ops: [{ op: "removeIdle" }] })).toBe(true);
         expect(readsForLong("movie.findOnScreen", { text: "inbox" })).toBe(true);
         expect(readsForLong("edit.apply", { ops: [{ op: "text" }, null] })).toBe(false);
         expect(readsForLong("edit.apply", undefined)).toBe(false);
