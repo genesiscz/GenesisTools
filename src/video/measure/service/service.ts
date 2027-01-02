@@ -113,6 +113,10 @@ export async function startReadoutService({
                     return await windowTable.call(method, params, undefined);
                 }
 
+                if (method === "readout_forget" && runs.of(targetIn(params))?.state === "running") {
+                    throw new Error("It is being measured. Stop that first.");
+                }
+
                 const answer = await commandTable.call(method, params, { signal: context.signal });
 
                 if (writes.has(method)) {
@@ -141,6 +145,9 @@ export async function startReadoutService({
         service: { entry: host.entry, stop: (reason) => host?.stop(reason), stopped: host.stopped },
     };
 }
+
+const targetIn = (params: unknown): string =>
+    typeof params === "object" && params !== null && "target" in params ? String(params.target) : "";
 
 const analysisIn = (answer: unknown): string | null =>
     typeof answer === "object" && answer !== null && "id" in answer && typeof answer.id === "string" ? answer.id : null;

@@ -35,6 +35,7 @@ export function registerMeasureCommands(program: Command): void {
                 who: ["target"],
                 run: ["target"],
                 show: ["target"],
+                forget: ["target"],
                 baseline: ["target"],
                 note: ["target"],
                 clues: ["target"],

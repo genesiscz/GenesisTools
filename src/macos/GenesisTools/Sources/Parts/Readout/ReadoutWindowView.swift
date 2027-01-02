@@ -34,6 +34,12 @@ struct ReadoutWindowView: View {
         .navigationSubtitle(model.data.map(Self.subtitle) ?? "")
         .toolbar { ReadoutToolbar(model: model) }
         .environment(\.editorSkin, .readout)
+        .confirmationDialog("Remove \u{201C}\(model.asksToRemove?.name ?? "")\u{201D} from the list?",
+                            isPresented: Binding(get: { model.asksToRemove != nil }, set: { if !$0 { model.asksToRemove = nil } }), presenting: model.asksToRemove) { analysis in
+            Button("Remove", role: .destructive) { Task { await model.remove(analysis) } }
+        } message: { _ in
+            Text("Its values, your answers, its report and its film go. The video itself stays where it is.")
+        }
         .dropDestination(for: URL.self) { urls, _ in
             let movies = urls.filter(Self.isMovie)
             guard !movies.isEmpty else { return false }
@@ -43,7 +49,7 @@ struct ReadoutWindowView: View {
     }
 
     private static func subtitle(_ data: ReadoutData) -> String {
-        [TimelineTime.clock(ReadoutModel.us(data.movie.seconds)), data.speakers.map { $0 == 1 ? "one person speaks" : "\($0) people speak" }]
+        [ReadoutTime.clock(ReadoutModel.us(data.movie.seconds)), data.speakers.map { $0 == 1 ? "one person speaks" : "\($0) people speak" }]
             .compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -77,7 +83,7 @@ private struct ReadoutSidebar: View {
         List(selection: Binding(get: { model.chosen }, set: { next in if let next { Task { await model.choose(next) } } })) {
             Section("Videos") {
                 ForEach(model.analyses ?? []) { analysis in
-                    SidebarRow(analysis: analysis, run: model.runs[analysis.id]).tag(analysis.id)
+                    SidebarRow(analysis: analysis, run: model.runs[analysis.id]) { model.asksToRemove = analysis }.tag(analysis.id)
                 }
             }
         }
@@ -89,6 +95,7 @@ private struct ReadoutSidebar: View {
 private struct SidebarRow: View {
     let analysis: ReadoutAnalysis
     let run: ReadoutData.Run?
+    let remove: () -> Void
 
     private var state: String {
         if let run, run.state == .running { return run.message.isEmpty ? "Working" : run.message }
@@ -105,7 +112,12 @@ private struct SidebarRow: View {
             if run?.state == .running { PulsingDots(color: .secondary).accessibilityHidden(true) }
         }
         .padding(.vertical, 2)
-        .contextMenu { PathActionsMenu(path: analysis.movie) }
+        .contextMenu {
+            PathActionsMenu(path: analysis.movie)
+            Divider()
+            // lint-rules-ignore: a context menu is built when it opens, so no row carries this button at rest
+            Button("Remove from the List…", role: .destructive, action: remove).disabled(run?.state == .running)
+        }
         .accessibilityElement(children: .combine)
     }
 }
@@ -209,29 +221,31 @@ struct RunStrip: View {
 // MARK: - Before the first measurement
 
 struct NotMeasuredView: View {
-    let model: ReadoutModel
+    @Bindable var model: ReadoutModel
     let data: ReadoutData
-    @State private var speakers = 0
 
     var body: some View {
         let _ = RenderProbe.hit("readout.notMeasured")
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Not measured yet").font(.title3.weight(.semibold))
-                    Text("Everything runs on this Mac. No account and no transcription is started.").foregroundStyle(.secondary)
+                    Text(model.isRunning ? "The first measurement runs" : "Not measured yet").font(.title3.weight(.semibold))
+                    Text(model.isRunning ? "The values stand here when it is done. It goes on when you close the window."
+                                         : "Everything runs on this Mac. No account and no transcription is started.").foregroundStyle(.secondary)
                 }
-                HStack(spacing: 12) {
-                    Picker("How many people speak?", selection: $speakers) {
-                        Text("I do not know").tag(0)
-                        Divider()
-                        ForEach(1...6, id: \.self) { Text(verbatim: MeasureMenu.words($0)).tag($0) }
+                if !model.isRunning {
+                    HStack(spacing: 12) {
+                        Picker("How many people speak?", selection: $model.people) {
+                            Text("I do not know").tag(0)
+                            Divider()
+                            ForEach(1...6, id: \.self) { Text(verbatim: MeasureMenu.words($0)).tag($0) }
+                        }
+                        .fixedSize()
+                        Button("Measure") { Task { await model.begin(.run) } }
+                            .buttonStyle(.kit(.primary, hue: .play))
+                            .disabled(data.movie.state == .gone)
+                            .accessibilityIdentifier("readout.measureFirst")
                     }
-                    .fixedSize()
-                    Button("Measure") { Task { await model.begin(.run, speakers: speakers == 0 ? nil : speakers) } }
-                        .buttonStyle(.kit(.primary, hue: .play))
-                        .disabled(data.movie.state == .gone)
-                        .accessibilityIdentifier("readout.measureFirst")
                 }
                 if let preflight = model.preflight { can(preflight) } else if data.movie.state != .gone {
                     PulsingDots(color: .secondary).accessibilityLabel("The video is looked at")
@@ -241,7 +255,6 @@ struct NotMeasuredView: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onAppear { speakers = data.speakers ?? 0 }
     }
 
     private func can(_ preflight: ReadoutPreflight) -> some View {

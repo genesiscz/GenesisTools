@@ -102,6 +102,9 @@ export const openQuestionSchema = z.object({
 });
 export type OpenQuestion = z.infer<typeof openQuestionSchema>;
 
+export const questionSchema = openQuestionSchema.extend({ answer: z.enum(["yes", "no"]).nullable() });
+export type Question = z.infer<typeof questionSchema>;
+
 export const watchSchema = z.object({ label: z.string(), why: z.string(), by: writerSchema });
 
 /** A moment whose truth a person knows from outside the movie; the meter is tested on these. */

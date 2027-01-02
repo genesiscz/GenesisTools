@@ -90,6 +90,14 @@ async function connected(name: string) {
     return { client, until };
 }
 
+test("an answered question stays where it was, with its answer, so that it can be changed", () => {
+    const { moments } = madeView();
+    const asked = moments.map(({ questions }) => questions.map(({ id }) => id));
+    expect(new Set(asked.map((ids) => ids.join())).size).toBe(1);
+    expect(moments[0].questions.every(({ answer }) => answer === "yes")).toBe(true);
+    expect(moments[0].open).toEqual([]);
+});
+
 describe("the service", () => {
     const { analysis, file } = madeInterview();
     const movie = join(dir, "interview.mp4");

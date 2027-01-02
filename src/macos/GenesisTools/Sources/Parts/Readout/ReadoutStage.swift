@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// "0:02.9", as the service writes each time, so the clock, the ruler and a sentence say the same.
+enum ReadoutTime {
+    static func clock(_ us: Int64, tenths: Bool = false) -> String {
+        let text = TimelineTime.clock(us, tenths: tenths)
+        return text.hasPrefix("0") ? String(text.dropFirst()) : text
+    }
+}
+
 /// The picture, and below it what was measured over the same time.
 struct ReadoutStage: View {
     @Bindable var model: ReadoutModel
@@ -74,9 +82,10 @@ private struct TransportBar: View {
         let _ = RenderProbe.hit("readout.transport")
         HStack(spacing: 10) {
             TransportButtons(isPlaying: model.player.isPlaying, refusal: model.player.file == nil ? "There is no video to play" : nil,
-                             tips: .init(back: "The moment before (⌘[)", on: "The next moment (⌘])"), identifier: "readout.play",
+                             tips: .init(back: "The moment before (⌘[)", on: "The next moment (⌘])"),
+                             canGoBack: model.canStep(-1), canGoOn: model.canStep(1), identifier: "readout.play",
                              toStart: { model.step(-1) }, toggle: { model.player.toggle() }, toEnd: { model.step(1) })
-            TransportClock(clock: model.player, durationUs: ReadoutModel.us(data.movie.seconds), identifier: "readout.time")
+            TransportClock(clock: model.player, durationUs: ReadoutModel.us(data.movie.seconds), identifier: "readout.time") { ReadoutTime.clock($0, tenths: true) }
             Spacer(minLength: 0)
             if data.isMeasured {
                 TransportZoom(level: Binding(get: { model.timeline.level }, set: { model.setZoom($0) }), in: 0...1, isFitted: model.isFitted,
@@ -132,7 +141,7 @@ struct ReadoutLanes: View {
         let window = model.timeline
         return ZStack(alignment: .topLeading) {
             VStack(spacing: 0) {
-                TimelineRuler(durationUs: window.durationUs, scale: window.scale, window: 0...window.width).frame(height: Self.ruler)
+                TimelineRuler(durationUs: window.durationUs, scale: window.scale, window: 0...window.width) { ReadoutTime.clock($0, tenths: $1) }.frame(height: Self.ruler)
                 MomentStrip(moments: data.moments, chosen: model.momentID, window: window) { model.choose(moment: $0) }.equatable().frame(height: Self.strip)
                 if !found.isEmpty {
                     FoundStrip(rows: found, window: window) { row in
@@ -148,7 +157,7 @@ struct ReadoutLanes: View {
             .contentShape(Rectangle())
             .simultaneousGesture(seek(window))
             TimelinePlayhead(clock: model.player, scale: window.scale, durationUs: window.durationUs, top: Self.ruler, bottom: height, trailing: 0,
-                             identifier: "readout.playhead") { model.player.seek(Double($0) / 1_000_000) }
+                             identifier: "readout.playhead") { model.seek(Double($0) / 1_000_000) }
         }
         .coordinateSpace(name: "timeline")
         .frame(height: height, alignment: .topLeading)
@@ -171,7 +180,7 @@ struct ReadoutLanes: View {
             let strips = Self.ruler..<(Self.ruler + Self.strip * (found.isEmpty ? 1 : 2))
             guard !strips.contains(value.startLocation.y) else { return }
             StepPace.step("readout.lanes.seek.drag")
-            model.player.seek(Double(window.us(value.location.x)) / 1_000_000)
+            model.seek(Double(window.us(value.location.x)) / 1_000_000)
         }.onEnded { _ in StepPace.end("readout.lanes.seek.drag") }
     }
 
@@ -206,7 +215,6 @@ private struct LaneName: View {
     let model: ReadoutModel
     let lane: ReadoutData.Lane
     let span: ReadoutData.Movie
-    @State private var asksForName = false
 
     private var voice: String? { lane.of.hasPrefix("speaker:") ? String(lane.of.dropFirst(8)) : nil }
 
@@ -214,17 +222,14 @@ private struct LaneName: View {
         let length = span.toSec - span.fromSec
         guard length > 0, second >= span.fromSec, second <= span.toSec, !lane.values.isEmpty else { return "" }
         let index = min(lane.values.count - 1, Int((second - span.fromSec) / length * Double(lane.values.count)))
-        guard let value = lane.values[index] else { return "not read" }
+        guard let value = lane.values[index] else { return "no value here" }
         return "\(value.formatted(.number.precision(.fractionLength(lane.digits)).locale(Locale(identifier: "en_US")))) \(lane.unit)"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             if let voice {
-                Button { asksForName = true } label: { Text(verbatim: lane.title).lineLimit(1) }
-                    .buttonStyle(.genHoverPlain())
-                    .instantTooltip("Give this voice a name")
-                    .popover(isPresented: $asksForName) { VoiceName(model: model, voice: voice) { asksForName = false } }
+                VoiceButton(model: model, voice: voice, title: lane.title)
             } else {
                 Text(verbatim: lane.title).lineLimit(1)
             }
@@ -239,6 +244,21 @@ private struct LaneName: View {
         .frame(height: ReadoutLanes.lane)
         .overlay(alignment: .top) { Divider() }
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Words that name a voice. A press gives it a name.
+struct VoiceButton: View {
+    let model: ReadoutModel
+    let voice: String
+    let title: String
+    @State private var asksForName = false
+
+    var body: some View {
+        Button { asksForName = true } label: { Text(verbatim: title).lineLimit(1) }
+            .buttonStyle(.genHoverPlain())
+            .instantTooltip("Give this voice a name")
+            .popover(isPresented: $asksForName) { VoiceName(model: model, voice: voice) { asksForName = false } }
     }
 }
 

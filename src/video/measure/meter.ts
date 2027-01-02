@@ -20,6 +20,7 @@ import {
     loadReadings,
     type Notes,
     type OpenQuestion,
+    type Question,
     saveNotes,
 } from "./store";
 import { measuredTalk, type Talk, talkOf } from "./talk";
@@ -135,6 +136,18 @@ export async function saveTruth(analysis: Analysis, { moment, truth, source }: T
     const truths = notes.truths.filter((one) => one.moment !== moment);
     saveNotes(analysis.id, { ...notes, truths: [...truths, { moment, truth, source, at: new Date().toISOString() }] });
 }
+
+/** What a person answers about a moment, with the answer that counts now: an answer can be changed. */
+export const questionsOf = (checks: readonly Check[]): Question[] =>
+    checks
+        .filter(({ by }) => by === "reader")
+        .map(({ id, answer, because, offered = null }) => ({
+            id,
+            asks: FAIRNESS[id].asks,
+            because,
+            offered,
+            answer: answer === "unknown" ? null : answer,
+        }));
 
 /** The questions that are still open for a moment, with what each one asks. */
 export const openOf = (checks: readonly Check[]): OpenQuestion[] =>

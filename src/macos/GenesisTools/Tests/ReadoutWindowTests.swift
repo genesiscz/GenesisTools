@@ -42,6 +42,7 @@ final class ReadoutWindowTests: XCTestCase {
         }
         func preflight(_ movie: String) async throws -> ReadoutPreflight { .init(can: [], askFirst: []) }
         func open(_ movie: String) async throws -> String { calls.append("open \(movie)"); return "a" }
+        func remove(_ analysis: String) async throws { views[analysis] = nil }
         func begin(_ kind: ReadoutData.Run.Kind, on analysis: String, speakers: Int?) async throws -> ReadoutData.Run {
             calls.append("begin \(kind.rawValue) \(analysis) \(speakers.map(String.init) ?? "-")")
             if let refusal { throw refusal }
@@ -66,6 +67,14 @@ final class ReadoutWindowTests: XCTestCase {
         if let id { object["id"] = id }
         change(&object)
         return try JSONDecoder().decode(ReadoutData.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    /// The same video before anybody measured it.
+    private static func plain(_ id: String) throws -> ReadoutData {
+        try view(id) { view in
+            view["isMeasured"] = false
+            for key in ["lanes", "moments", "rows", "marks"] { view[key] = [Any]() }
+        }
     }
 
     private func opened(_ given: Service? = nil) async throws -> (ReadoutModel, Service) {
@@ -93,6 +102,65 @@ final class ReadoutWindowTests: XCTestCase {
         XCTAssertNil(model.data?.lanes.last?.values.first ?? nil, "a place without a value is a hole")
         let named = model.moments.flatMap(\.rows) + (model.data?.clues.flatMap(\.rows) ?? [])
         XCTAssertEqual(model.rows(named).count, named.count, "each id names a value")
+    }
+
+    func testAVideoThatACommandAddsOpensInAnEmptyWindow() async throws {
+        let service = Service()
+        let model = ReadoutModel(backend: service, defaults: defaults)
+        model.movieFile = { _ in nil }
+        await model.readAll()
+        XCTAssertNil(model.chosen)
+        service.views["a"] = try Self.view("a")
+        service.onChanged?("a")
+        await until({ model.data?.id == "a" }, "the only video opens by itself")
+    }
+
+    func testARemovedVideoMakesPlaceForTheNextOneAndTheLastOneLeavesTheWindowEmpty() async throws {
+        let service = Service()
+        service.views = ["a": try Self.view("a"), "b": try Self.view("b")]
+        let (model, _) = try await opened(service)
+        let list = try XCTUnwrap(model.analyses)
+        await model.remove(list[0])
+        XCTAssertEqual(model.data?.id, "b")
+        // A command in a terminal removes it.
+        service.views = [:]
+        service.onChanged?("b")
+        await until({ model.chosen == nil }, "nothing is chosen")
+        XCTAssertNil(model.data)
+        XCTAssertNil(model.viewFailure, "a video that somebody removed is no failure")
+        XCTAssertEqual(model.analyses, [])
+    }
+
+    func testTheFirstMeasurementCountsThePeopleOfThePageAndItsFirstMomentBringsTheMovie() async throws {
+        let service = Service()
+        service.views = ["a": try Self.plain("a")]
+        let (model, _) = try await opened(service)
+        XCTAssertFalse(model.canStep(1))
+        XCTAssertFalse(model.canStep(-1))
+        model.people = 2
+        await model.begin(.run)
+        XCTAssertEqual(service.calls.filter { $0.hasPrefix("begin") }, ["begin run a 2"], "the menu and the button start the same run")
+        service.views["a"] = try Self.view("a")
+        service.onRun?(.init(analysis: "a", kind: .run, state: .done, message: "", share: 1))
+        await until({ model.momentIndex == 0 }, "the first moment is chosen")
+        XCTAssertEqual(model.player.second, model.moments[0].fromSec)
+        XCTAssertTrue(model.canStep(1))
+    }
+
+    func testAHandOnTheTimeBringsTheDetailsAlongUnlessTheyStay() async throws {
+        let (model, _) = try await opened()
+        model.seek(model.moments[5].fromSec + 0.5)
+        XCTAssertEqual(model.momentIndex, 5)
+        model.follows = false
+        model.seek(model.moments[2].fromSec + 0.5)
+        XCTAssertEqual(model.momentIndex, 5)
+    }
+
+    func testATimeIsWrittenAsTheServiceWritesIt() async throws {
+        let (model, _) = try await opened()
+        let moment = try XCTUnwrap(model.moment)
+        XCTAssertEqual(ReadoutTime.clock(ReadoutModel.us(moment.fromSec), tenths: true), moment.at)
+        XCTAssertEqual(ReadoutTime.clock(725_000_000), "12:05")
     }
 
     func testALateAnswerNeverReplacesTheVideoThatWasChosenAfterIt() async throws {
@@ -160,6 +228,7 @@ final class ReadoutWindowTests: XCTestCase {
         let (model, service) = try await opened()
         let moment = try XCTUnwrap(model.moment)
         XCTAssertEqual(moment.speaker, "Guest")
+        XCTAssertEqual(moment.questions.map(\.answer), Array(repeating: .yes, count: 6), "an answered question stays, so that it can be changed")
         await model.answer("same-topic", "yes", of: moment)
         await model.agreeWithAnswers(of: moment)
         await model.name("B", "  Alice ")

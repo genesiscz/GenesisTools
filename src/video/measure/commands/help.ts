@@ -11,6 +11,7 @@ const PLACES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
         open: "open the window: a video, an analysis, or the newest one",
         list: "the saved analyses, the newest first",
         show: "the values of an analysis, with its notes",
+        forget: "remove an analysis; the video stays",
         clues: "each clue with its studies, and with its values in an analysis",
         meter: "the lie meter of each moment, with what it rests on",
     },

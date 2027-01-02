@@ -140,7 +140,8 @@ export async function preflight(
         speakers: speakers ?? said?.speakers ?? null,
         wordsFile: transcriptOf(read.path, words ?? said?.wordsFile ?? null),
     };
-    const chosen = recipe ? detectors.filter((detector) => RECIPES[recipe].groups.includes(detector.group)) : detectors;
+    const kind = recipe ?? said?.recipe;
+    const chosen = kind ? detectors.filter((detector) => RECIPES[kind].groups.includes(detector.group)) : detectors;
     const faces = needFaces(chosen) ? await findFaces(read.path, range, signal) : NO_NEED;
     const facts: MovieFacts = {
         fps: read.fps,

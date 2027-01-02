@@ -18,6 +18,8 @@ final class ReadoutPlayer: TimelineClock {
     /// A drag asks for many places. One seek runs at a time, and the last place asked for is the next one.
     @ObservationIgnored private var wanted: Double?
     @ObservationIgnored private var isSeeking = false
+    /// Where a moment that plays alone ends.
+    @ObservationIgnored private var until: Double?
 
     var outUs: Int64 { Int64(second * 1_000_000) }
 
@@ -26,6 +28,7 @@ final class ReadoutPlayer: TimelineClock {
             MainActor.assumeIsolated {
                 guard let self, self.isPlaying, !self.isSeeking, time.isNumeric else { return }
                 self.second = time.seconds
+                if let end = self.until, time.seconds >= end { return self.pause() }
                 self.onTick(time.seconds)
             }
         }
@@ -37,24 +40,29 @@ final class ReadoutPlayer: TimelineClock {
 
     func open(_ next: URL?, at start: Double = 0) {
         guard next != file else { return }
-        av.pause()
+        pause()
         file = next
         (second, wanted, isSeeking) = (start, nil, false)
         av.replaceCurrentItem(with: next.map { AVPlayerItem(url: $0) })
         if next != nil, start > 0 { seek(start) }
     }
 
-    func toggle() { isPlaying ? av.pause() : play() }
-    func pause() { av.pause() }
+    func toggle() { isPlaying ? pause() : play() }
+    func pause() {
+        until = nil
+        av.pause()
+    }
 
-    func play() {
+    /// On to the end of the movie, or only to the end of a moment.
+    func play(until end: Double? = nil) {
         guard file != nil else { return }
+        until = end
         if let end = av.currentItem?.duration, end.isNumeric, second >= end.seconds - 0.05 { seek(0) }
         av.play()
     }
 
     func seek(_ to: Double) {
-        second = max(0, to)
+        (second, until) = (max(0, to), nil)
         guard file != nil else { return }
         wanted = second
         if !isSeeking { chase() }

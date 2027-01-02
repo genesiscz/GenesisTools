@@ -61,16 +61,21 @@ public struct TransportButtons: View {
     /// Why there is nothing to play (nil: there is).
     let refusal: String?
     let tips: Tips
+    /// There is something to go to on that side.
+    let canGoBack: Bool
+    let canGoOn: Bool
     let identifier: String
     let toStart: () -> Void
     let toggle: () -> Void
     let toEnd: () -> Void
 
-    public init(isPlaying: Bool, refusal: String? = nil, tips: Tips = Tips(), identifier: String, toStart: @escaping () -> Void,
-                toggle: @escaping () -> Void, toEnd: @escaping () -> Void) {
+    public init(isPlaying: Bool, refusal: String? = nil, tips: Tips = Tips(), canGoBack: Bool = true, canGoOn: Bool = true, identifier: String,
+                toStart: @escaping () -> Void, toggle: @escaping () -> Void, toEnd: @escaping () -> Void) {
         self.isPlaying = isPlaying
         self.refusal = refusal
         self.tips = tips
+        self.canGoBack = canGoBack
+        self.canGoOn = canGoOn
         self.identifier = identifier
         self.toStart = toStart
         self.toggle = toggle
@@ -83,25 +88,25 @@ public struct TransportButtons: View {
         let _ = RenderProbe.hit("kit.transportButtons")
         if skin.look == .cutout {
             HStack(spacing: 6) {
-                IconButton(systemName: "backward.end.fill", tooltip: tips.back, size: 14, action: toStart)
+                IconButton(systemName: "backward.end.fill", tooltip: tips.back, size: 14, action: toStart).disabled(!canGoBack)
                 Button(action: toggle) { Image(systemName: isPlaying ? "pause.fill" : "play.fill").frame(width: 26) }
                     .buttonStyle(EditorKeyStyle(.main, height: 34))
                     .instantTooltip(refusal ?? (isPlaying ? "Pause (Space)" : "Play (Space)"))
                     .accessibilityLabel(isPlaying ? "Pause" : "Play")
                     .disabled(refusal != nil)
                     .accessibilityIdentifier(identifier)
-                IconButton(systemName: "forward.end.fill", tooltip: tips.on, size: 14, action: toEnd)
+                IconButton(systemName: "forward.end.fill", tooltip: tips.on, size: 14, action: toEnd).disabled(!canGoOn)
             }
         } else { flat }
     }
 
     @ViewBuilder private var flat: some View {
-        IconButton(systemName: "backward.end.fill", tooltip: tips.back, size: 15, action: toStart)
+        IconButton(systemName: "backward.end.fill", tooltip: tips.back, size: 15, action: toStart).disabled(!canGoBack)
         IconButton(systemName: isPlaying ? "pause.fill" : "play.fill",
                    tooltip: refusal ?? (isPlaying ? "Pause (Space)" : "Play (Space)"), size: 18, action: toggle)
             .disabled(refusal != nil)
             .accessibilityIdentifier(identifier)
-        IconButton(systemName: "forward.end.fill", tooltip: tips.on, size: 15, action: toEnd)
+        IconButton(systemName: "forward.end.fill", tooltip: tips.on, size: 15, action: toEnd).disabled(!canGoOn)
     }
 }
 

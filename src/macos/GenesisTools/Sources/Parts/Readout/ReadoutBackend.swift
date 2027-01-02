@@ -13,6 +13,8 @@ protocol ReadoutBackend: AnyObject {
     func lanes(_ analysis: String, from: Double, to: Double) async throws -> ReadoutData.Part
     func preflight(_ movie: String) async throws -> ReadoutPreflight
     func open(_ movie: String) async throws -> String
+    /// Its values, answers and reports go; the video stays.
+    func remove(_ analysis: String) async throws
     func begin(_ kind: ReadoutData.Run.Kind, on analysis: String, speakers: Int?) async throws -> ReadoutData.Run
     func stop(_ analysis: String) async throws
     func answer(_ question: String, _ answer: String, voice: String, in analysis: String) async throws
@@ -84,6 +86,8 @@ final class LiveReadout: ReadoutBackend {
         struct Opened: Decodable { let analysis: String }
         return try await link.call("open", ["path": movie], as: Opened.self).analysis
     }
+
+    func remove(_ analysis: String) async throws { _ = try await link.call("readout_forget", Target(target: analysis), as: Nothing.self) }
 
     func begin(_ kind: ReadoutData.Run.Kind, on analysis: String, speakers: Int?) async throws -> ReadoutData.Run {
         struct Start: Encodable { let target: String; let kind: ReadoutData.Run.Kind; let speakers: Int? }
@@ -159,13 +163,14 @@ final class FixtureReadout: ReadoutBackend {
     func view(_ analysis: String) async throws -> ReadoutData { held }
     func lanes(_ analysis: String, from: Double, to: Double) async throws -> ReadoutData.Part { throw Refusal() }
     func preflight(_ movie: String) async throws -> ReadoutPreflight {
-        .init(can: [.init(detector: "pitch", title: "Pitch", answer: .yes, because: "the voice is clear for 4 min 2 s"),
+        .init(can: [.init(detector: "pitch", title: "Typical pitch", answer: .yes, because: "the voice is clear for 4 min 2 s"),
                     .init(detector: "tilt", title: "Head tilt", answer: .weak, because: "the face is 90 pixels wide, and 120 are better"),
-                    .init(detector: "fall", title: "Free fall", answer: .no, because: "nobody said which thing to follow")],
+                    .init(detector: "fall", title: "Pull in free flight", answer: .no, because: "nobody said which thing to follow")],
               askFirst: [.init(id: "speakers", says: "How many people speak?", command: "--speakers <n>"),
                          .init(id: "words", says: "There is no transcript, and none is started from here.", command: "tools transcribe interview.mp4")])
     }
     func open(_ movie: String) async throws -> String { throw Refusal() }
+    func remove(_ analysis: String) async throws { throw Refusal() }
     func begin(_ kind: ReadoutData.Run.Kind, on analysis: String, speakers: Int?) async throws -> ReadoutData.Run { throw Refusal() }
     func stop(_ analysis: String) async throws { throw Refusal() }
     func answer(_ question: String, _ answer: String, voice: String, in analysis: String) async throws { throw Refusal() }

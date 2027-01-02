@@ -66,14 +66,14 @@ package func runReadoutWindow(_ args: [String]) -> Never {
 
 /// Takes the keys that no control wanted: Space plays, and the arrows go by a second.
 private final class ReadoutKeyWindow: NSWindow {
-    var player: ReadoutPlayer?
+    var model: ReadoutModel?
 
     override func keyDown(with event: NSEvent) {
-        guard let player, player.file != nil, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return super.keyDown(with: event) }
+        guard let model, model.player.file != nil, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return super.keyDown(with: event) }
         switch event.keyCode {
-        case 49: player.toggle()
-        case 123: player.seek(player.second - 1)
-        case 124: player.seek(player.second + 1)
+        case 49: model.player.toggle()
+        case 123: model.go(to: model.player.second - 1)
+        case 124: model.go(to: model.player.second + 1)
         default: super.keyDown(with: event)
         }
     }
@@ -97,7 +97,7 @@ final class ReadoutWindow: NSObject, NSWindowDelegate, NSApplicationDelegate, NS
     static func makeWindow(model: ReadoutModel, size: NSSize) -> NSWindow {
         let window = ReadoutKeyWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                       backing: .buffered, defer: false)
-        window.player = model.player
+        window.model = model
         window.title = "Readout"
         window.isReleasedWhenClosed = false
         window.toolbarStyle = .unified
@@ -160,6 +160,7 @@ final class ReadoutWindow: NSObject, NSWindowDelegate, NSApplicationDelegate, NS
     @objc private func playOrPause(_ sender: Any?) { model.player.toggle() }
     @objc private func momentBefore(_ sender: Any?) { model.step(-1) }
     @objc private func momentAfter(_ sender: Any?) { model.step(1) }
+    @objc private func remove(_ sender: Any?) { model.asksToRemove = model.analyses?.first { $0.id == model.chosen } }
     @objc private func measure(_ sender: Any?) { Task { await model.begin(.run) } }
     @objc private func stop(_ sender: Any?) { Task { await model.stop() } }
     @objc private func askModel(_ sender: Any?) {
@@ -187,8 +188,9 @@ final class ReadoutWindow: NSObject, NSWindowDelegate, NSApplicationDelegate, NS
             item.title = model.player.isPlaying ? "Pause" : "Play"
             return model.player.file != nil
         case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(zoomFit(_:)): return isMeasured
-        case #selector(momentBefore(_:)): return (model.momentIndex ?? 0) > 0
-        case #selector(momentAfter(_:)): return model.momentIndex.map { $0 < model.moments.count - 1 } ?? false
+        case #selector(momentBefore(_:)): return model.canStep(-1)
+        case #selector(momentAfter(_:)): return model.canStep(1)
+        case #selector(remove(_:)): return model.chosen != nil && !model.isRunning
         case #selector(measure(_:)): return model.data.map { $0.movie.state != .gone } == true && !model.isRunning
         case #selector(stop(_:)): return model.isRunning
         case #selector(askModel(_:)): return isMeasured && !model.isRunning
@@ -222,6 +224,7 @@ final class ReadoutWindow: NSObject, NSWindowDelegate, NSApplicationDelegate, NS
         add(file, "Ask a Model", #selector(askModel(_:)), "", self)
         add(file, "Make the Report", #selector(makeReport(_:)), "r", self, [.command, .shift])
         file.addItem(.separator())
+        add(file, "Remove from the List…", #selector(remove(_:)), "", self)
         add(file, "Close Window", #selector(NSWindow.performClose(_:)), "w")
         put(file)
 

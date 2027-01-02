@@ -7,7 +7,7 @@ import { editProjectSchema } from "@genesiscz/utils/recording-editor/project";
 import type { Channel, SensorId } from "@genesiscz/utils/video/measure/channel";
 import { detector, type SaidWord, type Turn } from "@genesiscz/utils/video/measure/detector";
 import { Command } from "commander";
-import { measureHandlers } from "./api";
+import { measureForget, measureHandlers } from "./api";
 import { registerMeasureCommands } from "./commands";
 import { FILM_DEFAULTS } from "./film";
 import { conclude } from "./judge";
@@ -20,7 +20,18 @@ import { analyse, makeFilm } from "./run";
 import { turnsSensor } from "./sensors/turns";
 import type { Sensed, Sensor, SensorAsk } from "./sensors/types";
 import { wordsSensor } from "./sensors/words";
-import { type Analysis, listAnalyses, loadNotes, loadPass, loadSaved, openAnalysis, passKey, savePass } from "./store";
+import {
+    type Analysis,
+    analysisDir,
+    listAnalyses,
+    loadNotes,
+    loadPass,
+    loadSaved,
+    openAnalysis,
+    passKey,
+    saveAnalysis,
+    savePass,
+} from "./store";
 import { addMark, answerFair, fairnessTable, talkOf } from "./talk";
 import { viewOf } from "./view";
 
@@ -55,7 +66,6 @@ const pitch: Channel = {
 
 const reads = detector({
     id: "test-reads",
-    title: "Reads",
     version: 1,
     science: "pause",
     group: "voice",
@@ -120,6 +130,19 @@ test("the help has a place and a short line for every command", () => {
     expect(places.map((place) => help.indexOf(place))).toEqual(
         places.map((place) => help.indexOf(place)).sort((a, b) => a - b)
     );
+});
+
+test("a removed analysis is out of the list and can be brought back, and its video stays", async () => {
+    const analysis = await opened(movie("remove.mp4"));
+    saveAnalysis(analysis);
+    const answer = measureForget.result.parse(await measureHandlers.readout_forget({ target: analysis.id }, {}));
+
+    expect(existsSync(analysisDir(analysis.id))).toBe(false);
+    expect(listAnalyses().map(({ id }) => id)).not.toContain(analysis.id);
+    expect(existsSync(analysis.movie.path)).toBe(true);
+    expect(answer.restore).toContain("rm restore ");
+    expect(measureAnswer("readout_forget", answer)).toContain("The video stays.\nTo get it back before ");
+    expect(() => measureHandlers.readout_forget({ target: analysis.id }, {})).toThrow("There is no analysis");
 });
 
 describe("a saved pass", () => {
@@ -296,8 +319,32 @@ describe("the preflight", () => {
         });
 
         expect(listAnalyses()).toHaveLength(before);
-        expect(answer.can).toEqual([{ detector: "test-reads", title: "Reads", answer: "yes", because: "" }]);
+        expect(answer.can).toEqual([{ detector: "test-reads", title: "Silent pauses", answer: "yes", because: "" }]);
         expect(answer.sensors.map((sensor) => sensor.id).sort()).toEqual(["turns", "voice"]);
+    });
+
+    test("of a saved video asks only what its own kind of run needs", async () => {
+        const analysis = await opened(movie("talk-only.mp4"), { speakers: 1 });
+        saveAnalysis(analysis);
+        const falls = detector({
+            id: "test-falls",
+            version: 1,
+            science: "free-fall",
+            group: "thing",
+            about: "thing",
+            needs: { length: { read: "length" } },
+            params: {},
+            say: () => "falls",
+            read: () => ({ found: [], windows: 0 }),
+        });
+        const options = { sensors: fakeSensors([]), detectors: [reads, falls], look };
+        const answer = await preflight(analysis.movie.path, options);
+        const other = await preflight(analysis.movie.path, { ...options, recipe: "fall" });
+
+        expect(answer.can.map(({ title }) => title)).toEqual(["Silent pauses"]);
+        expect(answer.askFirst.map(({ id }) => id)).not.toContain("length");
+        expect(other.can.map(({ title }) => title)).toEqual(["Pull in free flight"]);
+        expect(other.askFirst.map(({ id }) => id)).toContain("length");
     });
 
     test("reads the rate from the times of the frames, in any order", () => {
@@ -428,7 +475,6 @@ describe("talk about a video", () => {
         });
         const readsBoth = detector({
             id: "test-reads-both",
-            title: "Reads both",
             version: 1,
             science: "pause",
             group: "voice",

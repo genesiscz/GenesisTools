@@ -19,9 +19,9 @@ import { z } from "zod";
 import { type Blank, blankSchema, emptyBlank } from "./judge/blank";
 import { withBlanks } from "./judge/fill";
 import { nameOf, placeIn, sheetOf } from "./judge/sheet";
-import { type Metered, metersOfAnalysis } from "./meter";
+import { type Metered, metersOfAnalysis, questionsOf } from "./meter";
 import type { RunOptions } from "./run";
-import { type Analysis, loadNotes, loadReadings, type Notes, openQuestionSchema } from "./store";
+import { type Analysis, loadNotes, loadReadings, type Notes, openQuestionSchema, questionSchema } from "./store";
 import { measuredTalk } from "./talk";
 
 /**
@@ -107,6 +107,8 @@ const momentSchema = z.object({
     said: z.string().nullable(),
     meter: meterSchema,
     open: z.array(openQuestionSchema),
+    /** Every question for a person, the answered ones too, in an order that stays. */
+    questions: z.array(questionSchema),
     /** The ids of its values. */
     rows: z.array(z.string()),
     marks: z.array(markSchema),
@@ -336,6 +338,7 @@ export function viewFrom({
         return { ...empty, lanes: [], moments: [], rows: [], marks: [], clues: clues({}), judge: emptyBlank() };
     }
 
+    const checksOf = new Map(metered.map(({ moment, checks }) => [moment.id, checks]));
     const plain = sheetOf({ analysis, file, notes, metered, moments: metered.map(({ moment }) => moment.id) });
     const sheet = last && by ? withBlanks(plain, last.filled, by) : plain;
     const rows = [...sheet.moments.flatMap((moment) => moment.rows), ...sheet.whole.rows];
@@ -344,6 +347,7 @@ export function viewFrom({
         lanes: lanesFrom({ analysis, file, evidence, range, places }),
         moments: sheet.moments.map(({ rows: own, picture: _, ...moment }) => ({
             ...moment,
+            questions: questionsOf(checksOf.get(moment.id) ?? []),
             rows: own.map(({ id }) => id),
         })),
         rows: rows
