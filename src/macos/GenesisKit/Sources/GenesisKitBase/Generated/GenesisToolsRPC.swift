@@ -38943,6 +38943,16 @@ public struct WorkIntakeRunResultOption0ValueDataReportsItemFix: Codable, Sendab
     }
 }
 
+public enum WorkIntakeRunResultOption0ValueDataReportsItemNothingNamed: Codable, Sendable {
+    case value0
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(Bool.self)
+        guard value == true else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Expected true")) }
+        self = .value0
+    }
+    public func encode(to encoder: Encoder) throws { var box = encoder.singleValueContainer(); try box.encode(true) }
+}
+
 public struct WorkIntakeRunResultOption0ValueDataReportsItemPreviewItem: Codable, Sendable {
     public var `title`: String
     public var `project`: String
@@ -38985,8 +38995,9 @@ public struct WorkIntakeRunResultOption0ValueDataReportsItem: Codable, Sendable 
     public var `unnamed`: [String]
     public var `problem`: String?
     public var `fix`: WorkIntakeRunResultOption0ValueDataReportsItemFix?
+    public var `nothingNamed`: WorkIntakeRunResultOption0ValueDataReportsItemNothingNamed?
     public var `preview`: [WorkIntakeRunResultOption0ValueDataReportsItemPreviewItem]
-    public init(`integration`: String, `outcome`: WorkIntakeRunResultOption0ValueDataReportsItemOutcome, `read`: Double, `made`: Double, `known`: Double, `counts`: [String: Double], `unnamed`: [String], `problem`: String? = nil, `fix`: WorkIntakeRunResultOption0ValueDataReportsItemFix? = nil, `preview`: [WorkIntakeRunResultOption0ValueDataReportsItemPreviewItem]) {
+    public init(`integration`: String, `outcome`: WorkIntakeRunResultOption0ValueDataReportsItemOutcome, `read`: Double, `made`: Double, `known`: Double, `counts`: [String: Double], `unnamed`: [String], `problem`: String? = nil, `fix`: WorkIntakeRunResultOption0ValueDataReportsItemFix? = nil, `nothingNamed`: WorkIntakeRunResultOption0ValueDataReportsItemNothingNamed? = nil, `preview`: [WorkIntakeRunResultOption0ValueDataReportsItemPreviewItem]) {
         self.`integration` = `integration`
         self.`outcome` = `outcome`
         self.`read` = `read`
@@ -38996,9 +39007,10 @@ public struct WorkIntakeRunResultOption0ValueDataReportsItem: Codable, Sendable 
         self.`unnamed` = `unnamed`
         self.`problem` = `problem`
         self.`fix` = `fix`
+        self.`nothingNamed` = `nothingNamed`
         self.`preview` = `preview`
     }
-    private enum CodingKeys: String, CodingKey { case `integration`; case `outcome`; case `read`; case `made`; case `known`; case `counts`; case `unnamed`; case `problem`; case `fix`; case `preview` }
+    private enum CodingKeys: String, CodingKey { case `integration`; case `outcome`; case `read`; case `made`; case `known`; case `counts`; case `unnamed`; case `problem`; case `fix`; case `nothingNamed`; case `preview` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`integration` = try box.decode(String.self, forKey: .`integration`)
@@ -39010,6 +39022,7 @@ public struct WorkIntakeRunResultOption0ValueDataReportsItem: Codable, Sendable 
         self.`unnamed` = try box.decode([String].self, forKey: .`unnamed`)
         self.`problem` = try box.decode(String?.self, forKey: .`problem`)
         self.`fix` = try box.decode(WorkIntakeRunResultOption0ValueDataReportsItemFix?.self, forKey: .`fix`)
+        self.`nothingNamed` = try box.decodeIfPresent(WorkIntakeRunResultOption0ValueDataReportsItemNothingNamed.self, forKey: .`nothingNamed`)
         self.`preview` = try box.decode([WorkIntakeRunResultOption0ValueDataReportsItemPreviewItem].self, forKey: .`preview`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -39023,6 +39036,7 @@ public struct WorkIntakeRunResultOption0ValueDataReportsItem: Codable, Sendable 
         try box.encode(`unnamed`, forKey: .`unnamed`)
         try box.encode(`problem`, forKey: .`problem`)
         try box.encode(`fix`, forKey: .`fix`)
+        try box.encodeIfPresent(`nothingNamed`, forKey: .`nothingNamed`)
         try box.encode(`preview`, forKey: .`preview`)
     }
 }
