@@ -21900,6 +21900,7 @@
                 "command": "fixture",
                 "sentence": "fixture"
               },
+              "nothingNamed": true,
               "preview": []
             }
           ]
@@ -21982,6 +21983,7 @@
               ],
               "problem": null,
               "fix": null,
+              "nothingNamed": true,
               "preview": [
                 {
                   "title": "fixture",
