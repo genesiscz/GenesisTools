@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import type { Sends } from "@genesiscz/utils/ai/consent/types";
 import { z } from "zod";
 import { readCandidates } from "./candidates";
 import type { Clip } from "./clip";
@@ -38,6 +39,18 @@ export const titlesSchema = z.object({
     leftOut: z.array(z.object({ text: z.string(), why: z.string() })),
 });
 export type TitlesFile = z.infer<typeof titlesSchema>;
+
+/** The first request of a run, which the question about the AI account shows before the door opens. */
+export interface FirstRequest {
+    system: string;
+    prompt: string;
+    sources: Sends["sources"];
+}
+
+export const sendsOf = ({ system, prompt, sources }: FirstRequest): Sends => ({
+    sources,
+    text: `${system}\n\n${prompt}`,
+});
 
 /** The one way to a model. The real one is `titles-door.ts`; a test passes its own. */
 export interface TitleDoor {
@@ -225,7 +238,7 @@ export interface MakeTitlesInput {
     /** Ask again although an answer is saved. */
     again?: boolean;
     /** Opened only when a model is asked, so a saved answer needs no account. */
-    door: () => Promise<TitleDoor>;
+    door: (first: FirstRequest) => Promise<TitleDoor>;
     signal?: AbortSignal;
 }
 
@@ -252,7 +265,8 @@ export async function makeTitles(input: MakeTitlesInput): Promise<{ file: Titles
     const context: CheckContext = { lines, streamer, isForbidden: (text) => clean(text) !== text };
     const system = systemPrompt(input.clip?.language ?? null);
     const prompt = userPrompt({ streamer, reasons: reasonsOf(input.clip?.candidateId ?? null).map(clean), lines });
-    const door = await input.door();
+    const sources = [{ count: lines.length, one: "line of the transcript", many: "lines of the transcript" }];
+    const door = await input.door({ system, prompt, sources });
 
     try {
         const started = performance.now();

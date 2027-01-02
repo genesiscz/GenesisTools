@@ -96,7 +96,7 @@ private struct StreamPicture: View {
     let size: CGSize
     /// The share of the face in the layout "Steady", which every new clip starts with.
     private static let face = 0.34
-    private struct Look: Equatable { let second: Int; let isReady: Bool; let camera: ClipsBox? }
+    private struct Look: Equatable { let second: Int; let isReady: Bool; let camera: ClipsBox?; let isSure: Bool }
 
     var body: some View {
         let _ = RenderProbe.hit("clips.streamPicture")
@@ -124,7 +124,7 @@ private struct StreamPicture: View {
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(.white.opacity(0.28), lineWidth: 0.5))
         .contentShape(Rectangle())
-        .clockTask({ Look(second: Int(player.second), isReady: player.status == .ready, camera: model.camera) }) {
+        .clockTask({ Look(second: Int(player.second), isReady: player.status == .ready, camera: model.camera, isSure: model.isCameraSure) }) {
             if player.status == .ready { await model.sight.look(at: player, camera: model.camera, isSure: model.isCameraSure, aspect: aspect) }
         }
         .onTapGesture { player.toggle() }

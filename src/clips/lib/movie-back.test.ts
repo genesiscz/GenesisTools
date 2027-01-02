@@ -1,7 +1,8 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CLIP_PROVIDERS } from "@app/video/clips/providers";
 import { env } from "@genesiscz/utils/env";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { type Clip, changeClip, readClip, saveClip } from "./clip";
@@ -10,7 +11,15 @@ import type { makeCutout } from "./cutout-scan";
 import { readSavedFacts, saveFacts } from "./facts";
 import { placeOf } from "./longer-movie";
 import { soundLevels } from "./loudness";
-import { type FetchMovie, findMovie, loadMovieAgain, movieLost, movieMissing, readLost } from "./movie-back";
+import {
+    type FetchMovie,
+    findMovie,
+    loadMovieAgain,
+    movieLost,
+    movieMissing,
+    readLost,
+    siteStillHas,
+} from "./movie-back";
 import { clipDir } from "./paths";
 import { noteRecording } from "./recording";
 import { scanMovie } from "./scan";
@@ -82,6 +91,64 @@ function goneClip(source: Partial<Clip["source"]>): Clip {
         source: { site: "file", url: null, fromSec: 0, toSec: 3, chat: null, ...source },
     });
 }
+
+describe("what a site says before the clean-up removes a movie", () => {
+    const now = new Date();
+    const later = (days: number) => new Date(now.getTime() + days * 86_400_000).toISOString();
+    const vod = (expiresAt: string | null) => ({
+        provider: "twitch" as const,
+        id: "1000001",
+        streamId: "1",
+        title: "Night",
+        channel: "alice",
+        startedAt: now.toISOString(),
+        durationSec: 3600,
+        live: false,
+        access: "public",
+        pageUrl: RECORDING,
+        expiresAt,
+    });
+    const recorded = () => {
+        noteRecording({
+            id: "twitch-1000001",
+            site: "twitch",
+            url: RECORDING,
+            title: "Night",
+            goesAt: { at: later(60), sure: true },
+        });
+        return goneClip({ site: "twitch", url: RECORDING });
+    };
+
+    test("only a positive answer about the recording counts", async () => {
+        const clip = recorded();
+        const asked = spyOn(CLIP_PROVIDERS.twitch, "fetchVod").mockRejectedValue(new Error("no network"));
+        const refusal = spyOn(CLIP_PROVIDERS.twitch, "refusal").mockResolvedValue(null);
+
+        try {
+            expect(await siteStillHas(clip, { now })).toBe(false);
+            asked.mockResolvedValue(vod(later(60)));
+            expect(await siteStillHas(clip, { now })).toBe(true);
+            asked.mockResolvedValue(vod(later(3)));
+            expect(await siteStillHas(clip, { now })).toBe(false);
+            asked.mockResolvedValue(vod(null));
+            refusal.mockResolvedValue("Only subscribers may watch it.");
+            expect(await siteStillHas(clip, { now })).toBe(false);
+        } finally {
+            asked.mockRestore();
+            refusal.mockRestore();
+        }
+    });
+
+    test("a YouTube video that gives no answer is not there", async () => {
+        const clip = goneClip({ site: "youtube", url: "https://www.youtube.com/watch?v=abcdefghijk" });
+        const silent = async () => {
+            throw new Error("Video unavailable");
+        };
+
+        expect(await siteStillHas(clip, { now, youtube: silent })).toBe(false);
+        expect(await siteStillHas(clip, { now, youtube: async () => undefined })).toBe(true);
+    });
+});
 
 describe("a clip whose movie is gone", () => {
     withMovie("the file that a person finds takes its place as a copy, with the time of the old one", async () => {

@@ -110,7 +110,7 @@ struct TryKeys: View {
                 if let style = shell.looks.start.style { Button("Put it in") { shell.put(style: style, into: card.id) }.buttonStyle(.clipsKey(.main, .large, fills: true)).disabled(!shell.can(ClipsAPI.SetCaptions.name)) }
             } else if shell.looks.tab == .layouts {
                 Button("Change this one") { shell.open(clip: card.id) }.buttonStyle(.clipsKey(.main, .large, fills: true))
-            } else if let effect = shell.looks.effect { Button("Put it in") { shell.put(effect: effect.id, into: card.id) }.buttonStyle(.clipsKey(.main, .large, fills: true)).disabled(!shell.can("effect.add") || shell.looks.seen.refusal != nil) }
+            } else if let effect = shell.looks.effect { Button("Put it in") { shell.put(effect: effect.id, into: card.id) }.buttonStyle(.clipsKey(.main, .large, fills: true)).disabled(!shell.can("effect.add") || shell.looks.seen.isWaiting) }
         }
     }
 }

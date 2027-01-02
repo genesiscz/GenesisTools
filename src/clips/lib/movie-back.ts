@@ -21,7 +21,7 @@ import { readDraft } from "./prepare/state";
 import { type Recording, readRecording } from "./recording";
 import { isYoutubeUrl, providerOfUrl, vodKey, vodSourceOf, youtubeVideoId } from "./sites";
 import { levelsOf } from "./trim-levels";
-import { downloadYoutubeSection } from "./youtube";
+import { askYoutubeVideo, downloadYoutubeSection } from "./youtube";
 
 /** The clip of a viewer that an address names, or null when it is a recording. */
 function viewersClipOf(url: string) {
@@ -87,6 +87,57 @@ export function canLoadLater(clip: Clip, now: Date): boolean {
     const goesAt = readRecording(vodKey(source))?.goesAt?.at;
     // Twitch and Kick remove a recording after some weeks, and do not always say when. An unknown end is no promise.
     return goesAt ? Date.parse(goesAt) > now.getTime() + STAYS_MS : source.site === "youtube";
+}
+
+/**
+ * The site answers now that it still has what "Load it again" would load. The clean-up asks before it removes a movie,
+ * because what is saved about a recording can be weeks old. No answer is no yes, so an offline Mac keeps every movie.
+ */
+export async function siteStillHas(
+    clip: Clip,
+    { now, signal, youtube = askYoutubeVideo }: { now: Date; signal?: AbortSignal; youtube?: typeof askYoutubeVideo }
+): Promise<boolean> {
+    const { url } = clip.source;
+
+    if (!url || !canLoadLater(clip, now)) {
+        return false;
+    }
+
+    try {
+        if (isYoutubeUrl(url)) {
+            await youtube(url, signal);
+            return true;
+        }
+
+        const viewers = viewersClipOf(url);
+
+        if (viewers) {
+            await viewers.provider.fetchClip(viewers.id, signal);
+            return true;
+        }
+
+        const site = providerOfUrl(url);
+
+        if (!site) {
+            return false;
+        }
+
+        const provider = CLIP_PROVIDERS[site];
+        const vod = await provider.fetchVod(vodSourceOf(url).id, signal);
+
+        if (vod.expiresAt && Date.parse(vod.expiresAt) <= now.getTime() + STAYS_MS) {
+            return false;
+        }
+
+        return (await provider.refusal(vod, signal)) === null;
+    } catch (error) {
+        signal?.throwIfAborted();
+        logger.debug(
+            { error, clip: clip.id },
+            "[clips] the site did not say that it still has the recording of a clip"
+        );
+        return false;
+    }
 }
 
 /** What the window says and offers about a clip whose movie is not where it was; null when it is there. */

@@ -1,9 +1,8 @@
 import { MODEL_ROLES } from "@genesiscz/utils/ai/catalog/roles";
 import { type AiUseDeps, type AiUseSession, AiUseStopped, openAiUse } from "@genesiscz/utils/ai/consent/open";
 import { readConsent, setPool, stateOf } from "@genesiscz/utils/ai/consent/store";
-import type { AiUse, Asker } from "@genesiscz/utils/ai/consent/types";
+import type { AiUse, Sends, StartedBy } from "@genesiscz/utils/ai/consent/types";
 import { Storage } from "@genesiscz/utils/storage/storage";
-import { actorHere } from "./clip-decision";
 import type { Actor } from "./decision";
 import { HeldError } from "./service/job-runners";
 
@@ -19,7 +18,24 @@ const offers: AiUse["offers"] = [
         modelTitle: "Claude Sonnet 5.6, low effort",
     },
 ];
-const clipsUse = (use: string, title: string): AiUse => ({ tool: TOOL, toolTitle: "Clips", use, title, offers });
+/** What a yes covers, by kind of work; each one asks for itself. */
+const COVERS = {
+    script: "scripts of your videos and their check",
+    titles: "titles and hooks of your clips",
+    read: "reading the words of your streams",
+    notes: "notes on your clips",
+} as const;
+export type ClipsUse = keyof typeof COVERS;
+
+const clipsUse = (use: ClipsUse, title: string): AiUse => ({
+    tool: TOOL,
+    toolTitle: "Clips",
+    use,
+    title,
+    covers: COVERS[use],
+    notCovered: Object.entries(COVERS).flatMap(([other, words]) => (other === use ? [] : [words])),
+    offers,
+});
 
 export const CLIPS_USES = {
     script: clipsUse("script", "Write and check a script"),
@@ -27,11 +43,23 @@ export const CLIPS_USES = {
     read: clipsUse("read", "Read the words of a stream"),
     notes: clipsUse("notes", "Ask for notes on a clip"),
 } as const;
-export type ClipsUse = keyof typeof CLIPS_USES;
 
-/** The app works by itself in the background; a person and an agent are what they are. */
-export const askerOf = (by: Actor): Asker => (by.kind === "app" ? "background" : by.kind);
-export const askerHere = (): Asker => askerOf(actorHere());
+/**
+ * Who the question names for work that a service does for `by`: its page for a person, the agent, or the rule of the app.
+ * The work of the app itself waits for nobody.
+ */
+export function askedBy(by: Actor, page: string): { startedBy: StartedBy; wait?: false } {
+    if (by.kind === "app") {
+        return { startedBy: { kind: "schedule", task: by.name ?? "clips", every: null }, wait: false };
+    }
+
+    if (by.kind === "agent") {
+        const harness = by.name === "claude-code" ? "claude" : (by.name ?? "agent");
+        return { startedBy: { kind: "agent", harness, session: by.session, title: null, command: "tools clips" } };
+    }
+
+    return { startedBy: { kind: "page", page } };
+}
 
 const storage = new Storage(TOOL);
 
@@ -54,10 +82,14 @@ export interface ClipsUseDeps {
 export interface ClipsAsk extends ClipsUseDeps {
     use: ClipsUse;
     /** One plain sentence about this piece of work, for the dialog. */
-    about: string;
+    purpose: string;
+    /** What is sent to the model. */
+    sends: Sends;
     /** Tokens that the work is counted to take; null when nobody knows. */
     counted: number | null;
-    asker: Asker;
+    startedBy: StartedBy;
+    /** Nobody waits for an answer: the question is shown and the run stops. */
+    wait?: false;
     /** An account that the series or a flag names: it is ticked first. */
     account?: string | null;
     signal?: AbortSignal;
@@ -79,7 +111,15 @@ export async function openClipsUse(ask: ClipsAsk): Promise<AiUseSession> {
     }
 
     return openAiUse(
-        { use, about: ask.about, counted: ask.counted, asker: ask.asker, prefer },
+        {
+            use,
+            purpose: ask.purpose,
+            sends: ask.sends,
+            counted: ask.counted,
+            startedBy: ask.startedBy,
+            wait: ask.wait,
+            prefer,
+        },
         { signal: ask.signal, onWait: ask.onWait, fetch: ask.fetch, deps: ask.deps }
     );
 }

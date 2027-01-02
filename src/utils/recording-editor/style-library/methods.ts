@@ -194,9 +194,7 @@ export function styleHandlers<C>({
         "styles.save": asked((params: Params<"styles.save">) => one(saveStyle(params))),
         "styles.copy": asked(({ id, title }: Params<"styles.copy">) => one(copyStyle(id, title))),
         "styles.forget": asked(({ id }: Params<"styles.forget">) => ({ removed: forgetStyle(id) })),
-        "styles.restore": asked(({ id, revision }: Params<"styles.restore">) => ({
-            style: restoreStyle(id, revision),
-        })),
+        "styles.restore": asked(({ id, revision }: Params<"styles.restore">) => one(restoreStyle(id, revision))),
         "styles.export": asked(({ id, path }: Params<"styles.export">) => {
             exportStyle(id, path);
             return { path };
@@ -217,8 +215,10 @@ export function styleHandlers<C>({
 
             const drawing = { look: style.look, note: style.uses.includes("note"), text };
             const app = installedAppDrawing();
+            // Named before the drawing: an own font that changes meanwhile would give another name than the written file.
+            const picture = picturePathOf(drawing, app);
             await drawPictures([drawing], render, signalOf(context), app);
-            return { picture: picturePathOf(drawing, app) };
+            return { picture };
         }),
     };
 }

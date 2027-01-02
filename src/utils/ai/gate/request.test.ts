@@ -13,7 +13,7 @@ import {
     type MasterKeyProvider,
     secrets,
 } from "@genesiscz/utils/security";
-import { decisionFromReply } from "./approve";
+import { APPROVAL_TIMEOUT_MS, decisionFromReply } from "./approve";
 import type { ProcessLookup } from "./client-identity";
 import { auditPath, listGrants } from "./grants";
 import { type GateDeps, providerTokenKind, providerTokenResolver, requestAccountAccess } from "./request";
@@ -581,6 +581,33 @@ describe("decisionFromReply (the approval window's answer)", () => {
         expect(
             decisionFromReply({ ok: true, result: { decision: "allow", rememberSeconds: 0, method: "sudo" } })
         ).toMatchObject({ method: "none" });
+    });
+});
+
+describe("decisionFromReply counts a span from the answer", () => {
+    const readAt = new Date(2027, 0, 2, 0, 0, 0, 100);
+    const until = (answeredAt: number | undefined) =>
+        decisionFromReply(
+            { ok: true, result: { decision: "allow", rememberSpan: "today", answeredAt, method: "touch-id" } },
+            readAt
+        );
+    const firstMidnight = new Date(2027, 0, 2).getTime();
+    const secondMidnight = new Date(2027, 0, 3).getTime();
+
+    test("a reply given before midnight and read after it ends at that midnight", () => {
+        expect(until(new Date(2027, 0, 1, 23, 59, 59, 900).getTime())).toMatchObject({
+            rememberSeconds: 1,
+            rememberUntil: firstMidnight,
+        });
+    });
+
+    test("an older app names no moment, so the time of reading counts", () => {
+        expect(until(undefined)).toMatchObject({ rememberUntil: secondMidnight });
+    });
+
+    test("a moment in the future or older than the window can wait is not trusted", () => {
+        expect(until(readAt.getTime() + 1)).toMatchObject({ rememberUntil: secondMidnight });
+        expect(until(readAt.getTime() - APPROVAL_TIMEOUT_MS - 1)).toMatchObject({ rememberUntil: secondMidnight });
     });
 });
 

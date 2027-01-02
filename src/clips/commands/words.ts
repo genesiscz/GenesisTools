@@ -1,3 +1,4 @@
+import { startedHere } from "@genesiscz/utils/ai/consent/started-here";
 import { isInteractive, suggestCommand } from "@genesiscz/utils/cli";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
@@ -6,11 +7,11 @@ import { logger, out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
 import type { Command } from "commander";
-import { askerHere } from "../lib/ai-uses";
 import { ensureRecording } from "../lib/range-candidate";
 import { planReading, type ReadingPlan, readMoments, wordsOfRecording } from "../lib/reader/read-moments";
 import type { Reading } from "../lib/reader/reader";
 import type { NoTrack, RecordingTrack } from "../lib/reader/recording-track";
+import { sendsOf } from "../lib/titles";
 import { openTitleDoor } from "../lib/titles-door";
 
 interface WordsFlags {
@@ -122,12 +123,13 @@ export function registerWordCommands(program: Command): void {
 
                     const { reading } = await readMoments({
                         ...{ vodId, track, signal },
-                        door: () =>
+                        door: (first) =>
                             openTitleDoor({
                                 use: "read",
-                                about: `It reads the words of "${url}" and chooses the moments.`,
+                                purpose: `It reads the words of "${url}" and chooses the moments.`,
+                                sends: sendsOf(first),
                                 counted: plan.inputTokens + plan.outputTokens,
-                                asker: askerHere(),
+                                startedBy: startedHere(),
                                 account: flags.account,
                                 signal,
                                 onWait: (say) => out.log.info(say),

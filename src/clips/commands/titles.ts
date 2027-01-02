@@ -1,11 +1,11 @@
 import { basename } from "node:path";
+import { startedHere } from "@genesiscz/utils/ai/consent/started-here";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { isQuietOutput } from "@genesiscz/utils/cli/output-mode";
 import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { out } from "@genesiscz/utils/logger";
 import type { Command } from "commander";
-import { askerHere } from "../lib/ai-uses";
 import { CLIP_PLATFORMS, readChannels } from "../lib/channels";
 import { clipOfMovie, readClip } from "../lib/clip";
 import { movieOf } from "../lib/clip-proposals";
@@ -13,7 +13,7 @@ import { readFacts } from "../lib/facts";
 import { postCaption } from "../lib/post-caption";
 import { findChannel } from "../lib/publishing";
 import type { Platform } from "../lib/rules-check";
-import { makeTitles, type TitlesFile } from "../lib/titles";
+import { makeTitles, sendsOf, type TitlesFile } from "../lib/titles";
 import { openTitleDoor, saveTitleAccount } from "../lib/titles-door";
 
 interface TitleFlags {
@@ -96,12 +96,13 @@ export function registerTitleCommands(program: Command): void {
                         clip,
                         durationSec: durationOf(movie, clip?.durationSec),
                         again: flags.again,
-                        door: () =>
+                        door: (first) =>
                             openTitleDoor({
                                 use: "titles",
-                                about: `It writes three hooks and a title for "${clip?.title ?? basename(movie)}".`,
+                                purpose: `Titles for the clip "${clip?.title ?? basename(movie)}".`,
+                                sends: sendsOf(first),
                                 counted: null,
-                                asker: askerHere(),
+                                startedBy: startedHere(),
                                 account: flags.account,
                                 signal,
                                 onWait: (say) => out.log.info(say),

@@ -1,7 +1,7 @@
+import { startedHere } from "@genesiscz/utils/ai/consent/started-here";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { formatTimecode } from "@genesiscz/utils/format";
-import { askerHere } from "../ai-uses";
 import { type Candidate, type CandidatesFile, readCandidates } from "../candidates";
 import { findCandidates } from "../find";
 import { resolveSource } from "../prepare/source";
@@ -11,6 +11,7 @@ import { planReading, readMoments, wordsOfRecording } from "../reader/read-momen
 import { readsByItself } from "../settings";
 import { vodSourceOf } from "../sites";
 import { streamTitle } from "../stream-title";
+import { type FirstRequest, sendsOf } from "../titles";
 import { openTitleDoor } from "../titles-door";
 import { FIND_MS, round, within } from "./start";
 
@@ -123,12 +124,13 @@ export async function readFor(source: string, { signal: outer }: { signal?: Abor
         return { plan: plan.say, command: toolCommand(`clips read ${url} --yes`), read: null };
     }
 
-    const door = () =>
+    const door = (first: FirstRequest) =>
         openTitleDoor({
             use: "read",
-            about: `It reads the words of "${url}" and chooses the moments.`,
+            purpose: `It reads the words of "${url}" and chooses the moments.`,
+            sends: sendsOf(first),
             counted: plan.inputTokens + plan.outputTokens,
-            asker: askerHere(),
+            startedBy: startedHere(),
             signal,
         });
     await readMoments({ vodId, track, signal, door });

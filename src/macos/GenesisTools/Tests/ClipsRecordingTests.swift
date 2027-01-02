@@ -38,6 +38,20 @@ final class ClipsRecordingTests: ClipsWindowCase {
         XCTAssertEqual(shell.chosen, "a", "a clip that waits comes before a moment")
     }
 
+    func testACameraThatNobodyConfirmedIsAskedForAgain() async throws {
+        let found: [String: Any] = ["x": 0.7, "y": 0.0, "width": 0.3, "height": 0.3]
+        let yes: [String: Any] = ["x": 0.0, "y": 0.0, "width": 0.25, "height": 0.25]
+        let seen: [String: Any] = ["clipId": "a", "movie": "/invented/a.mp4", "atSec": 3, "box": found]
+        let spikes = [Self.spike(1, 600, score: 9)]
+        let (_, recording, backend) = try await openRecording([], spikes, more: ["streamer.webcam.get": ["box": NSNull(), "seen": seen] as [String: Any]])
+        try await until("the window that the app found") { recording.camera != nil }
+        XCTAssertFalse(recording.isCameraSure)
+        backend.pages = try pages(["recording.activity": Self.activity(spikes), "recording.candidates": ["candidates": [Any]()], "streamer.webcam.get": ["box": yes]])
+        await recording.read()
+        XCTAssertTrue(recording.isCameraSure)
+        XCTAssertEqual(recording.camera?.width, 0.25)
+    }
+
     func testTheKeysWalkTheNightInItsOrder() async throws {
         let (shell, recording, _) = try await openRecording([ClipsShellTests.card("a", at: 5000)], [Self.spike(1, 600, score: 9), Self.spike(2, 9000, score: 5)])
         XCTAssertTrue(ShellKey.next.run(on: shell))

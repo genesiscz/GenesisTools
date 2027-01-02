@@ -55,7 +55,7 @@ export const sponsorWarning = new HeardWarning({
         const pictures = hits.flatMap(({ atSec, toSec, text }) =>
             toSec === undefined
                 ? []
-                : [`${atSec.toFixed(0)} to ${toSec.toFixed(0)} s${text ? ` ("${text.slice(0, 40)}")` : ""}`]
+                : [`${clockAt(atSec)} to ${clockAt(toSec)}${text ? ` ("${text.slice(0, 40)}")` : ""}`]
         );
         const shown =
             pictures.length > 0

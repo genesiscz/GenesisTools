@@ -3,6 +3,8 @@
  * request, and only "today or another day" of a time looks at the clock (`now`).
  */
 import type { NoticeInput } from "@genesiscz/utils/genesis-tools/areas/person/request";
+import { aiConsentRevokeCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
+import { sourcesWords, startedByWords } from "./facts";
 import { type ConsentAccount, type ConsentRequest, HOW_LONG, type HowLong, type StoppedAccount } from "./types";
 
 const PROVIDER_WORDS: Record<string, string> = {
@@ -36,18 +38,34 @@ function roughly(tokens: number): string {
     return Number(tokens.toPrecision(2)).toLocaleString("en-US");
 }
 
-function tokensLine(guess: ConsentRequest["guess"]): string {
+function tokensWords(guess: ConsentRequest["guess"]): string {
     if (!guess) {
-        return "Nobody knows yet, it is the first time";
+        return "tokens not known yet";
     }
 
     if (guess.from === "counted") {
-        return `About ${roughly(guess.tokens)} (counted from the text)`;
+        return `about ${roughly(guess.tokens)} tokens`;
     }
 
     const runs = guess.runs ?? 5;
-    return `About ${roughly(guess.tokens)} (as its last ${runs === 1 ? "run" : `${runs} runs`})`;
+    return `about ${roughly(guess.tokens)} tokens (as its last ${runs === 1 ? "run" : `${runs} runs`})`;
 }
+
+/**
+ * "3 notes, 2 mails, about 960 tokens": what goes out, and how much. A text that does not exist yet, with nothing
+ * counted, says only what kind of thing goes out ("new mails").
+ */
+function sendsLine({ sends, guess }: ConsentRequest): string {
+    const counted = sourcesWords(sends.sources);
+    const kinds = "later" in sends.text ? sends.sources.map((source) => source.many).join(", ") : "";
+    const what = counted ?? (kinds || null);
+    const tokens = counted === null && kinds && guess === null ? null : tokensWords(guess);
+    const words = [what, tokens].filter((part) => part !== null).join(", ");
+    return `${words[0].toUpperCase()}${words.slice(1)}`.slice(0, 500);
+}
+
+const TURNS = "The ticked accounts are used in turn: the first until its limit, then the next.";
+const TAKE_BACK = `You take a yes back in Settings, AI usage, AI accounts, or with ${aiConsentRevokeCommand()}.`;
 
 function dollars(amount: number): string {
     return `$${amount.toFixed(2)}`;
@@ -125,7 +143,7 @@ function stoppedReason(request: ConsentRequest, stopped: StoppedAccount[], now: 
             ? `"${name}" is at its limit until ${clockTime(account.until, now)}.`
             : `"${name}" is at its limit, when it ends is not known.`;
     });
-    return [...lines, `Not finished yet: ${request.about}`].join("\n");
+    return [...lines, `Not finished yet: ${request.purpose}`].join("\n");
 }
 
 function stoppedTitle(word: string, stopped: readonly StoppedAccount[]): string {
@@ -147,7 +165,7 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
     const { use, accounts, why } = request;
     const word = providerWord(accounts);
     let title = `${use.toolTitle} wants to use your ${word} account`;
-    let reason = request.about;
+    let reason = request.purpose;
     if (why.kind === "stopped") {
         title = stoppedTitle(word, why.accounts);
         reason = stoppedReason(request, why.accounts, now);
@@ -204,6 +222,8 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
     }));
 
     const model = sharedModel(accounts);
+    const { text } = request.sends;
+    const later = "later" in text ? text.later : null;
 
     return {
         kind: "notice",
@@ -211,15 +231,19 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
         title: title.slice(0, 200),
         reason,
         fields: [
-            { label: "Tokens", value: tokensLine(request.guess) },
+            { label: "Asked by", value: startedByWords(request.startedBy).slice(0, 500) },
+            { label: "Yes is for", value: `${use.toolTitle}: ${use.covers}`.slice(0, 500) },
+            ...(use.notCovered.length ? [{ label: "Not for", value: use.notCovered.join(", ").slice(0, 500) }] : []),
+            { label: "Sends", value: sendsLine(request) },
+            ...(later ? [{ label: "The text", value: later }] : []),
             ...(model ? [{ label: "Model", value: model }] : []),
             { label: "Cost", value: costLine(accounts) },
         ],
+        ...("file" in text ? { textFile: { title: "The text that is sent", ...text } } : {}),
         buttons: { confirm: "Use it", decline: "Not now" },
         rows,
         remember,
-        footnote:
-            rows.length > 1 ? "The ticked accounts are used in turn: the first until its limit, then the next." : "",
+        footnote: rows.length > 1 ? `${TURNS} ${TAKE_BACK}` : TAKE_BACK,
         picture: "person.crop.circle",
         pictureAccent: "sparkles",
     };

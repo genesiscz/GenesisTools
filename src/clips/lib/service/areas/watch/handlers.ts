@@ -44,7 +44,13 @@ export function watchHandlers({
     const lookNow = async () => {
         try {
             // Not a part of the call: he may close the window, and the look goes on.
-            await jobs.register.beside({ what: "Looks for new recordings" }, (signal) => tick({ deps: clock, signal }));
+            const { removed } = await jobs.register.beside({ what: "Looks for new recordings" }, (signal) =>
+                tick({ deps: clock, signal })
+            );
+
+            for (const id of removed) {
+                changed({ what: "clip", id });
+            }
         } catch (error) {
             logger.warn({ error }, "[clips] nobody could look for new recordings");
         }

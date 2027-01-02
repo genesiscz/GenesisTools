@@ -216,6 +216,8 @@ export async function stylePictures({
         return [{ id, drawing: { look: style.look, note: style.uses.includes("note"), ...(word ? { word } : {}) } }];
     });
     const app = installedAppDrawing();
+    // Named before the drawing: an own font that changes meanwhile would give other names than the written files.
+    const named = Object.fromEntries(rows.map((row) => [row.id, picturePathOf(row.drawing, app)]));
     await drawPictures(
         rows.map((row) => row.drawing),
         render,
@@ -223,5 +225,5 @@ export async function stylePictures({
         app
     );
 
-    return Object.fromEntries(rows.map((row) => [row.id, picturePathOf(row.drawing, app)]));
+    return named;
 }

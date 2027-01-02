@@ -365,7 +365,13 @@ function inventedAccounts(answer: "done" | "declined", bind: (name: string) => v
 }
 
 const word = { system: "Name one word.", prompt: "A word.", schema: z.object({ word: z.string() }) };
-const asked = { use: "titles" as const, about: "It writes a title.", counted: null, asker: "person" as const };
+const asked = {
+    use: "titles" as const,
+    purpose: "It writes a title.",
+    sends: { sources: [], text: "Name one word." },
+    counted: null,
+    startedBy: { kind: "command" as const, command: "tools clips titles" },
+};
 
 describe("the account of the titles", () => {
     test("binds nothing before the yes", async () => {
