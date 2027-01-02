@@ -30,7 +30,7 @@ class KeepAwakeDetector extends PowerDetector<KeepAwakeSignal, typeof shape> {
                 label: null,
                 system: false,
             }));
-            return { active: owners.length > 0, by: [...keepAwakeBy], owners };
+            return { active: owners.length > 0, by: [...new Set(keepAwakeBy)], owners };
         },
     };
 

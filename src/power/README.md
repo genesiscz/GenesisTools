@@ -70,7 +70,9 @@ The lines are in `~/.genesis-tools/logs/<day>-power.jsonl`.
 - `--assume` takes `ac`, `battery`, a percent, `lid-closed`, `lid-open`, `low-power`, `hot`, `in-use`, `away`,
   `load=<n>`, `keep-awake=<app|app>`, `adapter=<W>`, `wall=<W>`, `system=<W>`, laid over the real reading.
 - `GT_POWER=off <command>` runs one command whatever the rules say. With `CI` set everything runs.
-- A Mac that does not say how it is holds nothing: the work runs, and the day log says what could not be read.
+- A Mac that does not say how it is holds nothing: the work runs, and the day log says what could not be read. One
+  exception: when the Mac gives no time of the last input and does not say that the screen is locked, `in-use` counts it
+  as used and holds the work.
 
 ```bash
 tools power rules preset battery-under-90 --when on=battery,below=90

@@ -61,7 +61,7 @@ export function registerLog(power: Command): void {
             const waits = gates || only === "holds" ? [] : waitingNow(readPowerMemory(), now);
             const shown =
                 entries.length > 0
-                    ? logLines(entries)
+                    ? logLines(entries, Date.now())
                     : [`Nothing began to wait and nothing was free again in the last ${opts.since}.`];
             const open = waits.length > 0 ? ["", "Waits now", ...waits.map((line) => `  ${line}`)] : [];
             out.println([...shown, ...open].join("\n"));

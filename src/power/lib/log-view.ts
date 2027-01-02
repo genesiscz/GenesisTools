@@ -5,17 +5,30 @@ import { gateTitle } from "./gates";
 
 const DAY = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" });
 const SHORT_DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" });
+const DAY_OF_YEAR = new Intl.DateTimeFormat("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+});
+const SHORT_DAY_OF_YEAR = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
 const INDENT = " ".repeat(7);
 
-/** "31 December, 17:31", or only the time for today. */
+const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
+const sameYear = (a: number, b: number) => new Date(a).getFullYear() === new Date(b).getFullYear();
+
+/** "31 December, 17:31" (with the year when it is another one), or only the time for today. */
 export function moment(at: number, now: number): string {
-    const day = SHORT_DAY.format(at);
-    return day === SHORT_DAY.format(now) ? clock(at) : `${day}, ${clock(at)}`;
+    if (sameDay(at, now)) {
+        return clock(at);
+    }
+
+    return `${(sameYear(at, now) ? SHORT_DAY : SHORT_DAY_OF_YEAR).format(at)}, ${clock(at)}`;
 }
 
 /** "31 December, 17:31 to 18:01", "17:31 to 18:01" today. */
 export function period({ from, to }: { from: number; to: number }, now: number): string {
-    const end = SHORT_DAY.format(from) === SHORT_DAY.format(to) ? clock(to) : moment(to, now);
+    const end = sameDay(from, to) ? clock(to) : moment(to, now);
     return `${moment(from, now)} to ${end}`;
 }
 
@@ -48,10 +61,11 @@ function rowsOf(entries: readonly PowerLogEntry[]): LogRow[] {
             continue;
         }
 
-        const last = rows.at(-1);
-        const before = last && "holds" in last ? last.holds.at(-1) : undefined;
-        if (last && "holds" in last && before?.where === entry.where && entry.at - before.at <= ONE_RUN_MS) {
-            last.holds.push(entry);
+        // The daemon can write a change between two checks of one push, so the run need not be the last row.
+        const run = rows.findLast((row) => "holds" in row && row.holds.at(-1)?.where === entry.where);
+        const before = run && "holds" in run ? run.holds.at(-1) : undefined;
+        if (run && "holds" in run && before && entry.at - before.at <= ONE_RUN_MS) {
+            run.holds.push(entry);
         } else {
             rows.push({ at: entry.at, holds: [entry] });
         }
@@ -100,8 +114,10 @@ export function filterLog(
 }
 
 /** Newest first, with a heading for each day. */
-export function logLines(entries: readonly PowerLogEntry[]): string[] {
-    const days = Map.groupBy(rowsOf(entries).reverse(), (row) => DAY.format(row.at));
+export function logLines(entries: readonly PowerLogEntry[], now: number): string[] {
+    const days = Map.groupBy(rowsOf(entries).reverse(), (row) =>
+        (sameYear(row.at, now) ? DAY : DAY_OF_YEAR).format(row.at)
+    );
     return [...days].flatMap(([day, rows], index) => [
         ...(index > 0 ? [""] : []),
         pc.dim(day),

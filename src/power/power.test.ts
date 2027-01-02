@@ -84,6 +84,9 @@ describe("format", () => {
     test("power rows name every signal, a failed read says why and an unread one says so", () => {
         const rows = new Map(powerRows(onBattery));
         expect(rows.get("Source")).toBe("battery");
+        expect(
+            assumeSnapshot({ base: onBattery, assume: { keepAwakeBy: ["work", "work"] }, now: 0 }).signals.keepAwake
+        ).toMatchObject({ value: { by: ["work"] } });
         expect(rows.get("Battery")).toBe("64% discharging");
         expect(rows.has("To empty")).toBe(true);
         expect(rows.get("Keep awake")).toBe("by Amphetamine; system: coreaudiod");
@@ -262,6 +265,7 @@ describe("names", () => {
 
         expect(findWork(known, "job.nobody-named-this").map(({ info }) => info.id)).toEqual(["job.nobody-named-this"]);
         expect((await context.openPower("job.")).gates).toHaveLength(known.length - 1);
+        expect((await context.openPower("job.*")).gates).toHaveLength(known.length - 1);
         expect((await context.openPower("nonsense")).gates).toHaveLength(known.length - 1);
     });
 
@@ -308,7 +312,7 @@ describe("the log in words", () => {
     const plain = (lines: string[]) => lines.map(stripAnsi);
 
     test("newest first, with names, one line for each reason", () => {
-        expect(plain(logLines(entries))).toEqual([
+        expect(plain(logLines(entries, at(20, 0)))).toEqual([
             "Thursday 31 December",
             "18:09  battery → charger, 33 %",
             "       may run again  AI account limits, Published notes",
@@ -329,13 +333,16 @@ describe("the log in words", () => {
 
         expect(
             plain(
-                logLines([
-                    hold(10, "pre-push.biome"),
-                    hold(11, "pre-push.typecheck"),
-                    hold(12, "run.typecheck", "GenesisTools"),
-                    hold(40, "pre-push.biome"),
-                    hold(46, "pre-push.typecheck"),
-                ])
+                logLines(
+                    [
+                        hold(10, "pre-push.biome"),
+                        hold(11, "pre-push.typecheck"),
+                        hold(12, "run.typecheck", "GenesisTools"),
+                        hold(40, "pre-push.biome"),
+                        hold(46, "pre-push.typecheck"),
+                    ],
+                    at(20, 0)
+                )
             )
         ).toEqual([
             "Thursday 31 December",
@@ -403,6 +410,26 @@ describe("the log in words", () => {
     test("a time of today has no day", () => {
         expect(moment(at(17, 31), at(20, 0))).toBe("17:31");
         expect(period({ from: at(17, 31), to: at(18, 1) }, at(9, 0, 30))).toBe("31 December, 17:31 to 18:01");
+    });
+
+    test("the same day of another year is not today, and says its year", () => {
+        const nextYear = new Date(2027, 11, 31, 20, 0).getTime();
+
+        expect(moment(at(17, 31), nextYear)).toBe("31 December 2026, 17:31");
+        expect(plain(logLines(entries, nextYear))[0]).toBe("Thursday, 31 December 2026");
+    });
+
+    test("a change between two checks of one push does not split their row", () => {
+        const hold = (minute: number): PowerLogEntry => ({
+            kind: "hold",
+            at: at(17, minute),
+            gate: "pre-push.biome",
+            because: "the Mac is on battery",
+            where: "pre-push",
+        });
+        const lines = logLines([hold(40), { ...change, at: at(17, 41) }, hold(42)], at(20, 0));
+
+        expect(plain(lines).filter((line) => line.endsWith("pre-push"))).toHaveLength(1);
     });
 });
 
