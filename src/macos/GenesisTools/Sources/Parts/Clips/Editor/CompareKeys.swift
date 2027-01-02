@@ -40,6 +40,7 @@ struct CompareKeys: View {
 private struct WithoutKey: View {
     let preview: ClipPreview
     @State private var pressed: (at: Date, before: ClipPreview.Side)?
+    @State private var isPointed = false
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
@@ -48,7 +49,14 @@ private struct WithoutKey: View {
         Text("Without").font(.system(size: 13.5, weight: .heavy, design: .rounded)).foregroundStyle(skin(isChosen ? .mainKeyText : .keyText))
             .padding(.horizontal, 12).frame(height: ClipsKeyStyle.Size.small.height)
             .background(skin(isChosen ? .mainKey : .key), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(skin(.text).opacity(isPointed ? 0.07 : 0)).allowsHitTesting(false))
             .contentShape(Rectangle())
+            .onHover { isPointed = $0 }
+            .focusable()
+            .onKeyPress(keys: [.space, .return]) { _ in
+                preview.switchTo(.without)
+                return .handled
+            }
             .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
                 guard pressed == nil else { return }
                 pressed = (Date(), preview.side)

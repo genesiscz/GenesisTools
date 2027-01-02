@@ -132,15 +132,41 @@ function printCut({ clip, words }: CutResult, json: boolean | undefined): void {
     }
 }
 
+const SORTS = ["level", "score"] as const;
+
+interface LevelsFlags {
+    level?: string | boolean;
+    sort?: string | boolean;
+    json?: boolean;
+}
+
 /** The saved moments of a recording by level: nothing is looked for again. */
 function registerLevelCommands(program: Command): void {
     program
         .command("levels <recording>")
         .description("list the saved moments of a recording by level; nothing is looked for again")
-        .option("--level <levels>", `only these: ${MOMENT_LEVELS.join(", ")}, with commas between them`)
-        .option("--sort <by>", "level (best first) or score", "level")
+        .option("--level [levels]", `only these: ${MOMENT_LEVELS.join(", ")}, with commas between them`)
+        .option("--sort [by]", `${SORTS.join(" or ")} (level: best first)`)
         .option("--json", "print the candidates file as JSON")
-        .action((recording: string, flags: { level?: string; sort: string; json?: boolean }) => {
+        .action(async (recording: string, flags: LevelsFlags) => {
+            const enumFlag = { tool: toolCommand("clips"), subcommand: ["levels", recording] };
+            const sort = await pickEnumFlag({
+                ...enumFlag,
+                flag: "--sort",
+                given: flags.sort,
+                values: SORTS,
+                fallback: "level",
+            });
+            // A list of levels is read as text; only a bare --level asks which one.
+            const levels =
+                flags.level === true
+                    ? await pickEnumFlag({ ...enumFlag, flag: "--level", given: true, values: MOMENT_LEVELS })
+                    : undefined;
+
+            if (!sort || levels === null) {
+                return;
+            }
+
             const id = URL.canParse(recording) ? vodKey(vodSourceOf(recording)) : recording;
             const file = readCandidates(id);
 
@@ -148,7 +174,8 @@ function registerLevelCommands(program: Command): void {
                 throw new Error(`No moments of ${id}; \`${toolCommand("clips find")} <recording url>\` looks for them`);
             }
 
-            const candidates = byLevel(file.candidates, { levels: levelsOf(flags.level), sort: flags.sort });
+            const asked = typeof flags.level === "string" ? levelsOf(flags.level) : levels && [levels];
+            const candidates = byLevel(file.candidates, { levels: asked, sort });
 
             if (flags.json || isQuietOutput("text")) {
                 out.result({ ...file, candidates });
@@ -164,7 +191,8 @@ function registerLevelCommands(program: Command): void {
             `say how good moments are (${MOMENT_LEVELS.join(", ")}); none takes your level back. The finder learns from it`
         )
         .action((level: string, candidates: string[]) => {
-            const said = level === "none" ? null : levelsOf(level)?.[0];
+            const named = level === "none" ? [] : (levelsOf(level) ?? []);
+            const said = level === "none" ? null : named.length === 1 ? named[0] : undefined;
 
             if (said === undefined) {
                 throw new Error(`A level is one of ${MOMENT_LEVELS.join(", ")}, or none`);

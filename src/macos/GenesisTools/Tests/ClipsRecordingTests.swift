@@ -164,6 +164,8 @@ final class ClipsRecordingTests: ClipsWindowCase {
         let (shell, recording, _) = try await openRecording([], [Self.spike(1, 600, score: 9), Self.spike(2, 4000, score: 5)], at: 600, more: ["recording.candidates": ["candidates": [red, grey]]])
         XCTAssertEqual(recording.chosen?.danger?.isRed, true)
         XCTAssertEqual(recording.activity.value?.spikes.last?.danger?.isRed, false)
+        let marks = try JSONDecoder().decode(ClipsDanger.self, from: Data(#"{"level":"red","say":"","marks":[{"atSec":9,"masked":"n…","where":"speech"},{"atSec":9,"masked":"n…","where":"speech","playSec":4},{"atSec":9,"masked":"n…","where":"speech","playSec":null}]}"#.utf8)).marks
+        XCTAssertEqual(marks.map(\.playSec), [9, 4, nil])
         XCTAssertEqual(DangerLine.words(try XCTUnwrap(recording.chosen?.danger?.marks.first), more: 1), "Says \"n…\" in the song, and 1 more place")
         try await draw(shell, as: "danger-moment")
         recording.choose(try XCTUnwrap(recording.activity.value?.spikes.last), plays: false)

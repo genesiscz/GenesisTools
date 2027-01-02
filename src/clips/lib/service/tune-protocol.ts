@@ -25,6 +25,8 @@ export const shownProposalSchema = proposalSchema.extend({
     seenAtSec: z.number(),
     /** One sentence for the rare effect that has no control. */
     nothingToChange: z.string().nullable(),
+    /** Only a suggestion: nothing takes it on its own, so a page lists it apart from the director's ideas. */
+    suggestion: z.boolean().default(false),
 });
 export type ShownProposal = z.infer<typeof shownProposalSchema>;
 

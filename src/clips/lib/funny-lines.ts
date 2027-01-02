@@ -86,6 +86,23 @@ const wordsOf = (text: string): string[] => foldChat(text).match(/[\p{L}\p{N}]+/
 
 const saysSomething = ({ text }: SpokenLine) => wordsOf(text).length >= LEAST_WORDS && !ONLY_LAUGH.test(text.trim());
 
+/** The place of the first message at or after `sec`. The messages are in time order. */
+function firstFrom(messages: readonly ChatMessage[], sec: number): number {
+    let [low, high] = [0, messages.length];
+
+    while (low < high) {
+        const middle = (low + high) >> 1;
+
+        if (messages[middle].atSec < sec) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    return low;
+}
+
 /** Whether enough people wrote a piece of the sentence back right after it. */
 function echoed(sentence: SpokenLine, messages: readonly ChatMessage[]): boolean {
     const words = wordsOf(sentence.text);
@@ -95,9 +112,11 @@ function echoed(sentence: SpokenLine, messages: readonly ChatMessage[]): boolean
         .filter((run) => run.length >= ECHO_LETTERS);
     const people = new Set<string>();
 
-    for (const message of messages) {
-        if (message.atSec < sentence.fromSec || message.atSec > sentence.toSec + ECHO_SEC) {
-            continue;
+    for (let index = firstFrom(messages, sentence.fromSec); index < messages.length; index++) {
+        const message = messages[index];
+
+        if (message.atSec > sentence.toSec + ECHO_SEC) {
+            break;
         }
 
         const written = ` ${wordsOf(message.text).join(" ")} `;
@@ -137,7 +156,7 @@ export function chatLaughs(events: ReadonlyArray<{ atSec: number; who: string; k
     return bursts;
 }
 
-/** Every funny line, in the order of the recording. A voice that laughed counts before the chat. */
+/** Every funny line, in the order of the recording. A voice that laughed counts before the chat. `messages`: in time order. */
 export function funnyLines({
     lines,
     laughs,
@@ -209,7 +228,7 @@ export function withFunnyLine(moment: Moment, lines: readonly FunnyLine[]): Mome
         fromSec: Math.max(0, Math.min(moment.fromSec, Math.floor(line.fromSec) - 1)),
         toSec: Math.max(moment.toSec, Math.ceil(line.laughAtSec) + 3),
         reasons: [say, ...moment.reasons],
-        why: [...moment.why, why],
+        why: [why, ...moment.why],
     };
 }
 

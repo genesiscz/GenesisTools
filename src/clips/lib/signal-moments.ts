@@ -28,6 +28,9 @@ interface Weighed extends SignalSpan {
     id: string;
     reason: Reason;
     weight: number;
+    /** 0..1: how sure and how strong it is by itself. */
+    strength: number;
+    /** What it counts for in the ranking, with the bonuses on top. */
     worth: number;
 }
 
@@ -50,22 +53,20 @@ function weighed({ signals }: Pick<SignalsFile, "signals">): Weighed[] {
             const reason = reasonOfSignal(signal);
             return spans
                 .filter((span) => counts(id, span))
-                .map((span) => ({
-                    ...span,
-                    id,
-                    reason,
-                    weight,
+                .map((span) => {
+                    const strength = span.score * clamp(span.sure + 0.2);
                     // A death or a lost round is what viewers want to see, more than any other line of a game.
-                    worth: weight * span.score * clamp(span.sure + 0.2) * (isFailureSay(span.say) ? FAILURE_BONUS : 1),
-                }));
+                    const bonus = isFailureSay(span.say) ? FAILURE_BONUS : 1;
+                    return { ...span, id, reason, weight, strength, worth: weight * strength * bonus };
+                });
         });
 }
 
-const whyOf = ({ id, reason, weight, worth, count, counts, fromSec, toSec, say, isHis }: Weighed): Why => ({
+const whyOf = ({ id, reason, weight, strength, count, counts, fromSec, toSec, say, isHis }: Weighed): Why => ({
     ...(isHis ? { isHis } : {}),
     signal: id,
     reason,
-    score: weight > 0 ? Math.round((worth / weight) * 100) / 100 : 0,
+    score: weight > 0 ? Math.round(strength * 100) / 100 : 0,
     weight,
     count: count ?? null,
     ...(counts ? { counts } : {}),

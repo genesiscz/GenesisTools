@@ -41,7 +41,8 @@ extension ShellModel {
         let before = moment.level?.by == .person ? moment.level?.level : nil
         let after = goesOn || before != level ? level : nil
         let rows = walkRows, now = rows.firstIndex { $0.id == moment.id }
-        let next = now.flatMap { rows.indices.contains($0 + 1) ? rows[$0 + 1] : nil }
+        // The next moment, and never a clip that stands between the two.
+        let next = now.flatMap { at in rows.dropFirst(at + 1).first { if case .moment = $0.thing { true } else { false } } }
         if before != after {
             steps.append(Step(id: moment.id, isMoment: true, rating: Rating(before: before, after: after)))
             undone = []

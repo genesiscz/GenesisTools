@@ -27,6 +27,8 @@ final class FixtureBackend: ClipsBackend {
     var movie: String?
     /// An upright movie that plays as the result of every clip.
     var result: String?
+    /// The movie of the edit without any proposal, when it is not the same file.
+    var resultWithout: String?
     /// A picture that stands for every prepared clip.
     var poster: String?
 
@@ -92,7 +94,8 @@ final class FixtureBackend: ClipsBackend {
             let rows = (entry("clips", clip) as? [String: Any])?["proposals"] as? [[String: Any]] ?? []
             let row = rows.first { $0["id"] as? String == name }
             let from = max(0, (row?["atSec"] as? Double ?? 0) - 1), to = (row?["toSec"] as? Double ?? 40) + 1
-            return result.map { ["status": "ready", "path": $0, "spans": [["atSec": 0, "fromSec": from, "toSec": to, "speed": 1]]] }
+            let path = name == nil ? resultWithout ?? result : result
+            return path.map { ["status": "ready", "path": $0, "spans": [["atSec": 0, "fromSec": from, "toSec": to, "speed": 1]]] }
         case "draft.set":
             guard let index = drafts.firstIndex(where: { $0["clipId"] as? String == clip }) else { return nil }
             drafts[index]["state"] = asked["state"]

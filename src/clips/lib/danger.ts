@@ -1,9 +1,14 @@
+import { existsSync } from "node:fs";
 import { formatTimecode } from "@genesiscz/utils/format";
+import { projectPathFor, readProject } from "@genesiscz/utils/recording-editor/project";
 import { z } from "zod";
-import { factsOf, readFacts } from "./facts";
+import { isCovered } from "./covered";
+import { type FactOf, factsOf, readFacts } from "./facts";
 import { fileMemory } from "./file-memory";
-import { factsPathFor } from "./paths";
+import { factsPathFor, streamerPath, transcriptPathFor } from "./paths";
+import { spansOf } from "./preview";
 import { type TrackLine, wordsOfTrack } from "./reader/track";
+import { secondIn } from "./stage-movie";
 import { readStreamerMemory } from "./streamer-memory";
 import { bare, isSlur, maskedWord } from "./swears";
 import { musicSpans } from "./voice";
@@ -21,6 +26,8 @@ export const dangerSchema = z.object({
     marks: z.array(
         z.object({
             atSec: z.number(),
+            /** Where it plays in the movie that a card shows; null when no second of that movie is known for it. */
+            playSec: z.number().nullable().optional(),
             /** The word as a page may show it. */
             masked: z.string(),
             where: z.enum(DANGER_PLACES),
@@ -56,7 +63,8 @@ export function dangerOf({ words, screen = [], music = [], never = [] }: DangerI
     const found = (list: DangerInput["words"], where: (atSec: number) => Mark["where"]): Mark[] =>
         list.flatMap(({ atSec, text }) =>
             text
-                .split(/\s+/u)
+                // Read off the screen, words can stand together with only a comma or a slash between them.
+                .split(/[\s,;:!?/\\|+&()[\]{}"“”„…]+/u)
                 .filter((word) => isSlur(word, never))
                 .map((word) => ({ atSec, masked: maskedWord(bare(word)), where: where(atSec) }))
         );
@@ -90,8 +98,10 @@ export function dangerOfLines(
 ): Danger | null {
     const inside = lines.filter((line) => line.toSec > fromSec && line.fromSec < toSec);
     const sung = inside.filter((line) => line.text.includes("♪") || line.marks.some(({ kind }) => kind === "music"));
+    // A caption line can reach past the moment, and a word out there is not a word of the moment.
+    const words = wordsOfTrack(inside).filter((word) => word.fromSec >= fromSec && word.fromSec < toSec);
     const danger = dangerOf({
-        words: wordsOfTrack(inside).map((word) => ({ atSec: word.fromSec, text: word.text })),
+        words: words.map((word) => ({ atSec: word.fromSec, text: word.text })),
         music: sung.map((line) => ({ fromSec: line.fromSec, toSec: line.toSec })),
         never: neverFor(streamer),
     });
@@ -104,22 +114,52 @@ const neverFor = (streamer: string | null): readonly string[] =>
 
 const known = fileMemory<Danger | null>(MOST_CLIPS);
 
-/** A clip, from what its scan heard and read; the seconds are the ones of its own movie. */
+/** What the edit of the clip leaves to be heard and seen: a muted word is not said, a covered one is not read. */
+function asEdited(movie: string) {
+    const path = projectPathFor(movie);
+    const project = existsSync(path) ? readProject(path) : null;
+    const spans = project ? spansOf(project) : null;
+    const lanes = (project?.audio.lanes ?? []).filter((lane) => lane.source === "movie");
+    const isSilent = lanes.length > 0 && lanes.every((lane) => lane.muted);
+    const muted = lanes.flatMap((lane) => lane.mutedRanges ?? []);
+    const isPlayed = (atSec: number) => !spans || secondIn(spans, atSec) !== null;
+    return {
+        isSeen: ({ atSec, box }: FactOf<"screen-text">) =>
+            isPlayed(atSec) && !(project && isCovered(project, atSec, box)),
+        isHeard: (atSec: number) =>
+            !isSilent &&
+            isPlayed(atSec) &&
+            !muted.some(({ startUs, endUs }) => atSec * 1e6 >= startUs && atSec * 1e6 < endUs),
+    };
+}
+
+/** A clip, from what its scan heard and read, as its edit is now; the seconds are the ones of its own movie. */
 export function dangerOfClip({ movie, streamer }: { movie: string; streamer: string | null }): Danger | null {
+    // The words follow the saved fixes, the mutes and cuts the edit, and the words never counted the streamer's list.
+    const also = [transcriptPathFor(movie), projectPathFor(movie), ...(streamer ? [streamerPath(streamer)] : [])];
     return (
-        known(factsPathFor(movie), () => {
-            const facts = readFacts(movie);
+        known(
+            factsPathFor(movie),
+            () => {
+                const facts = readFacts(movie);
 
-            if (!facts) {
-                return null;
-            }
+                if (!facts) {
+                    return null;
+                }
 
-            return dangerOf({
-                words: factsOf(facts, "word").map((word) => ({ atSec: word.fromSec, text: word.text })),
-                screen: factsOf(facts, "screen-text").map((line) => ({ atSec: line.atSec, text: line.text })),
-                music: musicSpans(facts),
-                never: neverFor(streamer),
-            });
-        }) ?? null
+                const { isHeard, isSeen } = asEdited(movie);
+                return dangerOf({
+                    words: factsOf(facts, "word")
+                        .filter((word) => isHeard((word.fromSec + word.toSec) / 2))
+                        .map((word) => ({ atSec: word.fromSec, text: word.text })),
+                    screen: factsOf(facts, "screen-text")
+                        .filter(isSeen)
+                        .map((line) => ({ atSec: line.atSec, text: line.text })),
+                    music: musicSpans(facts),
+                    never: neverFor(streamer),
+                });
+            },
+            also
+        ) ?? null
     );
 }

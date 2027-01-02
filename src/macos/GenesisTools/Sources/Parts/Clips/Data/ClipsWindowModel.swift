@@ -376,6 +376,7 @@ final class ClipsWindowModel {
         notice = nil
         check = .idle
         wordsQuestion = nil
+        if waitingWay?.clip != id { waitingWay = nil }
         preview.close()
         edit.close()
         layout.close()
@@ -395,6 +396,7 @@ final class ClipsWindowModel {
     /// The window went back to a place of its own: what is still loading for this one is dropped.
     func leave() {
         opened += 1
+        waitingWay = nil
         Task { await saveTitles() }
         closeDesk()
         leaveWebcam()

@@ -31,14 +31,23 @@ struct DangerLine: View {
                     DangerMark(size: 14)
                     Text(verbatim: Self.words(mark, more: danger.marks.count - 1)).font(ClipsFont.strong(12.5)).foregroundStyle(.white).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
-                    Button(ClipsTime.clock(mark.atSec)) { play(mark.atSec) }
-                        .buttonStyle(.clipsKey(.paper)).fixedSize().instantTooltip("Play it from here").accessibilityLabel("Play it at \(ClipsTime.clock(mark.atSec))")
+                    if let at = mark.playSec {
+                        Button(ClipsTime.clock(at)) { play(at) }
+                            .buttonStyle(.clipsKey(.paper)).fixedSize().instantTooltip("Play it from here").accessibilityLabel("Play it at \(ClipsTime.clock(at))")
+                    }
                 }
+                // A word on screen has no sound to hide, so only a word that is heard offers the way out.
                 if let take {
-                    HStack(spacing: 6) {
-                        Button("Hide the word") { take(.hideWord, mark.atSec) }.buttonStyle(.clipsKey(.paper)).instantTooltip("It is hidden with its sound")
-                        if danger.marks.contains(where: { $0.`where` == .song }) {
-                            Button("Take the music out") { take(.musicOut, mark.atSec) }.buttonStyle(.clipsKey(.paper)).instantTooltip("The clip plays without its music")
+                    let said = danger.marks.first { $0.`where` != .screen }
+                    let song = danger.marks.first { $0.`where` == .song }
+                    if said != nil || song != nil {
+                        HStack(spacing: 6) {
+                            if let said {
+                                Button("Hide the word") { take(.hideWord, said.atSec) }.buttonStyle(.clipsKey(.paper)).instantTooltip("It is hidden with its sound")
+                            }
+                            if let song {
+                                Button("Take the music out") { take(.musicOut, song.atSec) }.buttonStyle(.clipsKey(.paper)).instantTooltip("The clip plays without its music")
+                            }
                         }
                     }
                 }

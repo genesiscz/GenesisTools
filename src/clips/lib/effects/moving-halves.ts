@@ -33,6 +33,8 @@ const round = (value: number) => Math.round(value * 1e5) / 1e5;
 const isHalf = (op: EditOp): op is Layer =>
     op.op === "layerAdd" && NAMES.has(op.name ?? "") && op.startUs !== undefined && op.endUs !== undefined;
 const touches = (a: number, b: number) => Math.abs(a - b) < 50_000;
+const sameCrop = (a: Box | undefined, b: Box | undefined) =>
+    a?.x === b?.x && a?.y === b?.y && a?.width === b?.width && a?.height === b?.height;
 /** How high a layer is drawn, up to a factor that all halves share. */
 const heightOf = ({ width = 1, crop }: Layer) => (crop ? (width * crop.height) / crop.width : 0);
 
@@ -62,13 +64,16 @@ function followed(facts: FactsFile, webcams: readonly Webcam[], layer: Layer): A
         .filter((head) => holds(window, head.box))
         .map((head) => ({ atSec: head.atSec, ...faceCentre(head) }));
 
-    return thinPath(followPath(sights, crop.width), FOLLOW_TOLERANCE).map((point) => ({
+    // Clamped first and thinned after: the turns at the edge of the camera window are points of the way then.
+    const way = followPath(sights, crop.width).map((point) => ({
+        atSec: point.atSec,
+        x: clamp(point.x - crop.width / 2, window.x, window.x + window.width - crop.width),
+        y: clamp(point.y - crop.height / 2, window.y, window.y + window.height - crop.height),
+    }));
+
+    return thinPath(way, FOLLOW_TOLERANCE).map((point) => ({
         atUs: Math.round(point.atSec * 1e6),
-        crop: {
-            ...crop,
-            x: round(clamp(point.x - crop.width / 2, window.x, window.x + window.width - crop.width)),
-            y: round(clamp(point.y - crop.height / 2, window.y, window.y + window.height - crop.height)),
-        },
+        crop: { ...crop, x: round(point.x), y: round(point.y) },
     }));
 }
 
@@ -124,9 +129,16 @@ export function movingHalves(
             .filter(({ atUs }) => atUs > fromUs && atUs < toUs)
             .map(({ atUs, crop }): LayerKey => ({ ...own, crop, atUs, ease: "linear" }));
 
-        if (!previous && !next && inner.length === 0) {
+        const way = ways.get(op) ?? [];
+        const isMoved = way.some(({ crop }) => !sameCrop(crop, op.crop));
+
+        if (!previous && !next && !isMoved) {
             return op;
         }
+
+        // Without a next half nothing else says where the face is at the end of the stretch.
+        const last = stateOf(op, "last");
+        const isLeft = !sameCrop(last.crop, inner.at(-1)?.crop ?? own.crop);
 
         const keys: LayerKey[] = [
             ...(previous ? [{ ...stateOf(previous, "last"), atUs: op.startUs, ease: "linear" as const }] : []),
@@ -137,7 +149,9 @@ export function movingHalves(
                       { ...stateOf(op, "last"), atUs: toUs, ease: "linear" as const },
                       { ...stateOf(next, "first"), atUs: op.endUs, ease: "smooth" as const },
                   ]
-                : []),
+                : isLeft
+                  ? [{ ...last, atUs: toUs, ease: "linear" as const }]
+                  : []),
         ];
         return { ...op, track: keys.filter((key, index) => index === 0 || key.atUs > keys[index - 1].atUs) };
     });

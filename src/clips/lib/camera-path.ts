@@ -267,6 +267,7 @@ function followKeys({
 
     let tolerance = KEY_TOLERANCE;
 
+    // A shot never has less than one key, so more shots than the limit can not get under it with any tolerance.
     for (;;) {
         const keys = shots.flatMap((shot, shotIndex): FocusKey[] => {
             const path = followPath(shot, shown).map(
@@ -294,12 +295,44 @@ function followKeys({
             });
         });
 
-        if (keys.length <= FOCUS_TRACK_MAX) {
+        if (keys.length <= FOCUS_TRACK_MAX || keys.length === shots.length) {
             return keys;
         }
 
         tolerance *= 1.5;
     }
+}
+
+/**
+ * A cut that lands on the edge of a scene can stand before the last key of the shot that ends there. Those keys are left
+ * out, or the camera would jump to the new shot, go back and come again.
+ */
+function inOrder(keys: readonly FocusKey[]): FocusKey[] {
+    const list: FocusKey[] = [];
+
+    for (const key of keys) {
+        while (key.ease === "cut" && (list.at(-1)?.atUs ?? -1) >= key.atUs) {
+            list.pop();
+        }
+
+        list.push(key);
+    }
+
+    return list;
+}
+
+/** A path of a very long source can have more keys than a track holds. The keys of the scenes of the clip stay. */
+function withinLimit(keys: FocusKey[], spans: readonly LayoutSpan[]): FocusKey[] {
+    if (keys.length <= FOCUS_TRACK_MAX) {
+        return keys;
+    }
+
+    const fromUs = at(spans[0]?.fromSec ?? 0);
+    const first = Math.max(
+        0,
+        keys.findLastIndex((key) => key.atUs <= fromUs)
+    );
+    return keys.slice(first, first + FOCUS_TRACK_MAX);
 }
 
 /** Where the face stands too close to the edge of the stream, and whether a little more zoom reaches it. */
@@ -317,9 +350,9 @@ function edgeOf(track: readonly TrackPoint[], shown: number, closer: number, ste
     const width = shown * needed[Math.floor(needed.length * 0.1)];
     const closerAtEdge = Math.ceil(((closer * shown) / width) * 20) / 20;
     const reached = edged.filter((item) => off(item, (shown * closer) / closerAtEdge) <= IN_MIDDLE).length;
-    return closerAtEdge <= Math.min(2, closer + MORE_CLOSER) && reached >= 0.8 * edged.length
-        ? { edgeSec, closerAtEdge }
-        : { edgeSec };
+    // A head that is set to one side can need a width below nothing: no zoom reaches that.
+    const inRange = width > 0 && closerAtEdge > closer && closerAtEdge <= Math.min(2, closer + MORE_CLOSER);
+    return inRange && reached >= 0.8 * edged.length ? { edgeSec, closerAtEdge } : { edgeSec };
 }
 
 /** The whole path before anything is drawn: the camera follows the face, or stands and moves only when it must. */
@@ -380,7 +413,7 @@ export function planCamera({ facts, shown: full, spans }: PlanCameraInput): Came
             : null;
     const [accepted] = spans.flatMap((span) => (span.kind === "head" && span.path ? [span.path] : []));
     return {
-        keys: accepted ? [...accepted] : (chased ?? keys),
+        keys: accepted ? [...accepted] : withinLimit(inOrder(chased ?? keys), spans),
         moves: holds.filter((hold) => !hold.cut).length - 1,
         lostSec: lost * step,
         ...(chased ? edgeOf(track, shown, view?.closer ?? 1, step) : { edgeSec: 0 }),
