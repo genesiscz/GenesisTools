@@ -80,11 +80,11 @@ struct ClipsDanger: Decodable, Equatable {
         enum Place: String, Decodable {
             case speech, song, screen
 
-            var words: String {
+            func says(_ word: String) -> String {
                 switch self {
-                case .speech: "in what he says"
-                case .song: "in the song"
-                case .screen: "on the screen"
+                case .speech: "Says \"\(word)\""
+                case .song: "The song says \"\(word)\""
+                case .screen: "\"\(word)\" stands on the screen"
                 }
             }
         }
