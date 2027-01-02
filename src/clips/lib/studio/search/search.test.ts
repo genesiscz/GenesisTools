@@ -74,6 +74,19 @@ describe("free archives of pictures", () => {
         expect(answer.failed).toEqual([]);
     });
 
+    test("a copyright that only the text of a NASA picture names keeps it from being free", async () => {
+        const item = nasaItem("ARC1", null);
+        const described = { ...item, data: [{ ...item.data[0], description: "Artwork - copyright Bob Example 1977" }] };
+        const answer = await searchPictures({
+            words: "planet",
+            licences: LICENCES,
+            fetch: fake({ "images-api.nasa.gov": () => json({ collection: { items: [described] } }) }),
+            archives: [nasa],
+        });
+
+        expect([answer.pictures, answer.leftOut]).toEqual([[], 1]);
+    });
+
     test("an archive that does not answer is named and the other still answers", async () => {
         const answer = await searchPictures({
             words: "volcano",

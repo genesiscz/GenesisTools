@@ -22,6 +22,18 @@ final class RecorderTimelineTests: XCTestCase {
         XCTAssertNil(TimelineFollow.zoomed(from: 200, to: 400, offset: 1_000, viewport: 500, content: 6_000))
     }
 
+    func testAPageThatAPressHeldBackComesAfterTheRelease() {
+        var late: TimelineFollow.Late?
+        let follow = { (old: CGFloat, x: CGFloat, offset: CGFloat, isPressed: Bool) in
+            TimelineFollow.follow(from: old, to: x, offset: offset, viewport: 500, content: 3_000, isPressed: isPressed, late: &late)
+        }
+        XCTAssertNil(follow(1_490, 1_510, 1_000, true), "nothing scrolls under a pressed mouse")
+        XCTAssertNil(follow(1_510, 1_520, 1_000, true))
+        XCTAssertEqual(follow(1_520, 1_530, 1_000, false), 1_530 - 70)
+        XCTAssertNil(follow(1_490, 1_510, 1_000, true))
+        XCTAssertNil(follow(1_510, 1_530, 2_000, false), "the view was moved while the mouse was down")
+    }
+
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

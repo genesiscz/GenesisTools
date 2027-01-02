@@ -473,6 +473,15 @@ describe("driving an order", () => {
         expect(usage()[0]?.meta?.ms).toBeNumber();
     });
 
+    test("a result that landed before a crash is booked with the time that it took", async () => {
+        const sentAt = new Date(Date.now() - 5_000).toISOString();
+        const endedAt = new Date().toISOString();
+        const cost = { usd: 0.5, source: "catalog" } as const;
+        saveOrder({ ...placed, state: "ready", sentAt, endedAt, cost, booked: false });
+        await driveOrder(placed.id, deps(maker([])));
+        expect(usage()[0]?.meta?.ms).toBe(Date.parse(endedAt) - Date.parse(sentAt));
+    });
+
     test("an order that may have been sent is not held for less when the price fell since", async () => {
         const now = new Date().toISOString();
         const cheaper = { usd: 0.3, maxUsd: 0.3, credits: null };
@@ -513,13 +522,15 @@ describe("driving an order", () => {
         expect(await driveOrder(second.id, deps(maker([])))).toMatchObject({ state: "queued", why: { code: "limit" } });
     });
 
-    test("a refused content fails with the words of the service, and its fee is booked", async () => {
-        const by = maker([failure("refused", { text: "It refused the content.", chargedUsd: 0.05 })]);
+    test("a refused content keeps the words of the service in the order only, and its fee is booked", async () => {
+        const text = "It refused the content of key sk-secret.";
+        const by = maker([failure("refused", { text, chargedUsd: 0.05 })]);
         const done = await driveOrder(placed.id, deps(by));
-        expect(done).toMatchObject({ state: "failed", why: { text: "It refused the content." }, cost: { usd: 0.05 } });
+        expect(done).toMatchObject({ state: "failed", why: { text }, cost: { usd: 0.05 } });
         expect(usage()).toMatchObject([
-            { costUsd: 0.05, costSource: "supplied", meta: { failed: "It refused the content." } },
+            { costUsd: 0.05, costSource: "supplied", meta: { failed: "The order failed: refused." } },
         ]);
+        expect(SafeJSON.stringify(usage())).not.toContain("secret");
         expect(await driveOrder(placed.id, deps(by))).toMatchObject({ state: "failed" });
         expect(by.sent.length).toBe(1);
     });

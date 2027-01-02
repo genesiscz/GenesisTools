@@ -172,7 +172,16 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
     let viewsTimer: ReturnType<typeof setTimeout> | undefined;
     const viewsLater = (ms: number) => {
         viewsTimer = setTimeout(async () => {
-            if (!jobs.macSeen()?.offline) {
+            // Read now: with no job in the line nobody looks at the Mac again, so an old "offline" would stay.
+            const isOffline = await mac.read().then(
+                ({ offline }) => offline,
+                (error) => {
+                    log.warn({ error }, "the network was not looked at, so no views are counted now");
+                    return true;
+                }
+            );
+
+            if (!isOffline) {
                 await countDueViews({
                     read: deps.readViews,
                     signal: viewsEnd.signal,
@@ -181,7 +190,7 @@ export async function startClipsService(options: ClipsServiceOptions = {}): Prom
             }
 
             // Once a day, and only when the person switched it on.
-            await removeOldMovies()
+            await removeOldMovies({ signal: viewsEnd.signal })
                 .then((gone) => {
                     for (const id of gone) {
                         changed({ what: "clip", id });

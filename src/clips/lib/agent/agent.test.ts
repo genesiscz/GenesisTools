@@ -6,6 +6,7 @@ import { toolGroup } from "../../mcp/genesis-tools";
 import { clipSchema, saveClip } from "../clip";
 import type { Fact } from "../facts";
 import { proposalSchema } from "../proposals";
+import { listSeries } from "../studio/store";
 import { AREAS, clipsApi, clipsCalls } from "./api";
 import { publishedByChannel } from "./areas/channels";
 import { postCommand } from "./areas/publishing";
@@ -644,6 +645,19 @@ describe("the doors for an agent", () => {
         // A yes, the limit and the answer to an unsure order belong to a person.
         const doors = studioArea.methods.map(({ name }) => name);
         expect(doors.filter((name) => ["yes", "verdict", "limit", "settle"].includes(name))).toEqual([]);
+    });
+
+    it("an agent does not change which licences a kind of video takes, or whether pictures are made for it", async () => {
+        const { entries } = toolGroup();
+
+        for (const rule of [{ madePictures: "allowed" }, { licences: ["own"] }]) {
+            const change = { from: "science", title: "Loose", ...rule };
+            await expect(entries.clips_studio.handler({ method: "series", params: { change } })).rejects.toThrow(
+                "a rule that only the person sets"
+            );
+        }
+
+        expect(listSeries().map(({ id }) => id)).not.toContain("loose");
     });
 
     it("the MCP group has the same methods, checks their parameters, and points to the right tool", async () => {

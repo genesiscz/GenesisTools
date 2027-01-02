@@ -1,3 +1,4 @@
+import { timeToUs } from "@genesiscz/utils/recording-editor/plan";
 import { canvasShape, type EditOp, type EditProject, editOpSchema } from "@genesiscz/utils/recording-editor/project";
 import { drawnTexts } from "./agent/checks/evidence";
 import type { AddedKind } from "./item-kinds";
@@ -93,7 +94,9 @@ export function addOps(
     const op = parsed.data;
 
     if (op.op === "text" && values.y === undefined) {
-        op.y = freeHeight(edit, op, { fromSec: from, toSec: to }, looksOf(own.ops));
+        // The values can name other times than the ones the text was asked at.
+        const during = { fromSec: timeToUs(op.from) / 1_000_000, toSec: timeToUs(op.to) / 1_000_000 };
+        op.y = freeHeight(edit, op, during, looksOf(own.ops));
     }
 
     return { ops: [...own.ops, op], say: `Add ${maker.title}` };

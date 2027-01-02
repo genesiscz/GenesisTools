@@ -40,6 +40,14 @@ export async function readYoutubeInfo(url: string, signal?: AbortSignal): Promis
     return metaSchema.parse(SafeJSON.parse(line, { strict: true }));
 }
 
+/** Throws unless YouTube serves the video now. `readYoutubeInfo` also describes a video that has nothing to load. */
+export async function askYoutubeVideo(url: string, signal?: AbortSignal): Promise<void> {
+    await runVideoCommand({
+        command: ["yt-dlp", "--no-warnings", "--no-playlist", "--simulate", "--print", "id", url],
+        signal,
+    });
+}
+
 const captionsSchema = z.object({ version: z.literal(1), file: z.string(), language: z.string() });
 
 /** `<name>.<lang>.json3` files of a folder, the track of the spoken language first. */

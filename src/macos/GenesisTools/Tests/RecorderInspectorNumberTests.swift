@@ -64,8 +64,11 @@ final class RecorderInspectorNumberTests: XCTestCase {
         // High enough that nothing of a page waits below a scroll.
         let host = NSHostingView(rootView: view.frame(width: 380, height: 4000).environment(\.editorSkin, RecorderSkin.current))
         host.frame = CGRect(x: 0, y: 0, width: 380, height: 4000)
-        host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        // On a loaded Mac a page is not drawn after one turn. A page without a slider costs all five.
+        for _ in 0..<5 where found.typed == 0 && found.without.isEmpty {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
         SliderAudit.saw = nil
         return found
     }
