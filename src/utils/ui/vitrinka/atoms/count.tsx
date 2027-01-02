@@ -39,7 +39,7 @@ export const COUNT_GAP: CSSProperties = {
 export function Count({ n, voice = "key", tone = "quiet", className, "data-e2e": e2e }: CountProps) {
   const open = tone === "open" && "text-vk-accent";
   if (voice === "kicker") {
-    return <span className={cn("kit-count tabular-nums", open, className)} data-voice="kicker" data-e2e={e2e}>{" · "}<NumberPop value={n} /></span>;
+    return <span className={cn("kit-count tabular-nums", open, className)} data-voice="kicker" data-e2e={e2e}>{"\u00a0· "}<NumberPop value={n} /></span>;
   }
   return (
     <>

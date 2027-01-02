@@ -1,6 +1,6 @@
 /* ============================================================================
    EMBER THEME: warm near-black rooms, cream text, one saffron accent that is
-   spent only on attention (P0 and P1 edges, the New mark, the primary button).
+   spent only on attention (the P1 edge, the New mark, the primary button).
    Flat on purpose: it takes no part in the glass panels of `surfaces.css`.
    Opt in like the other themes (`?theme=ember`, the header switch or the
    settings page; see `@ui/theme/dashboard-theme`). Radii 4 / 6 / 8 / 12 on the

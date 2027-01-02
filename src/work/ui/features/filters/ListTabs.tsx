@@ -69,7 +69,7 @@ function Tab({
     );
 }
 
-/** All, Active, Monitoring, Snoozed and History above a project's list: each one a filter in the address. */
+/** All, Active, Waiting, Snoozed and History above a project's list: each one a filter in the address. */
 export function ListTabs({
     project,
     search,

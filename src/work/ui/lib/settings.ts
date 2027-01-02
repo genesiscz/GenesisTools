@@ -173,7 +173,7 @@ const settingsShape = {
         z.object({ tree: z.optional(z.array(columnSchema)), list: z.optional(z.array(columnSchema)) }),
         {}
     ),
-    /** The tabs All, Active, Monitoring, Snoozed and History above a project's list. */
+    /** The tabs All, Active, Waiting, Snoozed and History above a project's list. */
     listTabs: z.catch(z.enum(["on", "off"]), "on"),
     /** A severity in a group head or a board lane: "P1 High", or plain "High". */
     severityWording: z.catch(z.enum(SEVERITY_WORDINGS), "priority"),
@@ -405,7 +405,7 @@ export const WORK_SETTING_DETAILS: Record<keyof WebSettings, string> = {
     columns: "Every grid column with its order, whether it shows, and its width.",
     viewColumns:
         "The tree and the list can each keep their own columns; a view without its own set uses the shared one.",
-    listTabs: "The tabs All, Active, Monitoring, Snoozed and History above a project's list.",
+    listTabs: "The tabs All, Active, Waiting, Snoozed and History above a project's list.",
     severityWording: "A severity where the list or the board is split by it: with its priority code, or plain.",
     quickViews: "The built-in views listed first in the Views menu of the toolbar, in this order.",
     staleDays: "How many days an item may stay active, fixed or reopened before the grid marks it as stale.",

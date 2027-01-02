@@ -260,7 +260,7 @@ function GridEmpty({
             >
                 {snoozedWords(snoozedHidden, snoozedCut)}
                 <button type="button" className="work-link" onClick={() => onSearchChange({ snoozed: "show" })}>
-                    Show them
+                    {snoozedHidden === 1 && !snoozedCut ? "Show it" : "Show them"}
                 </button>
             </span>
         ) : null;
@@ -1745,7 +1745,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
                                                 className="work-link"
                                                 onClick={() => onSearchChange({ snoozed: "show" })}
                                             >
-                                                Show them
+                                                {snoozedHidden === 1 && !snoozedCut ? "Show it" : "Show them"}
                                             </button>
                                         </p>
                                     )}

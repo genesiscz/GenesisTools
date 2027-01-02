@@ -25,8 +25,8 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 4px;
-    width: 3px;
+    left: 5px;
+    width: 1px;
     border-radius: 2px;
     background: var(--reading-grip-line, var(--border));
 }
@@ -49,6 +49,8 @@
 .grip:hover::after,
 .active::after,
 .grip:focus-visible::after {
+    left: 4px;
+    width: 3px;
     background: var(--reading-grip-accent, var(--primary));
 }
 

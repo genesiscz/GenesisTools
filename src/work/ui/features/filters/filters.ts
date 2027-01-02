@@ -416,7 +416,7 @@ export interface ListTab {
 export const LIST_TABS: readonly ListTab[] = [
     { id: "all", name: "All", search: () => ({}), counted: false },
     { id: "active", name: "Active", search: () => ({ waiting: ["none"] }), counted: true },
-    { id: "monitoring", name: "Monitoring", search: () => ({ waiting: ["any"] }), counted: true },
+    { id: "monitoring", name: "Waiting", search: () => ({ waiting: ["any"] }), counted: true },
     { id: "snoozed", name: "Snoozed", search: () => ({ snoozed: "only" }), counted: true },
     { id: "history", name: "History", search: () => ({ closed: true, state: ["done", "dropped"] }), counted: false },
 ];

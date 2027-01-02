@@ -5,7 +5,7 @@
  * sets (`--grid-col-<id>`).
  */
 
-import { LabelChip, LabelIcon, useLabelsDoc, useSeverityColors } from "@app/work/ui/components/LabelChip";
+import { LabelChip, LabelIcon } from "@app/work/ui/components/LabelChip";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
 import { WorkerFaceView, WorkerName } from "@app/work/ui/components/WorkerName";
 import { type WorkerFace, workerText } from "@app/work/ui/components/worker-face";
@@ -21,7 +21,6 @@ import {
     updatedBucket,
 } from "@app/work/ui/features/grid/rows";
 import { StateControl } from "@app/work/ui/features/grid/StateControl";
-import { severityColorCss } from "@app/work/ui/lib/labels";
 import { GRID_COLUMNS, type ROW_FACTS } from "@app/work/ui/lib/settings";
 import type { TimeKind } from "@app/work/ui/lib/time-tone";
 import { severityFace, stateFace, toneClass, typeFace } from "@app/work/ui/lib/vocab";
@@ -224,70 +223,36 @@ function WorkerCell({ node }: { node: OutlineNode }) {
     );
 }
 
-const SEVERITY_BARS: Record<Severity, number> = { low: 1, medium: 2, high: 3, critical: 3 };
-
-/** Severity at the row's start: one to three bars, a filled square with ! for critical, dots when nobody judged it. */
-export function SeverityBars({ severity }: { severity: Severity | undefined }) {
+/** Severity at the row's start: the sign of its label, as on a card and in a chip; dots when nobody judged it. */
+export function SeverityMark({ severity }: { severity: Severity | undefined }) {
     const face = severityFace(severity);
     const label = face === undefined ? "No severity" : `Severity ${face.label.toLowerCase()}`;
-    const labels = useLabelsDoc();
-    const calm = useSeverityColors() === "calm";
-
-    if (severity === "critical") {
-        return (
-            <span
-                role="img"
-                aria-label={label}
-                title={label}
-                className={calm ? "work-tone-danger flex size-3.5" : "flex size-3.5"}
-                style={calm ? undefined : { color: severityColorCss(labels, severity) }}
-                data-severity={severity}
-            >
-                <svg viewBox="0 0 14 14" className="size-3.5" aria-hidden="true">
-                    <rect x="1" y="1" width="12" height="12" rx="3" fill="currentColor" />
-                    <path d="M7 3.5v4.2M7 10.2v.1" stroke="var(--background)" strokeWidth="1.8" strokeLinecap="round" />
-                </svg>
-            </span>
-        );
-    }
-
-    const filled = severity === undefined ? 0 : SEVERITY_BARS[severity];
 
     return (
         <span
             role="img"
             aria-label={label}
             title={label}
-            className="flex size-3.5 text-muted-foreground"
+            className="flex size-3.5 items-center justify-center text-muted-foreground"
             data-severity={severity ?? "none"}
         >
-            <svg viewBox="0 0 14 14" className="size-3.5" aria-hidden="true">
-                {[0, 1, 2].map((bar) =>
-                    severity === undefined ? (
+            {severity === undefined ? (
+                <svg viewBox="0 0 14 14" className="size-3.5" aria-hidden="true">
+                    {[0, 1, 2].map((dot) => (
                         <rect
-                            key={bar}
-                            x={1 + bar * 4.5}
+                            key={dot}
+                            x={1 + dot * 4.5}
                             y="6.5"
                             width="2.5"
                             height="1.5"
                             fill="currentColor"
                             opacity="0.5"
                         />
-                    ) : (
-                        <rect
-                            key={bar}
-                            x={1 + bar * 4.5}
-                            y={8 - bar * 3}
-                            width="3"
-                            height={5 + bar * 3}
-                            rx="0.5"
-                            fill="currentColor"
-                            className={bar < filled ? "text-foreground" : undefined}
-                            opacity={bar < filled ? 1 : 0.35}
-                        />
-                    )
-                )}
-            </svg>
+                    ))}
+                </svg>
+            ) : (
+                <LabelIcon kind="severity" value={severity} />
+            )}
         </span>
     );
 }

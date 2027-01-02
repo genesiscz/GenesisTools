@@ -27,7 +27,7 @@ import {
     isProjectNode,
     ProgressRing,
     rowCells,
-    SeverityBars,
+    SeverityMark,
     TypeGlyph,
 } from "@app/work/ui/features/grid/columns";
 import { useGridContext } from "@app/work/ui/features/grid/context";
@@ -564,7 +564,7 @@ export const ItemRow = memo(function ItemRow({
                 )}
             </span>
             <span role="cell" className={SEVERITY_SLOT}>
-                {!project && <SeverityBars severity={node.severity} />}
+                {!project && <SeverityMark severity={node.severity} />}
             </span>
             <span role="cell" className={REF_SLOT}>
                 {showRef && !project && <RefCell node={node} mode={mode} />}

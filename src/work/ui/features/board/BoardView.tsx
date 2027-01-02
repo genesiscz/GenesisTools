@@ -1015,7 +1015,7 @@ function LaneTail({
         <p className="m-0 px-1 py-2 text-[0.75rem] text-muted-foreground">
             {hidden === 1 ? "1 closed item is hidden." : `${hidden} closed items are hidden.`}{" "}
             <button type="button" className="work-link px-1 py-0" onClick={onShowClosed}>
-                Show them
+                {hidden === 1 ? "Show it" : "Show them"}
             </button>
         </p>
     );

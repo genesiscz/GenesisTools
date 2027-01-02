@@ -951,7 +951,7 @@ function SettingsGroups() {
                 <Setting
                     name="listTabs"
                     label="List tabs"
-                    detail="All, Active, Monitoring, Snoozed and History above a project's list, each one a filter in the address."
+                    detail="All, Active, Waiting, Snoozed and History above a project's list, each one a filter in the address."
                 >
                     <Choice
                         label="List tabs"
