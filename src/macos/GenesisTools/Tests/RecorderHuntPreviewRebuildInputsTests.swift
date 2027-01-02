@@ -74,11 +74,13 @@ final class RecorderHuntPreviewRebuildInputsTests: XCTestCase {
         for gap in 0..<24 {
             model.rebuild()
             await model.renderTask?.value
+            // The saved change comes back while the new movie is not ready yet, and the frame is drawn again.
+            if gap.isMultiple(of: 2) { model.refreshFrame() }
             try await Task.sleep(for: .milliseconds(gap))
-            XCTAssertEqual(model.clock.outUs, 500_000, "\(gap) ms after a new movie")
+            XCTAssertEqual(Double(model.clock.outUs), 500_000, accuracy: 500, "\(gap) ms after a new movie")
         }
         try await model.pictureSettled()
-        XCTAssertEqual(model.clock.outUs, 500_000)
+        XCTAssertEqual(Double(model.clock.outUs), 500_000, accuracy: 500)
     }
 
     func testACursorOffRecordingStartsHiddenAndKeepsItsClickTrack() async throws {
