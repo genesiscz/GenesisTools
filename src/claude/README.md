@@ -569,7 +569,9 @@ of the repository, a person's default) or `everywhere`. The hooks deliver an ord
 
 An agent gives an order with `--quote "<the user's exact words>"`, which must stand in a message that the user wrote in
 that session. Without it, with `--propose`, or when the words do not name other agents but the scope reaches them, the
-order is a proposal and reaches nobody until `confirm`, which needs a quote of the user's yes. The command prints the
+order is a proposal and reaches nobody until `confirm`, which needs a quote of the user's yes, written after the
+proposal got its current end. Words that are older than an order's current end, or than the day it ended, neither renew
+nor revive it: such a request is a proposal too, beside the order that is in force. The command prints the
 warning line ("⚠️ Notifying other agents: …") that the agent puts in its reply. How the hooks deliver them:
 `src/agents/README.md`, "Standing orders".
 

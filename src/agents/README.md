@@ -987,7 +987,8 @@ The note removes nothing, and it asks for no review and no push.
 ### The pull request opener
 
 When an agent's shell call creates a pull or merge request (`gh pr create`, `glab mr create`), the hook opens its URL
-with `open -g`: in the background, once per URL and session. It is **off** by default, and it works on macOS only.
+with `open -g`: in the background, once per URL and session. Only a create command that runs counts, not the same words
+in an argument or a heredoc. It is **off** by default, and it works on macOS only.
 
 ```bash
 tools agents hooks config set openPrs.enabled on --write
@@ -1036,9 +1037,14 @@ tools agents hooks install --write
 - **Pulled, never pushed.** No hook sends a message to a running agent. A session gets every order in force when it
   starts, resumes or was compacted, and a new one once at its next prompt. A subagent gets them when it starts (only
   where the harness has a `subagentStart` fact, today Claude Code). The session an order came from is not told again.
+  A session that holds an order also hears at its next prompt that its end changed, or that it is no longer in force.
 - **The user's own words are the proof.** An agent's `add --quote` is looked up in the messages the user wrote in that
   session (`src/utils/agents/orders/words.ts`), never in a tool result or a peer's message. Without a quote it is a
   proposal, which reaches nobody. An order for a project or for every session also needs words that name other agents.
+  Words without a readable time prove nothing.
+- **Old words change nothing.** To renew an order, or to give one again after it ended or ran out, the words must be
+  newer than that. Without such words an order in force stays as it is, and the new end waits beside it as a proposal.
+  A yes counts only when it is newer than the current terms of the proposal, and before the proposal runs out.
 - **Every order ends**, after 7 days when no end is given and after 90 at the latest.
 - `orders.detect` finds sentences such as "from now on", "never …" and "tell all agents" (1.4% of 2,861 prompts,
   2026-12-31). It stores nothing: the agent judges the sentence, and most are about the task at hand.

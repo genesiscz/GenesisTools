@@ -16,7 +16,8 @@ wakes idle ones, and a wrong reading of one sentence becomes an order for everyb
 2. **Delivery is a pull.** A session reads the orders that hold for it at its start, after a compaction and at its next
    prompt, and a subagent when it starts. Nothing is sent to a running agent, so no agent is woken or interrupted.
 3. **An agent proves the order with a quote.** The words must stand in a message that the user typed in that session,
-   read by the provider's transcript reader. Without them the order is a proposal and reaches nobody.
+   read by the provider's transcript reader. Without them the order is a proposal and reaches nobody. Words prove only
+   what came before them: they must be newer than the terms they confirm, renew or revive.
 4. **A wider scope needs wider words.** An order for a repository or for every session is a proposal, unless the quoted
    words name other agents. The user confirms it with a yes, which is quoted in the same way.
 5. **The user always sees it.** The command prints the line "⚠️ Notifying other agents: …" with who, until when and the
