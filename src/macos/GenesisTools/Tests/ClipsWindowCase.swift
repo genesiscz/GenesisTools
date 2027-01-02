@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import GenesisKit
 import XCTest
 @testable import GenesisToolsClips
 
@@ -86,5 +87,16 @@ class ClipsWindowCase: XCTestCase {
             isReady = ready()
         }
         XCTAssertTrue(isReady, "waited 5 s for \(what)")
+    }
+
+    /// Until the windows have drawn nothing for half a second. A fixed wait is too short on a loaded Mac, and then the
+    /// first drawing of a window counts as an answer to what the test does.
+    final func untilAtRest() async throws {
+        for _ in 0..<40 {
+            _ = RenderProbe.take()
+            try await Task.sleep(for: .milliseconds(500))
+            if RenderProbe.take().isEmpty { return }
+        }
+        XCTFail("the windows still draw after 20 s")
     }
 }
