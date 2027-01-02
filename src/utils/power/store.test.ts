@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { metrics, spoolDir } from "@genesiscz/utils/metrics";
+import { poolSession } from "@genesiscz/utils/pool/inside-job";
 import type { PowerSignalName } from "@genesiscz/utils/power/signals";
 import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
 import { Storage } from "@genesiscz/utils/storage";
@@ -305,7 +306,7 @@ describe("gate doors", () => {
 
     test("a work that throws is recorded as a failed check.run and the error reaches the caller", async () => {
         // Below a job of `tools pool`, which measures the whole command: the event says so.
-        env.testing.set("GT_POOL_JOB", "1.session");
+        env.testing.set("GT_POOL_JOB", `${process.pid}.${poolSession()}`);
         await expect(
             runGated(
                 {

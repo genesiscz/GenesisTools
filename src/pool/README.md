@@ -64,8 +64,8 @@ Set up:
 ## How it works
 
 **The door.** `install` writes a small `sh` file for `bun`, `ffmpeg`, `node`, `php`, `swift` and `xcodebuild` into
-`~/.genesis-tools/pool/bin`, and a block into `.zshenv`, `.zprofile`, `.zshrc`, `.bash_profile` and `.bashrc` (only the
-files that exist; `.zshenv` is made). The block puts that folder first on PATH when the shell belongs to an agent. The
+`~/.genesis-tools/pool/bin`, and a block into `.zshenv`, `.zprofile`, `.zshrc`, `.bash_profile`, `.bash_login`,
+`.profile` and `.bashrc` (only the files that exist; `.zshenv` is made). The block puts that folder first on PATH when the shell belongs to an agent. The
 shim looks at the command line. A light command starts at once. A heavy one asks the front for its turn, and then the
 shim becomes the command: exit code, signals, input and terminal are the command's own.
 

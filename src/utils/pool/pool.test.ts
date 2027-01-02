@@ -544,7 +544,7 @@ describe("work inside our own process", () => {
         const before = env.testing.snapshot();
         const turnOfCheck = (marker: string): unknown => {
             env.testing.set("GT_POOL_JOB", marker);
-            recordCheckRun({ gate: "test", outcome: "pass", durationMs: 1, trigger: marker, snapshot: null });
+            recordCheckRun({ gate: "run.test", outcome: "pass", durationMs: 1, trigger: marker, snapshot: null });
             metrics.flush();
             const events = readdirSync(spoolDir())
                 .flatMap((name) => readFileSync(join(spoolDir(), name), "utf8").split("\n"))
@@ -555,7 +555,7 @@ describe("work inside our own process", () => {
 
         try {
             asAgent("yield");
-            const gone = Bun.spawnSync(["/usr/bin/true"]).pid;
+            const gone = Bun.spawnSync(["/usr/bin/true"], { env: env.getProcessEnv() }).pid;
             expect(turnOfCheck(`${process.pid}.session-a`)).toBe(true);
             expect(turnOfCheck(`${gone}.session-a`)).toBeUndefined();
         } finally {

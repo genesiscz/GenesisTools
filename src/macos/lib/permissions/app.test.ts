@@ -1833,7 +1833,7 @@ describe("a GENESIS_TOOLS_HOME sandbox and the installed app", () => {
     it("names nobody as the holder when the process of the record is gone", async () => {
         const appHome = mkdtempSync(join(tmpdir(), "gt-app-line-gone-"));
         const lock = genesisToolsDirIn(appHome, "app", "build.lock");
-        const gone = Bun.spawnSync(["/usr/bin/true"]).pid;
+        const gone = Bun.spawnSync(["/usr/bin/true"], { env: env.getProcessEnv() }).pid;
 
         try {
             mkdirSync(dirname(lock), { recursive: true });

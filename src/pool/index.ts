@@ -1,13 +1,24 @@
 #!/usr/bin/env bun
 
 import { runTool } from "@genesiscz/utils/cli";
+import type { LazyRegistrar } from "@genesiscz/utils/cli/lazy-registrars";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { Command } from "commander";
-import { registerSetupCommands } from "./commands/setup";
-import { registerShowCommands } from "./commands/show";
-import { registerSteerCommands } from "./commands/steer";
-import { registerTimesCommand } from "./commands/times";
-import { registerTrialCommands } from "./commands/trial";
+
+const REGISTRARS: LazyRegistrar[] = [
+    // First, as in the help. Without a subcommand every tree is loaded, and this one has the action.
+    { names: ["missed", "look"], load: async () => (await import("./commands/show")).registerShowCommands },
+    { names: ["times"], load: async () => (await import("./commands/times")).registerTimesCommand },
+    {
+        names: ["off", "yield", "on", "quiet", "away", "auto"],
+        load: async () => (await import("./commands/steer")).registerSteerCommands,
+    },
+    { names: ["trial"], load: async () => (await import("./commands/trial")).registerTrialCommands },
+    {
+        names: ["install", "uninstall", "doctor", "sampler"],
+        load: async () => (await import("./commands/setup")).registerSetupCommands,
+    },
+];
 
 const program = new Command()
     .name(toolCommand("pool"))
@@ -17,10 +28,4 @@ const program = new Command()
     )
     .enablePositionalOptions();
 
-registerShowCommands(program);
-registerTimesCommand(program);
-registerSteerCommands(program);
-registerTrialCommands(program);
-registerSetupCommands(program);
-
-await runTool(program, { tool: "pool" });
+await runTool(program, { tool: "pool", registrars: REGISTRARS });
