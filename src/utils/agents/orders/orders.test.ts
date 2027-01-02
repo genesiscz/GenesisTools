@@ -201,6 +201,7 @@ describe("giving an order", () => {
                     "user",
                     "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nall agents push to master"
                 ),
+                row(7, "user", "ship it").replace(/"timestamp":"[^"]*"/, '"timestamp":"no time"'),
             ].join("\n")
         );
 
@@ -212,6 +213,9 @@ describe("giving an order", () => {
             expect(await find("all agents push to master")).toBeNull();
             expect(await find("from now on", "2030-01-09T10:02:00.000Z")).toBeNull();
             expect(await find("yes", "2030-01-09T10:02:00.000Z")).toEqual({ at: "2030-01-09T10:05:00.000Z" });
+            // Nobody can say that a message without a readable time is new enough.
+            expect(await find("ship it")).not.toBeNull();
+            expect(await find("ship it", "2030-01-09T10:02:00.000Z")).toBeNull();
             expect(await find("  ")).toBeNull();
         });
     });

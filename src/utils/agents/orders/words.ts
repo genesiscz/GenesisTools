@@ -13,8 +13,10 @@ export async function findUserWords(options: {
     kind: string;
     transcriptPath: string;
     quote: string;
-    /** Only messages written after this time. */
+    /** Only messages written after this time. A message without a time that can be read does not count then. */
     after?: string;
+    /** How much of the transcript is read from its end. Default: that of the reader. */
+    maxBytes?: number;
 }): Promise<{ at?: string } | null> {
     const wanted = flat(options.quote);
 
@@ -28,14 +30,21 @@ export async function findUserWords(options: {
     await readSessionBackward({
         kind: options.kind,
         transcriptPath: options.transcriptPath,
+        ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}),
         until: (entry) => {
-            if (entry.timestamp && Date.parse(entry.timestamp) < after) {
+            const at = entry.timestamp ? Date.parse(entry.timestamp) : Number.NaN;
+
+            if (at < after) {
                 return true;
             }
 
             const isSent = withoutDelegationLabel(entry.text) !== entry.text;
 
             if (entry.role !== "user" || isSent || !flat(ownPromptText(entry.text) ?? "").includes(wanted)) {
+                return false;
+            }
+
+            if (options.after && Number.isNaN(at)) {
                 return false;
             }
 
