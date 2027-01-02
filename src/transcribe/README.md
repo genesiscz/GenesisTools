@@ -78,7 +78,7 @@ How the text is read:
 | `--speakers <n>` | see below | The expected number of speakers |
 | `--no-clean`, `--raw` | cleanup on | Keep repetition loops in the transcript |
 | `--force-transcribe` | off | YouTube only: skip captions and transcribe the audio |
-| `--max-load <percent>` | no limit | Local models: work at most this share of the time and rest between pieces. For a long run in the background, for example 80 |
+| `--pace <percent>` | no limit | Local models: work at most this share of the time and rest between pieces. For a long run in the background, for example 80. `--max-load` is its older name |
 | `--threads <n>` | no limit | Local models: at most this many CPU threads |
 | `--price-only` | off | Price every provider; no download, no transcription |
 | `-v, --verbose` | off | Verbose logging |

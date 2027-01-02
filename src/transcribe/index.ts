@@ -33,7 +33,7 @@ import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { Storage } from "@genesiscz/utils/storage";
 import { createBoxTable, formatDotStatus } from "@genesiscz/utils/table";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import pc from "picocolors";
 
 const SUPPORTED_AUDIO_EXTENSIONS = new Set([
@@ -73,6 +73,8 @@ interface TranscribeFlags {
     speakers?: number;
     forceTranscribe?: boolean;
     priceOnly?: boolean;
+    pace?: number;
+    /** The older name of `pace`. */
     maxLoad?: number;
     threads?: number;
 }
@@ -389,10 +391,11 @@ const program = new Command()
         return Number.isInteger(n) && n > 0 ? n : undefined;
     })
     .option(
-        "--max-load <percent>",
+        "--pace <percent>",
         "Local models: work at most this share of the time and rest between pieces (1 to 100)",
         Number
     )
+    .addOption(new Option("--max-load <percent>", "the older name of --pace").argParser(Number).hideHelp())
     .option("--threads <n>", "Local models: at most this many CPU threads", Number)
     .addHelpText(
         "after",
@@ -401,7 +404,7 @@ const program = new Command()
     .action(
         async (file: string | undefined, opts: Omit<TranscribeFlags, "provider"> & { provider?: string | boolean }) => {
             try {
-                setLoadLimit({ maxLoad: opts.maxLoad, threads: opts.threads });
+                setLoadLimit({ maxLoad: opts.pace ?? opts.maxLoad, threads: opts.threads });
             } catch (error) {
                 out.error(pc.red(error instanceof Error ? error.message : String(error)));
                 process.exitCode = 1;

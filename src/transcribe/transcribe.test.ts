@@ -160,10 +160,14 @@ describe("speaker-aware rendering", () => {
 });
 
 describe("transcribe without a file", () => {
-    it("checks the load limits before the wizard starts", async () => {
-        const result = await execTool(["transcribe", "--max-load", "0"], { timeout: 20_000 });
+    it.each(["--pace", "--max-load"])(
+        "checks %s before the wizard starts",
+        async (flag) => {
+            const result = await execTool(["transcribe", flag, "0"], { timeout: 20_000 });
 
-        expect(result.exitCode).toBe(1);
-        expect(result.stderr).toContain("from 1 to 100");
-    }, 30_000);
+            expect(result.exitCode).toBe(1);
+            expect(result.stderr).toContain("from 1 to 100");
+        },
+        30_000
+    );
 });

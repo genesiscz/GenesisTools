@@ -15,7 +15,7 @@ let limit: LoadLimit = {};
 
 export function setLoadLimit(next: LoadLimit): void {
     if (next.maxLoad !== undefined && !(next.maxLoad >= 1 && next.maxLoad <= 100)) {
-        throw new RangeError(`The load limit is a percentage from 1 to 100, not ${next.maxLoad}`);
+        throw new RangeError(`The pace is a percentage from 1 to 100, not ${next.maxLoad}`);
     }
 
     if (next.threads !== undefined && !(Number.isInteger(next.threads) && next.threads >= 1)) {
