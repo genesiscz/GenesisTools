@@ -1,11 +1,12 @@
 import { readSessionBackward } from "@genesiscz/utils/agent-sessions/session-backward";
-import { ownPromptText } from "@genesiscz/utils/ai/transcripts/prompt-parts";
+import { ownPromptText, withoutDelegationLabel } from "@genesiscz/utils/ai/transcripts/prompt-parts";
 
 const flat = (text: string): string => text.toLowerCase().replace(/\s+/g, " ").trim();
 
 /**
  * Finds words of the user in their own messages of a session, newest first: the proof that an order, or a yes to one,
- * is theirs. A tool result, a peer's message or a compaction summary that holds the same words does not count.
+ * is theirs. A tool result, a peer's message or a compaction summary that holds the same words does not count, and neither
+ * does a message that an agent sent through the tools of T3 Code: its label says that the user did not type it.
  */
 export async function findUserWords(options: {
     /** The harness of the session. */
@@ -32,7 +33,9 @@ export async function findUserWords(options: {
                 return true;
             }
 
-            if (entry.role !== "user" || !flat(ownPromptText(entry.text) ?? "").includes(wanted)) {
+            const isSent = withoutDelegationLabel(entry.text) !== entry.text;
+
+            if (entry.role !== "user" || isSent || !flat(ownPromptText(entry.text) ?? "").includes(wanted)) {
                 return false;
             }
 
