@@ -122,7 +122,7 @@ export function telegramIntegration(deps: Partial<TelegramDeps> = {}): Integrati
             cursor: z.strictObject({ row: z.number().int().nonnegative(), mark: z.string().optional() }),
             ai: {
                 by: "account",
-                does: "reads the chats that you named, writes a title for each task in words of its own",
+                does: "reads the chats that you named and writes a title for each task in words of its own",
                 task: PRIVATE_CHAT_TASK,
             },
             idsOf: async (ask) => chatIds(await opened(), ask),
