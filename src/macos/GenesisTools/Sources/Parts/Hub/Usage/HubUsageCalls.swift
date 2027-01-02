@@ -35,7 +35,7 @@ struct UsageCallsSection: View {
                     .font(.system(size: 11.5)).foregroundColor(ReviewPalette.dim)
                 AiRunsLog(usage: usage, openItem: openItem)
             } else {
-                AiRunsFigures(totals: summary.totals, windowLabel: data.window.label,
+                AiRunsFigures(totals: summary.totals, windowLabel: UsageRange.heading(windowLabel: data.window.label),
                               outcomeFiltered: usage.runs.filter.outcome != nil)
                 AiRunsChartBlock(usage: usage, data: data, chart: summary.chart)
                 AiRunsRanks(usage: usage, summary: summary)

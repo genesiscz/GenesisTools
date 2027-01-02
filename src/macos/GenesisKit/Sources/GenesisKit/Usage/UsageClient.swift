@@ -14,6 +14,20 @@ public enum UsageRange: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
+    /// The heading over the figures of a window that a tool names "since 30d"; another name stays as it is.
+    public static func heading(windowLabel: String) -> String {
+        let since = "since "
+        guard windowLabel.hasPrefix(since), let range = UsageRange(rawValue: String(windowLabel.dropFirst(since.count))) else {
+            return windowLabel
+        }
+        switch range {
+        case .sixHours: return "Last 6 hours"
+        case .day: return "Last 24 hours"
+        case .week: return "Last 7 days"
+        case .month: return "Last 30 days"
+        }
+    }
+
     public var seconds: TimeInterval {
         switch self {
         case .sixHours: return 6 * 3600
