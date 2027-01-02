@@ -84,6 +84,17 @@ function transcript() {
     return { text: LINES.join(" "), language: "en", duration: SECONDS, segments };
 }
 
+/** The same words as the service answers them for a clip. */
+export const spokenLines = () =>
+    transcript().segments.map(({ start, end, text, words }, index) => ({
+        n: index + 1,
+        fromSec: start,
+        toSec: end,
+        text,
+        fixed: false,
+        words: words.map((word) => ({ fromSec: word.start, toSec: word.end, text: word.word })),
+    }));
+
 async function run(command: string[]): Promise<void> {
     const { code, text } = await capture(command);
 

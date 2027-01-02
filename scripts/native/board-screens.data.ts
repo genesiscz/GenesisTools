@@ -5,7 +5,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
-import { drawing, drawn, methodsOf, writePages } from "./clips-screens.pages";
+import { type Art, artIn, drawn, methodsOf, writePages } from "./clips-screens.pages";
+import { spokenLines } from "./screens-movie";
 
 const SRC = resolve(import.meta.dir, "..", "..", "src");
 const WINDOW = join(SRC, "clips/lib/service/__fixtures__/window.json");
@@ -71,7 +72,18 @@ function withTakes(got: Bag, art: (index: number) => string): Bag {
     return { ...got, needs: needs.map((need, index) => (index === first ? { ...need, takes } : need)) };
 }
 
-function pageSets(art: (index: number) => string): Record<string, Bag> {
+/** The finished video with its movie: the card of its clip says where that is. */
+function finishedVideo(pages: string, card: Bag, movie: string): Bag {
+    const { methods } = read(join(pages, "videos-finished.json"));
+    const own = Object.fromEntries(
+        Object.entries(bag(methods)).map(([method, answer]) => [method, bag(answer).result])
+    );
+    const plan = bag(bag(own["compilation.get"]).compilation);
+    const clip = { ...card, clipId: plan.clipId, cover: null, preview: movie, previewIsNow: true };
+    return { ...own, "clip.list": { clips: [clip] } };
+}
+
+function pageSets(art: Art): Record<string, Bag> {
     const recording = answers("recording", "moments", "watch", "job");
     const compilation = answers("compilation", "video-post", "audience");
     const video = bag(compilation["compilation.get"]);
@@ -142,7 +154,7 @@ function pageSets(art: (index: number) => string): Record<string, Bag> {
             },
         },
         music: { ...compilation, "compilation.get": withMusic },
-        words: answers("words", "audience"),
+        words: { ...answers("words", "audience"), "clip.words": { lines: spokenLines() } },
         settings: answers("settings", "job", "watch"),
         "disk-on": {
             ...answers("settings", "job", "watch"),
@@ -242,21 +254,20 @@ function voiceStates(): Record<string, Bag> {
 }
 
 /** Writes the answers and the fixtures into `folder` and returns the file of each by its name. */
-export function writeBoardData(folder: string): Map<string, string> {
+export function writeBoardData(folder: string, movie: string): Map<string, string> {
     const pages = join(folder, "pages");
     writePages(pages);
-    const art = (index: number) => {
-        const file = join(pages, "art", `${index % 24}.svg`);
-        writeFileSync(file, drawing(index % 24));
-        return file;
-    };
+    const art = artIn(pages);
     const files = new Map<string, string>(
         ["videos", "videos-square", "videos-finished", "browse-start", "browse-found", "browse-channel"]
             .concat(["browse-take", "browse-paste", "accounts", "words"])
             .map((name) => [name, join(pages, `${name}.json`)])
     );
 
-    for (const [name, set] of Object.entries(pageSets(art))) {
+    const sets = pageSets(art);
+    const [card = {}] = rows(bag(sets["cards-danger"]["clip.list"]).clips);
+
+    for (const [name, set] of Object.entries({ ...sets, "videos-finished": finishedVideo(pages, card, movie) })) {
         const file = join(pages, `board-${name}.json`);
         put(file, { methods: Object.fromEntries(Object.entries(set).map(([method, result]) => [method, { result }])) });
         files.set(name, file);

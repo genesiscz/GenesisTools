@@ -172,7 +172,15 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "The filter and the order of the list of moments.",
         page("Recording/MomentList"),
         paged("recording", "--recording", RECORDING, ...movie),
-        { marks: [{ names: ["Top and good", "Best first"], label: "New: levels, filter and order", kind: "new" }] }
+        {
+            marks: [
+                {
+                    names: ["Top and good", "Best first", "By time"],
+                    label: "New: levels, filter and order",
+                    kind: "new",
+                },
+            ],
+        }
     ),
     step(
         "moments",
@@ -259,6 +267,7 @@ export const BOARD_STEPS: readonly BoardStep[] = [
                     names: ["7 of 63 caption words*", "Hear it again"],
                     label: "New: held back caption words",
                     kind: "new",
+                    foot: 7,
                 },
             ],
         }
@@ -372,7 +381,7 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "The menu Music and the sentence under the bar.",
         page("Compilation/WholeBar"),
         widePaged("music", "--place", "videos", "--face", "open:best-of-the-week"),
-        { twice: true, marks: [{ names: ["Music: *"], label: "New: music of the full video", kind: "new" }] }
+        { twice: true, marks: [{ names: ["Music: *"], label: "New: music", kind: "new" }] }
     ),
 
     step(
@@ -382,7 +391,7 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "The choice under each account.",
         page("PostingPage"),
         paged("accounts", "--place", "posting", "--face", "accounts"),
-        { marks: [{ names: ["Who watches there:*"], label: "New: who watches", kind: "new" }] }
+        { marks: [{ names: ["Who watches there:*"], label: "New: who watches", kind: "new", isEach: true }] }
     ),
 
     step(
@@ -418,7 +427,7 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "Each sentence with its source and picture; Claude can take a second look or write it again.",
         page("StudioPage"),
         paged("studio", "--video", "venuse", "--choose", "s3", "--at", "11", ...movie),
-        { marks: [{ names: ["A second look", "Write it again"], label: "New: Claude looks and writes", kind: "new" }] }
+        { marks: [{ names: ["Write it again"], label: "New: Claude writes", kind: "new" }] }
     ),
     step(
         "studio-writes",
@@ -497,7 +506,7 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "What would go, before the switch is on.",
         page("WhoSettings"),
         paged("settings", "--sheet", "settings-disk"),
-        { marks: [{ names: ["Remove old movies"], label: "New: removes old movies", kind: "new" }] }
+        { marks: [{ names: ["Remove old movies"], label: "New: removes old movies", kind: "new", foot: 9 }] }
     ),
     step(
         "disk",
@@ -506,7 +515,7 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         "Old movies go by themselves.",
         page("WhoSettings"),
         paged("disk-on", "--sheet", "settings-disk"),
-        { marks: [{ names: ["Remove old movies"], label: "New: the switch is on", kind: "new" }] }
+        { marks: [{ names: ["Remove old movies"], label: "New: the switch is on", kind: "new", foot: 9 }] }
     ),
 
     step(
@@ -589,9 +598,9 @@ export const BOARD_STEPS: readonly BoardStep[] = [
         {
             marks: [
                 {
-                    names: ["Learn a voice with ZONOS3-Small", "The recording is sent to zyphra.com*"],
-                    label: "New: ZONOS3-Small as a service",
-                    kind: "new",
+                    names: ["Learn a voice with ElevenLabs", "The recording is sent to zyphra.com*"],
+                    label: "Changed: a second service, ZONOS3-Small",
+                    kind: "changed",
                 },
             ],
         }

@@ -9,6 +9,10 @@ export interface MarkSpec {
     names: string[];
     label: string;
     kind: MarkKind;
+    /** One mark for each control that fits, not one around all of them. */
+    isEach?: boolean;
+    /** More points under the control, when its words reach further down than its frame. */
+    foot?: number;
 }
 
 export interface Mark {
@@ -47,7 +51,7 @@ function framesOf(tree: NamedTree, name: string): Frame[] {
     return found.flatMap((node) => (node.frame && node.frame.w > 0 && node.frame.h > 0 ? [node.frame] : []));
 }
 
-/** One mark for each spec, in pixels of the picture. Throws when a name is not in the window. */
+/** The marks of the specs, in pixels of the picture. Throws when a name is not in the window. */
 export function marksFrom(
     tree: NamedTree,
     specs: readonly MarkSpec[],
@@ -55,7 +59,7 @@ export function marksFrom(
 ): Mark[] {
     const scale = picture.width / tree.window.width;
 
-    return specs.map((spec) => {
+    return specs.flatMap((spec) => {
         const missing: string[] = [];
         const frames = spec.names.flatMap((name) => {
             const found = framesOf(tree, name);
@@ -71,12 +75,16 @@ export function marksFrom(
             throw new Error(`no control with the name ${missing.join(", ")} (mark "${spec.label}")`);
         }
 
+        return (spec.isEach ? frames.map((frame) => [frame]) : [frames]).map((group) => around(group, spec));
+    });
+
+    function around(frames: readonly Frame[], spec: MarkSpec): Mark {
         const left = Math.max(0, Math.round((Math.min(...frames.map((f) => f.x)) - MARGIN) * scale));
         const top = Math.max(0, Math.round((Math.min(...frames.map((f) => f.y)) - MARGIN) * scale));
         const right = Math.min(picture.width, Math.round((Math.max(...frames.map((f) => f.x + f.w)) + MARGIN) * scale));
         const bottom = Math.min(
             picture.height,
-            Math.round((Math.max(...frames.map((f) => f.y + f.h)) + MARGIN) * scale)
+            Math.round((Math.max(...frames.map((f) => f.y + f.h)) + MARGIN + (spec.foot ?? 0)) * scale)
         );
 
         if (right <= left || bottom <= top) {
@@ -84,5 +92,5 @@ export function marksFrom(
         }
 
         return { x: left, y: top, w: right - left, h: bottom - top, label: spec.label, kind: spec.kind };
-    });
+    }
 }

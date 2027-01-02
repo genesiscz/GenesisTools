@@ -193,7 +193,7 @@ async function main(): Promise<number> {
             const movie = await writeMovie(join(inputs, "movie"));
             const poster = join(inputs, "poster.png");
             await capture(["ffmpeg", "-v", "error", "-y", "-ss", "14.3", "-i", movie, "-frames:v", "1", poster]);
-            const data: Data = { files: writeBoardData(inputs), movie, poster };
+            const data: Data = { files: writeBoardData(inputs, movie), movie, poster };
             out.println(`invented data of ${REPO} in ${inputs}`);
 
             return {
