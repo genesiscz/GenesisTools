@@ -1159,6 +1159,10 @@ IconButton(
 
 `GenesisKitBase/Controls/`: a field that completes from `items`, `lazyItems` (read once) or `search` (per typed text, debounced), with the keyboard (Down, Up, Return, Tab, Escape), loading, no match and a failed read with Retry, drawn through `KitLook`; the folder field completes paths (`~`, `/`, hidden folders after a dot) and says when macOS keeps a folder from the app. The list floats over the page by default (`presentation: .floating`, a never-key child window of the field's window that follows the field and closes when the window stops being key, so nothing in the page moves); `presentation: .inPage` draws it in the page and pushes the content below down.
 
+#### `FieldUndo`
+
+`GenesisKitBase/Controls/FieldUndo.swift`: `FieldUndo.install()` at the start of an app makes Undo and Redo in a text field reach its value. A `TextField` of SwiftUI shows the words that ⌘Z brought back and keeps the newer ones in its binding until the next key (macOS 27.2), so the button beside it acts on words that nobody sees. GenesisTools installs it for every window; a field needs nothing of its own.
+
 #### `KitNumberField`
 
 `GenesisKitBase/Controls/KitNumberField.swift`: a whole number with its unit in one control ("− 48 hours +", "± 15 min"), drawn through `KitLook`. The number is a text field: Return or a click elsewhere commits, Escape puts the value back, a typed value outside the range lands on the nearest limit. Minus and plus step at the press and keep stepping while held (ten steps with Shift); Up and Down do the same. The binding gets one write for each gesture, never one for each step, and the control keeps one width for every value of its range. In a settings row use `NativeSettingsNumberPicker`, which draws it.
