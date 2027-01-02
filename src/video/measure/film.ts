@@ -8,7 +8,7 @@ import { DETECTORS } from "@genesiscz/utils/video/measure/detectors";
 import type { QuantityId } from "@genesiscz/utils/video/measure/quantity";
 import type { Reading } from "@genesiscz/utils/video/measure/reading";
 import type { ReadingsFile } from "@genesiscz/utils/video/measure/run";
-import { type ReadingRow, rowOf, sayValue } from "@genesiscz/utils/video/measure/say";
+import { nameOf, type ReadingRow, rowOf, sayValue } from "@genesiscz/utils/video/measure/say";
 import { scienceOf } from "@genesiscz/utils/video/measure/science";
 
 type MarkDraft = DrawingDraft["marks"][number];
@@ -200,7 +200,7 @@ function liveOf({ readings, evidence }: FilmInput): Live[] {
             }
 
             const channel = evidence.channel(shape.channel, of);
-            const title = DETECTORS.find(({ id }) => id === detector.id)?.title ?? quantity;
+            const title = nameOf({ detector, quantity });
             return "missing" in channel ? [] : [{ title, quantity, channel, usual: outcome.value }];
         })
         .slice(0, 2);
