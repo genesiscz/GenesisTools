@@ -799,6 +799,32 @@ extension WorkSource {
     }
 }
 
+/// What the store's files hold at one moment. A reader that opens and closes the database creates an empty WAL and
+/// removes it again, which is an event for the file but no change of the store: the Work screen took its own read for
+/// one, so it read every item of the project again each 3 s for as long as it was open (2026-12-31).
+struct WorkStoreStamp: Equatable {
+    private struct File: Equatable {
+        let inode: UInt64, size: Int64, seconds: Int, nanoseconds: Int
+
+        init?(_ path: String) {
+            var info = stat()
+            guard stat(path, &info) == 0, info.st_size > 0 else { return nil }
+            inode = UInt64(info.st_ino)
+            size = Int64(info.st_size)
+            seconds = info.st_mtimespec.tv_sec
+            nanoseconds = info.st_mtimespec.tv_nsec
+        }
+    }
+
+    private let store: File?, wal: File?, config: File?
+
+    init(walPath: String, configPath: String) {
+        store = File(walPath.hasSuffix("-wal") ? String(walPath.dropLast(4)) : walPath)
+        wal = File(walPath)
+        config = File(configPath)
+    }
+}
+
 /// The `work` area through the generated client. Each answer is an `ActionOutcome` around the method's reply; it is
 /// encoded once and read into the screen's own small models, so the views never name the generated types.
 @MainActor
@@ -1310,6 +1336,7 @@ public final class LiveWorkSource: WorkSource {
         let wal = DirectoryWatcher.normalizedEventPath(walPath)
         let directory = (wal as NSString).deletingLastPathComponent
         let config = (directory as NSString).appendingPathComponent("config.json")
+        var seen = WorkStoreStamp(walPath: wal, configPath: config)
         return AsyncStream { continuation in
             // A write through the service sends `work.changed`; a write of the CLI or the MCP tools only touches the
             // store's WAL file, which every write changes (a write after a checkpoint creates it again).
@@ -1323,7 +1350,12 @@ public final class LiveWorkSource: WorkSource {
                 if !Task.isCancelled { continuation.yield(.serviceDisconnected) }
             }
             let watcher = DirectoryWatcher(paths: [directory], latency: 0.3,
-                                           accepts: { $0 == wal || $0 == config }) { _ in continuation.yield(.localChange) }
+                                           accepts: { $0 == wal || $0 == config }) { _ in
+                let now = WorkStoreStamp(walPath: wal, configPath: config)
+                guard now != seen else { return }
+                seen = now
+                continuation.yield(.localChange)
+            }
             continuation.onTermination = { _ in
                 events.cancel()
                 watcher.stop()

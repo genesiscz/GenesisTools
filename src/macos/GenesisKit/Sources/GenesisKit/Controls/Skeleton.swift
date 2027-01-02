@@ -263,7 +263,7 @@ struct ShimmerSweep: NSViewRepresentable {
 
     func updateNSView(_ view: SweepView, context: Context) {}
 
-    final class SweepView: NSView {
+    final class SweepView: LoopingLayerView {
         private let band = CAGradientLayer()
         private var sweptSize = CGSize(width: -1, height: -1)
         private static let key = "genesis.shimmer"
@@ -288,11 +288,7 @@ struct ShimmerSweep: NSViewRepresentable {
             restart(force: false)
         }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // A layer drops its animations when its view leaves the window.
-            restart(force: true)
-        }
+        override func restartLoop() { restart(force: true) }
 
         private func restart(force: Bool) {
             let width = bounds.width
@@ -306,7 +302,7 @@ struct ShimmerSweep: NSViewRepresentable {
             band.bounds = CGRect(x: 0, y: 0, width: bandWidth, height: bounds.height)
             band.position = CGPoint(x: -width * 0.5, y: 0)
             CATransaction.commit()
-            guard window != nil, width > 0 else { return }
+            guard seen, width > 0 else { return }
             let sweep = CABasicAnimation(keyPath: "position.x")
             sweep.fromValue = -width * 0.5
             sweep.toValue = width

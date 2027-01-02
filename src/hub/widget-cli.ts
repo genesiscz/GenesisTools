@@ -241,11 +241,20 @@ widget
                     : () => {};
                 const selections = new Set<(key: string, decision?: { id: string; token: string }) => void>();
                 let pendingSelection: { key: string; decision?: { id: string; token: string } } | undefined;
+                const attention = new Set<(away: boolean) => void>();
+                let away = false;
                 let reuseSessions = false;
                 let sentSessions: Awaited<ReturnType<typeof widgetSnapshot>>["sessions"] | undefined;
                 const lines = new StdinLines((line) => {
                     if (line.trim() === '{"reuseSessions":true}') {
                         reuseSessions = true;
+                        return;
+                    }
+                    if (line.trim() === '{"away":true}' || line.trim() === '{"away":false}') {
+                        away = line.includes("true");
+                        for (const listener of attention) {
+                            listener(away);
+                        }
                         return;
                     }
                     const key = widgetSelectionLine(line);
@@ -302,6 +311,11 @@ widget
                                 listener(pending.key, pending.decision);
                             }
                             return () => selections.delete(listener);
+                        },
+                        attention: (listener) => {
+                            attention.add(listener);
+                            listener(away);
+                            return () => attention.delete(listener);
                         },
                     });
                 } finally {

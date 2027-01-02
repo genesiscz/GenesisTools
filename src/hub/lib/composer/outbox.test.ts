@@ -3,7 +3,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as files from "node:fs/promises";
-import { mkdir, mkdtemp, readdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DeliveryUnknownError } from "@app/question/lib/decisions/deliver";
@@ -20,12 +20,15 @@ import {
 } from "@app/question/lib/decisions/store";
 import { verifyUncertainDeliveries } from "@app/question/lib/decisions/verify-delivery";
 import { buildInbox } from "@app/question/lib/inbox/build";
+import { appendEntry } from "@app/question/lib/log-store";
 import { sendInboxMessage } from "@app/question/lib/message";
 import { postAskForm } from "@app/question/lib/pending/ask";
 import { MAX_ANSWER_IMAGE_BYTES } from "@app/question/lib/pending/form";
 import { getForm, listFormsSnapshot, openPendingStore } from "@app/question/lib/pending/store";
 import { MAX_MEDIA_CONTEXT_CHARS } from "@app/question/lib/pending/types";
-import { openReadModel, readQuestionSnapshot } from "@app/question/lib/read-model";
+import { markEntriesRead, openReadModel, queryEntries, readQuestionSnapshot } from "@app/question/lib/read-model";
+import type { QaEntry } from "@app/question/lib/types";
+import { INBOX_STALE_MS } from "@app/question/lib/waiting/set";
 import * as queueModule from "@genesiscz/utils/agent-sessions/message-queue";
 import {
     acknowledgeSessionMessage,
@@ -60,6 +63,7 @@ import {
 } from "../widget/card-images";
 import { readWidgetMessageBody, readWidgetReceiptContext } from "../widget/context";
 import { createWidgetHandoff } from "../widget/handoff";
+import { rememberedWidgetSources } from "../widget/remembered-sources";
 import { oneShotWidgetSources, readWidgetRosterCache, writeWidgetRosterCache } from "../widget/roster-cache";
 import { unplacedScopes, WidgetRosterReads, widgetRosterChange } from "../widget/roster-index";
 import { newestPaths, rosterRowPages, updateRosterPaths } from "../widget/roster-pages";
@@ -1401,6 +1405,48 @@ describe("widget source and delivery contracts", () => {
         );
         expect(readWidgetChanges({ target, path: file }).files).toEqual([
             { path: "/fixture/a.ts", at: "2026-01-01T12:00:00Z", source: "write" },
+        ]);
+    });
+
+    test("a change ledger of any size lists its newest files instead of failing in every snapshot", async () => {
+        const directory = await root();
+        const file = join(directory, "changes.jsonl");
+        const row = (index: number) =>
+            SafeJSON.stringify({
+                session: target.sessionId,
+                path: `/fixture/${index}.ts`,
+                ts: new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString(),
+                source: "edit",
+                cwd: "x".repeat(1000),
+            });
+        const count = 17_000;
+        await writeFile(file, Array.from({ length: count }, (_, index) => row(index)).join("\n"));
+        const { available, files } = readWidgetChanges({ target, path: file });
+        expect(available).toBe(true);
+        expect(files).toHaveLength(100);
+        expect(files[0].path).toBe(`/fixture/${count - 1}.ts`);
+        expect(files[99].path).toBe(`/fixture/${count - 100}.ts`);
+    });
+
+    test("one file changed thousands of times does not hide the files changed before it", async () => {
+        const directory = await root();
+        const file = join(directory, "changes.jsonl");
+        const row = (path: string, index: number) =>
+            SafeJSON.stringify({
+                session: target.sessionId,
+                path,
+                ts: new Date(Date.UTC(2026, 0, 1) + index * 1000).toISOString(),
+                source: "edit",
+                cwd: "x".repeat(1000),
+            });
+        const older = ["/fixture/one.ts", "/fixture/two.ts"].map((path, index) => row(path, index));
+        const busy = Array.from({ length: 3000 }, (_, index) => row("/fixture/busy.ts", index + 2));
+        await writeFile(file, [...older, ...busy].join("\n"));
+
+        expect(readWidgetChanges({ target, path: file }).files.map((entry) => entry.path)).toEqual([
+            "/fixture/busy.ts",
+            "/fixture/two.ts",
+            "/fixture/one.ts",
         ]);
     });
 
@@ -4119,6 +4165,85 @@ describe("widget inbox notifications", () => {
         expect(snapshot.notifications?.needsAnswer).toBe(2);
     });
 
+    test("a session stops working when its turn ends, not two minutes later, and works on while an agent of it runs", async () => {
+        const now = Date.now();
+        const directory = await root();
+        const filePath = join(directory, "lead.jsonl");
+        const line = (type: "user" | "assistant", message: object) =>
+            `${SafeJSON.stringify({ type, uuid: crypto.randomUUID(), timestamp: new Date(now - 5000).toISOString(), message })}\n`;
+        const prompt = line("user", { role: "user", content: "Build it" });
+        const call = line("assistant", {
+            role: "assistant",
+            stop_reason: "tool_use",
+            content: [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "make" } }],
+        });
+        const reply = line("assistant", {
+            role: "assistant",
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: "Done." }],
+        });
+        const child: AgentNode = {
+            id: "a1",
+            harness: "claude",
+            kind: "background",
+            name: null,
+            description: "Checks",
+            agentType: null,
+            model: null,
+            account: null,
+            status: "running",
+            startedAt: null,
+            lastAt: new Date(now).toISOString(),
+            toolCalls: 1,
+            unreadMail: 0,
+            team: null,
+            backendType: null,
+            filePath: null,
+            spawnPrompt: null,
+            spawnPromptPreview: null,
+            toolUseId: null,
+            spawnDepth: 1,
+            children: [],
+        };
+        const statusWith = async (transcript: string, children: AgentNode[]) => {
+            writeFileSync(filePath, transcript);
+            const sources: WidgetSources = {
+                sessions: async () => [],
+                decisions: () => [],
+                forms: () => [],
+                answers: () => [],
+                turnEnded: realWidgetSources.turnEnded,
+                agents: async () => ({
+                    generatedAt: "",
+                    orphans: [],
+                    parents: [
+                        {
+                            sessionId: "turn-fixture",
+                            provider: "claude",
+                            title: "Lead",
+                            project: "Fixture",
+                            cwd: "/fixture",
+                            filePath,
+                            model: null,
+                            account: null,
+                            startedAt: null,
+                            lastAt: new Date(now).toISOString(),
+                            live: true,
+                            children,
+                        },
+                    ],
+                }),
+                inboxData: () => ({ answers: [], complete: true, truncated: false }),
+            };
+            const { sessions } = await widgetSnapshot({ root: directory, sources, now });
+            return sessions.find((session) => session.target.sessionId === "turn-fixture")?.status;
+        };
+
+        expect(await statusWith(prompt + call, [])).toBe("working");
+        expect(await statusWith(prompt + reply, [])).toBe("recent");
+        expect(await statusWith(prompt + reply, [child])).toBe("working");
+    });
+
     test("pending forms past the cards' read limit still count, and the inbox says it is cut", async () => {
         const directory = await root();
         await env.testing.withOverrides(
@@ -5183,21 +5308,161 @@ test("incoming answer, Decision and pending-form writes wake the Widget without 
             // The process opens qa.db, so the watch must never open and close its lock-bearing files: they are ignored
             // at the OS level, and a write is read from the -wal file.
             expect(subscriptions[0].ignorePatterns).toEqual(expect.arrayContaining([...SQLITE_LOCK_FILE_IGNORE_GLOBS]));
-            for (const file of [join(answerLog, "2026-01-01.jsonl"), decisions, `${database}-wal`]) {
+            const wal = `${database}-wal`;
+            for (const file of [join(answerLog, "2026-01-01.jsonl"), decisions, wal]) {
+                if (file === wal) {
+                    await writeFile(wal, "a commit");
+                }
                 const before = emitted;
                 await subscriptions[0].notify(file);
                 expect(emitted).toBeGreaterThan(before);
             }
             const before = emitted;
+            // The commit is read by now. A process that opens the store and closes it again only makes and removes an
+            // empty WAL: seven snapshots a minute came from that, with a store nobody wrote to all day (2026-12-30).
+            await subscriptions[0].notify(wal);
+            await writeFile(wal, "");
+            await writeFile(database, "the commit, moved into the store by a checkpoint");
+            await subscriptions[0].notify(wal);
+            expect(emitted).toBe(before + 1);
+            await unlink(wal);
+            await subscriptions[0].notify(wal);
+            expect(emitted).toBe(before + 1);
             await subscriptions[0].notify(database);
             await subscriptions[0].notify(`${database}-shm`);
             await subscriptions[0].notify(join(directory, "question", "unrelated.json"));
-            expect(emitted).toBe(before);
+            expect(emitted).toBe(before + 1);
+            // A link to itself: the store cannot be stamped any more, which is never read as "nothing changed".
+            await symlink(wal, wal);
+            const unstamped = emitted;
+            await subscriptions[0].notify(wal);
+            expect(emitted).toBeGreaterThan(unstamped);
         } finally {
             controller.abort();
             await withTimeout(worker, 3000);
         }
         expect(subscriptions.every((subscription) => subscription.closed)).toBe(true);
+    });
+});
+
+test("the resident sources read a store again only after it changed, and always show what it holds", async () => {
+    const directory = await root();
+    await env.testing.withOverrides({ GENESIS_TOOLS_HOME: directory }, async () => {
+        const now = Date.parse("2026-01-02T12:00:00.000Z");
+        const minute = 60_000;
+        const reads: string[] = [];
+        const freeze = <T>(value: T): T => {
+            if (value && typeof value === "object" && !Object.isFrozen(value)) {
+                Object.freeze(value);
+                Object.values(value).forEach(freeze);
+            }
+            return value;
+        };
+        const counted =
+            <Args extends unknown[], Value>(name: string, read: (...args: Args) => Value) =>
+            (...args: Args): Value => {
+                reads.push(name);
+                return freeze(read(...args));
+            };
+        const fixed = {
+            ...realWidgetSources,
+            sessions: async () => [],
+            agents: async () => ({ generatedAt: "", parents: [], orphans: [] }),
+            dialogs: () => [],
+        };
+        const resident = rememberedWidgetSources({
+            ...fixed,
+            decisions: counted("decisions", fixed.decisions),
+            forms: counted("forms", fixed.forms),
+            formHeads: counted("formHeads", fixed.formHeads!),
+            answers: counted("answers", fixed.answers),
+            answersOf: counted("answersOf", fixed.answersOf!),
+            inboxData: counted("inboxData", fixed.inboxData!),
+        });
+        /** Both snapshots of one moment; the resident one must equal the one that reads everything. */
+        const read = async (at: number) => {
+            reads.length = 0;
+            const options = { root: directory, warm: 16, now: at };
+            const snapshot = await widgetSnapshot({ ...options, sources: resident });
+            expect(snapshot).toEqual(await widgetSnapshot({ ...options, sources: fixed }));
+            return snapshot;
+        };
+        const entry = (id: string, ts: number): QaEntry => ({
+            id,
+            ts,
+            sessionId: "fixture-resident",
+            sessionTitle: "Fixture",
+            project: "fixture",
+            repoRoot: "/fixture",
+            cwd: "/fixture",
+            branch: null,
+            commitSha: null,
+            commitMessage: null,
+            agent: "codex",
+            isWorktree: false,
+            worktreePath: null,
+            aiAgent: null,
+            agentLabel: null,
+            tag: "question",
+            question: `Question ${id}`,
+            answerMd: `Answer ${id}`,
+            refs: [],
+            source: "cli",
+            turnUuid: null,
+        });
+
+        appendEntry(entry("one", now - 10 * minute));
+        await read(now);
+        expect(reads).toContain("inboxData");
+        expect(reads).toContain("decisions");
+        await read(now + 1000);
+        expect(reads).toEqual([]);
+
+        // An answer that is only in the log yet, then a read mark in the store, then a decision.
+        appendEntry(entry("two", now - 5 * minute));
+        await read(now + 2000);
+        expect(reads).toContain("inboxData");
+        expect(reads).not.toContain("decisions");
+        const store = openReadModel(join(directory, ".genesis-tools", "question", "qa.db"));
+        queryEntries(store);
+        markEntriesRead(store, ["two"]);
+        store.close();
+        await read(now + 3000);
+        expect(reads).toContain("inboxData");
+        const files = decisionFiles();
+        await postDecisions(
+            files.file,
+            files.events,
+            {
+                sessionId: "fixture-resident",
+                provider: "codex",
+                decisions: [{ prompt: "Which one?", options: ["a", "b"] }],
+            },
+            { env: {} }
+        );
+        await read(now + 4000);
+        expect(reads).toContain("decisions");
+        await read(now + 5000);
+        expect(reads).toEqual([]);
+
+        // Nothing is written, but the unread answer goes stale with the clock: its count is read again, once.
+        const stale = now - 10 * minute + INBOX_STALE_MS;
+        await read(stale);
+        expect(reads).toEqual([]);
+        await read(stale + 1);
+        expect(reads).toEqual(["inboxData"]);
+        await read(stale + 2);
+        expect(reads).toEqual([]);
+
+        // "Mark all read" moves no store: it is a time in the state of the widget, and the counts follow it at once.
+        appendEntry(entry("three", stale + 3));
+        const unread = await read(stale + 4);
+        await mutateWidgetState(directory, (state) => {
+            state.inboxClearedAt = stale + 5;
+        });
+        const cleared = await read(stale + 6);
+        expect(reads).toContain("inboxData");
+        expect(cleared.notifications).not.toEqual(unread.notifications);
     });
 });
 
@@ -5924,14 +6189,14 @@ describe("background Widget roster", () => {
             f.reply(1);
             expect(f.changes()).toBe(1);
             f.reader.request(["grok"]);
-            f.advance(4000);
+            f.advance(10_000);
             expect(f.requests[1]).toEqual({ id: 2, index: ["grok"], onlyIfChanged: true });
             f.replyUnchanged(2);
             expect(f.changes()).toBe(1);
             expect(f.roster()).toBe("run 1");
             expect(f.reader.loading).toBe(false);
             f.reader.request(["claude"], { read: true });
-            f.advance(4000);
+            f.advance(10_000);
             expect(f.requests[2]).toEqual({ id: 3, index: ["claude"] });
         } finally {
             f.reader.stop();
@@ -5978,8 +6243,31 @@ describe("background Widget roster", () => {
             f.reader.request(["codex"], { paths: new Map([["codex", ["/fixture/rollout.jsonl"]]]) });
             f.reader.request(["codex"]);
             f.reader.request(["codex"], { paths: new Map([["codex", ["/fixture/other.jsonl"]]]) });
-            f.advance(4000);
+            f.advance(10_000);
             expect(f.requests[1]).toEqual({ id: 2, index: ["codex"], onlyIfChanged: true });
+        } finally {
+            f.reader.stop();
+        }
+    });
+
+    test("while nobody can see the widget the roster runs once a minute; the return runs what waits at once", () => {
+        const f = scheduled();
+        try {
+            f.reader.request(["claude"]);
+            f.advance(250);
+            f.reply(1);
+            f.reader.setAway(true);
+            f.reader.request(["claude"]);
+            f.advance(59_999);
+            expect(f.requests).toHaveLength(1);
+            f.advance(1);
+            expect(f.requests).toHaveLength(2);
+            f.reply(2);
+            f.reader.request(["grok"]);
+            f.advance(1000);
+            f.reader.setAway(false);
+            f.advance(250);
+            expect(f.requests).toHaveLength(3);
         } finally {
             f.reader.stop();
         }
@@ -6011,7 +6299,7 @@ describe("background Widget roster", () => {
             f.reader.request(["grok"]);
             f.reader.request(["claude-agents"]);
             expect(f.requests).toHaveLength(1);
-            // The run took 1 s: the next one waits ten times that from its end, not the 4 s minimum.
+            // The run took 1 s: the next one waits ten times that from its end.
             f.advance(1000);
             f.reply(1);
             expect(f.changes()).toBe(1);
@@ -6020,20 +6308,20 @@ describe("background Widget roster", () => {
             f.advance(1);
             expect(f.requests).toHaveLength(2);
             expect(f.requests[1].index?.sort()).toEqual(["claude-agents", "grok"]);
-            // A cheap run: the pause is the 4 s floor.
+            // A cheap run: the pause is the 10 s floor.
             f.advance(10);
             f.reply(2);
             f.reader.request([]);
-            f.advance(3999);
+            f.advance(9999);
             expect(f.requests).toHaveLength(2);
             f.advance(1);
             expect(f.requests[2]).toEqual({ id: 3 });
-            // A quick run that burned 400 ms of CPU: twenty times that, so a busy stream stays under 5% of a core.
+            // A quick run that burned 400 ms of CPU: 30 times that, so a busy stream stays under 3.3% of a core.
             f.spendCpu(400);
             f.advance(50);
             f.reply(3);
             f.reader.request(["claude"]);
-            f.advance(7999);
+            f.advance(11_999);
             expect(f.requests).toHaveLength(3);
             f.advance(1);
             expect(f.requests).toHaveLength(4);

@@ -54,7 +54,8 @@ that is wrong for this app, and the rules that wait for `@Observable`, Swift 6 o
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Idle window at 5-25% CPU | SwiftUI `repeatForever` animation lays the window out every frame | Core Animation layer animation in an `NSViewRepresentable` |
+| Idle window at 5-25% CPU | SwiftUI `repeatForever` animation lays the window out every frame | Core Animation layer animation in an `NSViewRepresentable`, in steps (`LayerSteps`) |
+| A display redraws 60 times a second, no app shows CPU | An endless layer animation, or a clear window with a system shadow | `LayerSteps` + `LoopingLayerView`; no `hasShadow` on a panel that rests on screen |
 | Click 2-18× slower in real use than in tests | An accessibility client is attached | Bench with one attached; value rows with `.liveRow`, the kit's controls gate themselves |
 | 140 ms - 1.2 s on opening a pane | `WKWebView` created on the click | A fresh spare made in a quiet moment |
 | 1.4 s stall when a list arrives | `withAnimation` around a first load | Animate only small changes to a list on screen |

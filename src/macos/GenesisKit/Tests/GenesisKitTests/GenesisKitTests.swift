@@ -152,6 +152,11 @@ final class SpinningArcTests: XCTestCase {
 
     func testSpinAttachesStopsAndReattachesWithoutChangingTrim() throws {
         _ = NSApplication.shared
+        // A test window is never ordered in, so nothing would see it. And somebody is at the Mac, also in a run at night.
+        let (sees, shared) = (LoopingLayerView.sees, MotionPace.shared)
+        LoopingLayerView.sees = { _ in true }
+        MotionPace.shared = MotionPace(idleSeconds: { 0 })
+        defer { (LoopingLayerView.sees, MotionPace.shared) = (sees, shared) }
         let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
                              styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -161,9 +166,10 @@ final class SpinningArcTests: XCTestCase {
         let arc = try XCTUnwrap(view.layer?.sublayers?.first as? CAShapeLayer)
         XCTAssertNil(arc.animation(forKey: "genesis.spin"))
         window.contentView = view
-        let spin = try XCTUnwrap(arc.animation(forKey: "genesis.spin") as? CABasicAnimation)
-        XCTAssertEqual(spin.duration, 1.65)
-        XCTAssertEqual(try XCTUnwrap(spin.toValue as? Double), -2 * .pi)
+        let spin = try XCTUnwrap(arc.animation(forKey: "genesis.spin") as? CAKeyframeAnimation)
+        XCTAssertEqual(spin.calculationMode, .discrete, "a smooth turn makes WindowServer redraw at every refresh")
+        XCTAssertEqual(spin.values?.count, 50)
+        XCTAssertEqual(spin.duration, 50 / WorkingMotion.smoothPerSecond)
         XCTAssertEqual(spin.repeatCount, .infinity)
         view.removeFromSuperview()
         XCTAssertNil(arc.animation(forKey: "genesis.spin"))
@@ -173,6 +179,132 @@ final class SpinningArcTests: XCTestCase {
         XCTAssertNil(arc.animation(forKey: "genesis.spin"))
         XCTAssertEqual(arc.strokeStart, 0.12)
         XCTAssertEqual(arc.strokeEnd, 0.78)
+        view.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true, motion: .steps)
+        XCTAssertEqual((arc.animation(forKey: "genesis.spin") as? CAKeyframeAnimation)?.values?.count, 13, "fewer positions are one setting away")
+        view.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true, motion: .still)
+        XCTAssertNil(arc.animation(forKey: "genesis.spin"))
+    }
+
+    func testMarksThatStartAtDifferentMomentsStepInTheSameFrame() {
+        for perSecond in [WorkingMotion.smoothPerSecond, WorkingMotion.stepsPerSecond] {
+            let step = 1 / perSecond
+            for (count, now) in [(13, 1000.0), (50, 1000.07), (9, 98_765.432), (2, 0.4)] {
+                let animation = LayerSteps.animation(keyPath: "opacity", values: (0..<count).map(Double.init), perSecond: perSecond, now: now)
+                let steps = animation.beginTime / step
+                XCTAssertEqual(steps, steps.rounded(), accuracy: 1e-6, "a mark that begins between two steps adds its own redraws")
+                XCTAssertLessThanOrEqual(animation.beginTime, now)
+                XCTAssertEqual(animation.duration / Double(count), step, accuracy: 1e-9)
+            }
+        }
+    }
+
+    func testASmoothRingSlowsDownWhileNobodyUsesTheMacAndIsSmoothAgainAtTheFirstInput() throws {
+        _ = NSApplication.shared
+        let (sees, shared) = (LoopingLayerView.sees, MotionPace.shared)
+        var idle = 0.0
+        LoopingLayerView.sees = { _ in true }
+        MotionPace.shared = MotionPace(idleSeconds: { idle })
+        defer { (LoopingLayerView.sees, MotionPace.shared) = (sees, shared) }
+        let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let ring = SpinningArc.ArcView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        ring.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true)
+        window.contentView = ring
+        let arc = try XCTUnwrap(ring.layer?.sublayers?.first)
+        let positions = { (arc.animation(forKey: "genesis.spin") as? CAKeyframeAnimation)?.values?.count }
+        XCTAssertEqual(positions(), 50)
+        idle = MotionPace.awayAfter
+        MotionPace.shared.look()
+        XCTAssertEqual(positions(), 13, "nobody there: 8 positions a second")
+        idle = 0
+        MotionPace.shared.look()
+        XCTAssertEqual(positions(), 50, "the first input brings the smooth turn back")
+    }
+
+    func testWithoutAccessibilityTrustACheckEndsThePauseThatTypingCannot() throws {
+        _ = NSApplication.shared
+        let (sees, shared) = (LoopingLayerView.sees, MotionPace.shared)
+        var idle = 0.0
+        var trusted = false
+        LoopingLayerView.sees = { _ in true }
+        MotionPace.shared = MotionPace(idleSeconds: { idle }, keysReachUs: { trusted })
+        defer { (LoopingLayerView.sees, MotionPace.shared) = (sees, shared) }
+        let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let ring = SpinningArc.ArcView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        ring.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true)
+        window.contentView = ring
+        let arc = try XCTUnwrap(ring.layer?.sublayers?.first)
+        let positions = { (arc.animation(forKey: "genesis.spin") as? CAKeyframeAnimation)?.values?.count }
+        XCTAssertNil(MotionPace.shared.awayCheck, "somebody is there")
+        idle = MotionPace.awayAfter
+        MotionPace.shared.look()
+        XCTAssertEqual(positions(), 13)
+        idle = 0
+        try XCTUnwrap(MotionPace.shared.awayCheck, "no key of another app reaches this process").fire()
+        XCTAssertEqual(positions(), 50, "typing ends the pause at the next check")
+        idle = MotionPace.awayAfter
+        MotionPace.shared.look()
+        XCTAssertNotNil(MotionPace.shared.awayCheck)
+        ring.removeFromSuperview()
+        XCTAssertNil(MotionPace.shared.awayCheck, "no mark runs, so nothing waits")
+        idle = 0
+        MotionPace.shared.look()
+        trusted = true
+        window.contentView = ring
+        idle = MotionPace.awayAfter
+        MotionPace.shared.look()
+        XCTAssertNil(MotionPace.shared.awayCheck, "a trusted process hears the keys and sets no timer")
+    }
+
+    func testDotsWithNoStaggerPulseTogether() throws {
+        _ = NSApplication.shared
+        let (sees, shared) = (LoopingLayerView.sees, MotionPace.shared)
+        LoopingLayerView.sees = { _ in true }
+        MotionPace.shared = MotionPace(idleSeconds: { 0 })
+        defer { (LoopingLayerView.sees, MotionPace.shared) = (sees, shared) }
+        let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = PulsingDots.DotsView(frame: CGRect(x: 0, y: 0, width: 20, height: 5))
+        view.configure(.init(color: NSColor.blue.cgColor, count: 3, diameter: 4.5, spacing: 3, period: 0.55, stagger: 0))
+        window.contentView = view
+        let values = try XCTUnwrap(view.layer?.sublayers).map {
+            ($0.animation(forKey: "opacity") as? CAKeyframeAnimation)?.values as? [Double]
+        }
+        XCTAssertEqual(values.count, 3)
+        XCTAssertNotNil(values.first ?? nil)
+        XCTAssertEqual(values[1], values[0])
+        XCTAssertEqual(values[2], values[0])
+    }
+
+    func testAMarkNobodyCanSeeStandsStillAndMovesAgainWhenItIsSeen() throws {
+        _ = NSApplication.shared
+        let sees = LoopingLayerView.sees
+        var visible = false
+        LoopingLayerView.sees = { _ in visible }
+        defer { LoopingLayerView.sees = sees }
+        let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let ring = SpinningArc.ArcView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        ring.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true)
+        window.contentView = ring
+        let arc = try XCTUnwrap(ring.layer?.sublayers?.first)
+        XCTAssertEqual(arc.animationKeys() ?? [], [], "a covered window keeps no animation")
+        visible = true
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertEqual(arc.animationKeys(), ["genesis.spin"])
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        XCTAssertEqual(arc.animationKeys() ?? [], [], "displays asleep")
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        XCTAssertEqual(arc.animationKeys(), ["genesis.spin"])
     }
 }
 

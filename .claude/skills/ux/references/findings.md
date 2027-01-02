@@ -8,6 +8,19 @@ its general lesson goes to checklist.md or motion.md as well.
 An entry is specific: it names the screen and the element by the words on them, quotes what the screen showed, and
 gives the code line that drew it. An entry that could describe another app stops nobody from making the mistake again.
 
+- 2026-12-31 16:40 — **The resting widget kept its display busy all day, and hid what was wrong with it.** The owner asked
+  "maybe its some widget or some overlay" about a full WindowServer. An audit of the collapsed state found:
+  - *Redraws nobody sees.* The rings of working sessions (`SpinningArc`) moved at every display refresh, and the three
+    rails redrew whole with their shadows, 65 to 75 times a second. Fix: eight steps a second on one clock, no system
+    shadow on a resting rail (`EdgePanelController.settle`), still rings while covered, locked or asleep.
+  - *A dead link looked alive.* With the hub's watch gone the rail kept its old counts and turning rings; only the open
+    panel said "Disconnected". Fix: the rail's bottom button becomes an orange bolt that reconnects.
+  - *The hover list vanished instead of folding* in 133 of 475 closes: AppKit rounds a window to whole points and the
+    test allowed half a point. Fix: one point (`EdgePanelGeometry.shrinks`).
+  - *A popup opened on a locked screen* and closed after 15 seconds with nobody there. Fix: it waits for the return.
+  - *"Some sources are unavailable" for a whole day*, because the change log of a long session passed 16 MiB. Fix: read
+    its last 2 MB.
+  - *Work for views nobody drew*: a hidden top panel, and modules that watched files while only their button showed.
 - 2026-12-28 06:31 — **Work web: every item without children showed "This page could not be shown. Maximum update depth exceeded",
   and Triage drew three lines of text over each other.** The owner met the first on /item/w_bq64rmum. A walk of 158 item
   pages, 18 routes at 4 widths and 20 addresses with bad values found the rest:

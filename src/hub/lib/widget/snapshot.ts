@@ -18,6 +18,7 @@ export type { WidgetInboxData, WidgetInboxGroup, WidgetInboxWindow } from "@app/
 
 import { existsSync, statSync } from "node:fs";
 import { type AgentSessionRow, listAgentSessionRows } from "@app/ai/lib/sessions/agent-session-rows";
+import { turnStateOf } from "@app/ai/lib/sessions/watch/active";
 import { decisionOptionLabels, shownDecisionText, takesSeveral } from "@app/question/lib/decisions/option-labels";
 import { decisionFiles } from "@app/question/lib/decisions/read";
 import {
@@ -40,7 +41,7 @@ import { type ShownRef, shownRefs } from "@app/question/lib/ref-links";
 import { askedAtOf, INBOX_STALE_MS, waitingSet, waitsOnHuman } from "@app/question/lib/waiting/set";
 import { type CallerBrief, type CallerRecord, callerBrief } from "@genesiscz/utils/agent/identity/caller-record";
 import type { TranscriptAnchor } from "@genesiscz/utils/agent/source-anchor";
-import { changeLogPath, readChangeLogFile } from "@genesiscz/utils/agents/change-log";
+import { changeLogPath, readNewestChangedFiles } from "@genesiscz/utils/agents/change-log";
 import { openQuestions, sessionsWithDialogRecords } from "@genesiscz/utils/agents/dialogs/store";
 import { type DialogProvider, type OpenQuestion, openQuestionKey } from "@genesiscz/utils/agents/dialogs/types";
 import { isAccountProviderAlias } from "@genesiscz/utils/ai/providers/alias-list";
@@ -62,7 +63,7 @@ import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { sliceWhole } from "@genesiscz/utils/string";
 import { workerSourceHome } from "@genesiscz/utils/worker/delivery";
 import { hubAgents } from "../agents";
-import type { AgentNode, AgentsTree } from "../agents/types";
+import type { AgentNode, AgentParent, AgentsTree } from "../agents/types";
 import { readAssetManifest } from "../composer/serialize";
 import { ImageLiftBudget, liftCardImages } from "./card-images";
 import { WIDGET_DISCOVERY_REUSE_MS, WIDGET_ROSTER_HOURS, WIDGET_ROSTER_LIMIT } from "./roster-index";
@@ -304,6 +305,8 @@ export interface WidgetSources {
     /** The newest `limit` answers of each session in one read (the warm sessions); else `answers` per session. */
     answersOf?(sessions: string[], limit: number): QaRow[];
     agents(refresh?: boolean): Promise<AgentsTree>;
+    /** The parent's own turn is over: its transcript is young because it just wrote its last reply. */
+    turnEnded?(parent: Pick<AgentParent, "provider" | "filePath">, now: number): boolean;
     events?(ids: string[]): WidgetActivityEvent[];
     inboxKinds?(): Promise<InboxKinds>;
     inboxData?(window: WidgetInboxWindow): WidgetInboxData;
@@ -689,6 +692,10 @@ export const realWidgetSources: WidgetSources = {
     answersOf: (sessionIds, limit) =>
         queryEntriesOfSessionsSnapshot({ dbPath: toolDataDir("question", "qa.db"), sessionIds, limit }),
     agents: (refresh) => widgetAgents({ refresh }),
+    turnEnded: ({ provider, filePath }, now) => {
+        const turn = turnStateOf({ provider, filePath, now });
+        return !!turn && (turn.turnEnded || turn.interrupted || turn.state === "AWAITING-INPUT");
+    },
     inboxKinds: readInboxKinds,
     inboxData: readInboxData,
     recentlyRead: (since, enabled) => readRecentlyReadEntries({ since, enabled }),
@@ -847,10 +854,16 @@ type WidgetChanges = { available: boolean; files: { path: string; at: string; so
 
 /**
  * The last parse of each change ledger, by path, with the file identity it was read at. The widget refreshes every
- * five seconds; an unchanged ledger (up to 16 MiB) is answered from here instead of being parsed again.
+ * five seconds; an unchanged ledger is answered from here instead of being parsed again.
  */
 const changesCache = new Map<string, { identity: string; sessionId: string; result: WidgetChanges }>();
 const CHANGES_CACHE_LIMIT = 16;
+/**
+ * The furthest the list of the newest 100 files reads back from the end of a ledger. A long session writes 15 to 32 MB,
+ * and the read normally stops long before, at the hundredth different file. A ledger over 16 MiB was refused before,
+ * which put a permanent "Some sources are unavailable" into the panel.
+ */
+const CHANGES_READ_BYTES = 32 * 1024 * 1024;
 
 export function readWidgetChanges({
     target,
@@ -864,10 +877,6 @@ export function readWidgetChanges({
         return { available: false, files: [] };
     }
     const stat = statSync(path, { bigint: true });
-    if (stat.size > 16n * 1024n * 1024n) {
-        throw new Error("Change receipt is too large for the widget; open it in Hub");
-    }
-
     const identity = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
     const cached = changesCache.get(path);
     if (cached && cached.identity === identity && cached.sessionId === target.sessionId) {
@@ -888,13 +897,13 @@ export function readWidgetChanges({
 }
 
 function parseWidgetChanges(path: string, target: WidgetTarget): WidgetChanges {
-    const files = new Map<string, { path: string; at: string; source: string }>();
-    for (const row of readChangeLogFile(path).rows) {
-        if (row.session === target.sessionId) {
-            files.set(row.path, { path: row.path, at: row.ts, source: row.source });
-        }
-    }
-    return { available: true, files: [...files.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100) };
+    const rows = readNewestChangedFiles({
+        path,
+        session: target.sessionId,
+        limit: 100,
+        maxBytes: CHANGES_READ_BYTES,
+    });
+    return { available: true, files: rows.map((row) => ({ path: row.path, at: row.ts, source: row.source })) };
 }
 
 /** An inbox item's `title`, when the decision has text to show: its title, else its prompt as cards show it. */
@@ -924,6 +933,8 @@ export function decisionSummary(row: DecisionRecord): { summary?: string } {
 
 const SUMMARY_LIMIT = 600;
 const HOUR_MS = 3_600_000;
+/** The last logged failure of each source: one that fails in every snapshot is logged when it starts, not six times a minute. */
+const loggedFailures = new Map<string, string>();
 
 export async function widgetSnapshot({
     root,
@@ -977,11 +988,18 @@ export async function widgetSnapshot({
     async function read<T>(name: string, fn: () => T | Promise<T>, fallback: T, timed = true): Promise<T> {
         const stop = timed ? prof.start(name, undefined, STEP_LOG_MS) : undefined;
         try {
-            const value = fn();
-            return value instanceof Promise ? await value : value;
+            const answer = fn();
+            const value = answer instanceof Promise ? await answer : answer;
+            loggedFailures.delete(name);
+            return value;
         } catch (error) {
-            logger.warn({ error, name }, "Widget source unavailable");
-            errors.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+            const words = error instanceof Error ? error.message : String(error);
+            if (loggedFailures.get(name) !== words) {
+                loggedFailures.set(name, words);
+                logger.warn({ error, name }, "Widget source unavailable");
+            }
+
+            errors.push(`${name}: ${words}`);
             return fallback;
         } finally {
             stop?.();
@@ -1249,16 +1267,20 @@ export async function widgetSnapshot({
         session.role = "lead";
         session.model = parent.model ?? session.model;
         session.account = parent.account ?? session.account;
-        session.agentStatus = parent.live ? "running" : "idle";
+        const nodes = flattenAgents(parent.children);
+        const childRuns = nodes.some((node) => node.status === "running");
+        const works =
+            childRuns ||
+            (parent.live && !(await read("turn state", () => sources.turnEnded?.(parent, now) ?? false, false, false)));
+        session.agentStatus = works ? "running" : "idle";
         const startedAt = Date.parse(parent.startedAt ?? "");
         if (Number.isFinite(startedAt)) {
             session.startedAt = startedAt;
         }
-        const nodes = flattenAgents(parent.children);
         for (const node of parent.children) {
             addWorker(node, session);
         }
-        if (parent.live || nodes.some((node) => node.status === "running")) {
+        if (works) {
             session.status = "working";
         }
     }

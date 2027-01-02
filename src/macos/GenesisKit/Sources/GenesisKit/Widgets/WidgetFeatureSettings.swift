@@ -253,6 +253,14 @@ private struct WidgetGeneralSettings: View {
                               NativeSettingsOption("theme", "Same as the app")],
                     selection: field(\.panelBackground))
                 Divider()
+                NativeSettingsSegmented(
+                    "Working ring",
+                    detail: "How the ring of a working session moves. Smooth slows down by itself while nobody uses the Mac.",
+                    identifier: "widget.workingMark",
+                    options: [NativeSettingsOption("smooth", "Smooth"), NativeSettingsOption("steps", "Steps"),
+                              NativeSettingsOption("still", "Still")],
+                    selection: field(\.workingMark))
+                Divider()
                 NativeSettingsToggle(
                     "Reduce motion", detail: "Shared with General: keeps every native window and widget still.",
                     isOn: $appearance.reduceMotion)

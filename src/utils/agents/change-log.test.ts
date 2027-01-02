@@ -10,6 +10,7 @@ import {
     changeLogPath,
     parseChangeLogRow,
     readChangeLog,
+    readNewestChangedFiles,
     WALK_CHUNK_BYTES,
     walkChangeLogs,
 } from "./change-log";
@@ -199,5 +200,30 @@ describe("the change log read side", () => {
         ]) {
             expect(parseChangeLogRow(SafeJSON.parse(SafeJSON.stringify(broken)))).toBeNull();
         }
+    });
+});
+
+describe("readNewestChangedFiles", () => {
+    test("stops at its byte bound and keeps the newest row of each file of the asked session", async () => {
+        await inTempRoot(() => {
+            append("s", "/w/old.ts", "edit", "2026-11-01T10:00:00.000Z");
+            append("s", "/w/a.ts", "edit", "2026-11-01T10:00:01.000Z");
+            appendFileSync(
+                changeLogPath("s"),
+                `${SafeJSON.stringify({ ts: "2026-11-01T10:00:02.500Z", session: "x", path: "/w/x.ts", source: "edit" })}\n`
+            );
+            append("s", "/w/a.ts", "write", "2026-11-01T10:00:03.000Z");
+            append("s", "/w/b.ts", "edit", "2026-11-01T10:00:04.000Z");
+            // The bound reaches back to the second row only, so the first one is never read.
+            const path = changeLogPath("s");
+            const all = readFileSync(path);
+            const afterFirst = all.length - all.indexOf(10) - 1;
+            const rows = readNewestChangedFiles({ path, session: "s", limit: 10, maxBytes: afterFirst });
+
+            expect(rows.map((row) => [row.path, row.source])).toEqual([
+                ["/w/b.ts", "edit"],
+                ["/w/a.ts", "write"],
+            ]);
+        });
     });
 });

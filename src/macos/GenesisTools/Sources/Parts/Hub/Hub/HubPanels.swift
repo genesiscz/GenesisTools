@@ -661,13 +661,15 @@ enum HubGlass {
 
     /// Idempotent: called on every root update, it changes the window only when the mode flips.
     @MainActor
-    static func apply(to window: NSWindow, enabled: Bool) {
+    static func apply(to window: NSWindow, enabled: Bool, blursInBackground: Bool) {
         guard let effect = window.contentView as? NSVisualEffectView else { return }
         let blending: NSVisualEffectView.BlendingMode = enabled ? .behindWindow : .withinWindow
+        let state: NSVisualEffectView.State = enabled
+            ? WindowGlass.state(canBecomeMain: window.canBecomeMain, blursInBackground: blursInBackground) : .inactive
+        if effect.state != state { effect.state = state }
         guard effect.blendingMode != blending || window.isOpaque == enabled else { return }
         effect.blendingMode = blending
         effect.material = enabled ? .underWindowBackground : .windowBackground
-        effect.state = enabled ? .active : .inactive
         window.isOpaque = !enabled
         window.backgroundColor = enabled ? .clear : ReviewPalette.background
     }

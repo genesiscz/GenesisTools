@@ -109,6 +109,35 @@ test("T3 Code's state names the thread of each native session and the thread tha
     expect(t3SessionThreads().size).toBe(0);
 });
 
+test("T3 Code's state is read again only after T3 wrote to it", () => {
+    const home = t3StateHome([{ thread: "thread:one", native: "codex-one" }]);
+    const file = join(home, "userdata", "statev2.sqlite");
+    const write = (sql: string) => {
+        const db = new Database(file);
+        db.exec(sql);
+        db.close();
+    };
+    // Without its runs a read is not complete, so it is not kept.
+    expect(t3SessionThreads(home)).not.toBe(t3SessionThreads(home));
+    write("ALTER TABLE orchestration_v2_projection_provider_threads ADD COLUMN provider_thread_id TEXT");
+    write("CREATE TABLE orchestration_v2_projection_runs (provider_thread_id TEXT, requested_at TEXT)");
+    const first = t3SessionThreads(home);
+    expect(t3SessionThreads(home)).toBe(first);
+    write(
+        `INSERT INTO orchestration_v2_projection_provider_threads (thread_id, payload_json) VALUES ('thread:two', '${SafeJSON.stringify({ nativeThreadRef: { nativeId: "codex-two" } })}')`
+    );
+    expect([...t3SessionThreads(home).keys()]).toEqual(["codex-one", "codex-two"]);
+});
+
+test("a T3 Code state that cannot be stamped answers no thread instead of throwing", () => {
+    const home = t3StateHome([{ thread: "thread:one", native: "codex-one" }]);
+    const wal = join(home, "userdata", "statev2.sqlite-wal");
+    // A link to itself: the database file is there, and reading the size of its WAL fails.
+    symlinkSync(wal, wal);
+
+    expect(t3SessionThreads(home).size).toBe(0);
+});
+
 test("a row takes its T3 thread where no pin names one; a pin with no host, another host or another thread wins", () => {
     const row = (sessionId: string, host: AgentSessionRow["host"] = null): AgentSessionRow => ({
         ...coolingRow("codex", CODEX_CACHE_TTL_MS),

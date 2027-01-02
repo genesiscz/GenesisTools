@@ -14,10 +14,14 @@
  *
  * `--record-run` appends this run to the baseline's history with HEAD's commit and the change it measures.
  *
+ * A `--no-remember` run measures another workload, so its baseline has its own name (`…-no-remember`) and the two are
+ * never compared.
+ *
  * `--dump` writes the last snapshot (pretty JSON) for a parity diff between two commits on the same data.
  */
 
 import { compareToBaseline, formatComparison, recordBaseline, recordRun } from "@app/benchmark/lib";
+import { rememberedWidgetSources } from "@app/hub/lib/widget/remembered-sources";
 import { readWarmStartRoster } from "@app/hub/lib/widget/roster-cache";
 import { realWidgetSources, widgetSnapshot } from "@app/hub/lib/widget/snapshot";
 import { runTool } from "@genesiscz/utils/cli";
@@ -55,6 +59,7 @@ const program = new Command()
     .option("--compare [name]", "compare the result with a baseline")
     .option("--dump <file>", "write the last snapshot as JSON")
     .option("--record-run <change>", "append this run to the baseline's history, naming the change it measures")
+    .option("--no-remember", "read every source again for each snapshot, as a one-shot snapshot does")
     .option("--json", "print the metrics and the check value as JSON")
     .action(
         async (options: {
@@ -64,6 +69,7 @@ const program = new Command()
             dump?: string;
             recordRun?: string;
             json?: boolean;
+            remember: boolean;
         }) => {
             if (options.baseline && options.compare) {
                 throw new InvalidArgumentError(
@@ -77,7 +83,7 @@ const program = new Command()
             }
 
             const sources = {
-                ...realWidgetSources,
+                ...(options.remember ? rememberedWidgetSources() : realWidgetSources),
                 sessions: async () => roster.rows,
                 agents: async () => roster.agents,
                 rosterStatus: () => ({ loading: false, error: undefined }),
@@ -104,9 +110,10 @@ const program = new Command()
                 check = check && check !== value ? `${check} (varies: ${value})` : value;
             }
 
+            const mode = options.remember ? "remember" : "no-remember";
             const metrics = { snapshotCpuMs: median(cpu), snapshotWallMs: median(wall) };
             if (options.json) {
-                out.result({ metrics, cpu, check, loadBefore, loadAfter: uptime() });
+                out.result({ mode, metrics, cpu, check, loadBefore, loadAfter: uptime() });
             }
 
             if (!options.json) {
@@ -115,6 +122,7 @@ const program = new Command()
                         `roster: ${roster.rows.length} rows, ${roster.agents.parents.length} parents`,
                         `cpu per snapshot ms: ${cpu.map((value) => value.toFixed(0)).join(" ")} (median ${metrics.snapshotCpuMs.toFixed(0)})`,
                         `wall per snapshot ms: ${wall.map((value) => value.toFixed(0)).join(" ")} (median ${metrics.snapshotWallMs.toFixed(0)})`,
+                        `mode: ${mode}`,
                         `check: ${check}`,
                         `load before: ${loadBefore}`,
                         `load after: ${uptime()}`,
@@ -125,7 +133,8 @@ const program = new Command()
                 await Bun.write(options.dump, SafeJSON.stringify(last, null, 2));
             }
 
-            const name = (value: string | true) => (value === true ? NAME : value);
+            const name = (value: string | true) =>
+                `${value === true ? NAME : value}${options.remember ? "" : "-no-remember"}`;
             if (options.baseline) {
                 await recordBaseline({
                     name: name(options.baseline),
@@ -149,7 +158,7 @@ const program = new Command()
 
             if (options.recordRun) {
                 await recordRun({
-                    name: options.compare ? name(options.compare) : options.baseline ? name(options.baseline) : NAME,
+                    name: name(options.compare || options.baseline || true),
                     metrics,
                     change: options.recordRun,
                     notes: `runs=${options.runs} | ${check} | ${uptime()}`,

@@ -21,6 +21,7 @@ final class KitCatalogTests: XCTestCase {
         "GenResize.swift": "the state of a resize drag",
         "KitTextWidth.swift": "measures a label's width for a control that picks its shape",
         "LatestScrollAnchor.swift": "scroll behaviour",
+        "LoopingLayer.swift": "the clock and the sight gate of the endless marks (SpinningArc, PulsingDots)",
         "MouseClick.swift": "reads the click count of an event",
         "NoticeStackInteraction.swift": "tracks input for NoticeStack without drawing a separate control",
         "NoticeStackLayer.swift": "hosts the catalogued NoticeStack above native content",

@@ -336,6 +336,60 @@ function recentRows({
     return newestFirst.reverse();
 }
 
+/** A row's `path` as written on its raw line, when it holds nothing to unescape. */
+const RAW_PATH = /"path":"([^"\\]*)"/;
+
+/**
+ * The newest row of each file that `session` changed, newest first, at most `limit` files. The log is read from its end
+ * until `limit` different files are known and the rows are older than the last of them by more than
+ * `ROW_ORDER_SLACK_MS`, and never further than `maxBytes`: one file changed thousands of times does not hide the files
+ * before it. A line about a file that is already known is not parsed. Throws when the log cannot be opened.
+ */
+export function readNewestChangedFiles({
+    path,
+    session,
+    limit,
+    maxBytes,
+}: {
+    path: string;
+    session: string;
+    limit: number;
+    maxBytes: number;
+}): ChangeLogRow[] {
+    const newest = new Map<string, ChangeLogRow>();
+    let stopBefore: number | undefined;
+
+    for (const line of readLinesBackwardSync(path, { chunkBytes: WALK_CHUNK_BYTES, maxBytes })) {
+        if (stopBefore !== undefined) {
+            const ts = RAW_TS.exec(line)?.[1];
+
+            if (ts !== undefined && Date.parse(ts) < stopBefore) {
+                break;
+            }
+        }
+
+        const rawPath = RAW_PATH.exec(line)?.[1];
+
+        if (rawPath !== undefined && newest.has(rawPath)) {
+            continue;
+        }
+
+        const row = parseLine(line);
+
+        if (row?.session !== session || newest.has(row.path)) {
+            continue;
+        }
+
+        newest.set(row.path, row);
+
+        if (newest.size === limit) {
+            stopBefore = Date.parse(row.ts) - ROW_ORDER_SLACK_MS;
+        }
+    }
+
+    return [...newest.values()].sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, limit);
+}
+
 /** How much of a change log `walkChangeLogs` reads at a time; the next chunk is read only while rows are still due. */
 export const WALK_CHUNK_BYTES = 64 * 1024;
 

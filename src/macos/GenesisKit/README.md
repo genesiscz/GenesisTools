@@ -8618,23 +8618,23 @@ window.contentView = NSHostingView(rootView: view)
 
 #### `NativeSettingsAppearance`
 
-The shared appearance preferences: reduce motion, reduce transparency and theme. A change is saved under `<keyPrefix>.reduceMotion`, `<keyPrefix>.reduceTransparency` and `<keyPrefix>.theme` and announced to the other processes of the same app with a distributed notification, which makes them reload. The default theme is Glass.
+The shared appearance preferences: reduce motion, reduce transparency, theme and the blur of background windows. A change is saved under `<keyPrefix>.reduceMotion`, `<keyPrefix>.reduceTransparency`, `<keyPrefix>.theme` and `<keyPrefix>.blursInBackground` and announced to the other processes of the same app with a distributed notification, which makes them reload. The default theme is Glass.
 
 - `defaults: UserDefaults = .standard`: where the values live.
 - `notificationNamespace: String = Bundle.main.bundleIdentifier ?? "dev.genesis.native"`: names the change notification and the log subsystem.
-- `keyPrefix: String = "featureSettings.appearance"`: the prefix of the three defaults keys.
+- `keyPrefix: String = "featureSettings.appearance"`: the prefix of the four defaults keys.
 - `observeExternalChanges: Bool = true`: reload when another process posts a change. Pass false for a scripted run.
 
 Properties:
 
 - `static let shared`: the instance hosts share by default.
-- `reduceMotion: Bool`, `reduceTransparency: Bool`, `theme: NativeSettingsTheme`: settable. Each change is saved and announced.
+- `reduceMotion: Bool`, `reduceTransparency: Bool`, `theme: NativeSettingsTheme`, `blursInBackground: Bool`: settable. Each change is saved and announced. `blursInBackground` (off by default) keeps the Glass theme's blur live in a window that is not the active one (`WindowGlass.state(canBecomeMain:blursInBackground:)`).
 - `notificationNamespace: String` and `notificationName: Notification.Name`: the notification this instance posts and observes.
 
 Methods:
 
 - `migrateIfNeeded(reduceMotion: Bool, reduceTransparency: Bool)`: copies old values into the new keys, only for a key that has no value yet.
-- `reloadFromDefaults()`: reads the three values again without announcing them.
+- `reloadFromDefaults()`: reads the four values again without announcing them.
 
 ```swift
 let appearance = NativeSettingsAppearance(defaults: defaults, notificationNamespace: "dev.example.acme")
@@ -8665,7 +8665,7 @@ print(drawn.title, stored.isSeeThrough)
 
 #### `NativeSettingsGeneralPage`
 
-The standard General page: a Theme card with `NativeSettingsThemePicker`, an Appearance card with Reduce motion and Reduce transparency switches, and an accessibility note. It reads `NativeSettingsAppearance` from the environment, which `FeatureSettingsView` provides. It has no parameters.
+The standard General page: a Theme card with `NativeSettingsThemePicker`, an Appearance card with Reduce motion, Reduce transparency and Blur in background windows switches, and an accessibility note. It reads `NativeSettingsAppearance` from the environment, which `FeatureSettingsView` provides. It has no parameters.
 
 ```swift
 NativeSettingsPage(id: "general", title: "General", symbol: "gearshape.fill", tint: .gray,

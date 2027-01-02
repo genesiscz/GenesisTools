@@ -7,6 +7,7 @@ import type { CodexSessionMeta } from "@app/codex/lib/store";
 import type { GrokSessionMeta } from "@app/grok/lib/store";
 import * as historyCatalog from "@genesiscz/utils/agent-sessions/open-service";
 import * as fileScan from "@genesiscz/utils/ai/transcripts/file-scan";
+import * as nativeScan from "@genesiscz/utils/ai/transcripts/native-scan";
 import * as transcriptResolver from "@genesiscz/utils/ai/transcripts/resolve";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
@@ -19,7 +20,7 @@ import * as codexAgents from "./codex-agents";
 import { agentCounts } from "./counts";
 import { freshMtime, hubAgents, openSessionsReader, parentsOfRecentAgents } from "./index";
 import { agentMail, readAgentMail } from "./mail";
-import { readParent } from "./parent";
+import { readParent, startedAtOf } from "./parent";
 import { unreadInbox } from "./team";
 import { type ParentRow, promptPreview, withoutFullPrompts } from "./tree";
 import type { AgentNode } from "./types";
@@ -207,6 +208,32 @@ function find(nodes: AgentNode[], id: string): AgentNode | undefined {
 }
 
 describe("hub agents tree", () => {
+    test("a session's start is read once while its transcript stays the same file, compressed or not", () => {
+        const dir = mkdtempSync(join(tmpdir(), "hub-agents-start-"));
+        const line = (at: string) =>
+            `${SafeJSON.stringify({ timestamp: at, type: "session_meta" }, { strict: true })}\n`;
+        const packed = join(dir, "rollout.jsonl.zst");
+        const plain = join(dir, "session.jsonl");
+        writeFileSync(packed, Bun.zstdCompressSync(line("2026-01-02T03:04:05.000Z")));
+        writeFileSync(plain, "");
+        const heads = spyOn(nativeScan, "readHead");
+
+        try {
+            expect([startedAtOf(packed), startedAtOf(packed)]).toEqual([
+                "2026-01-02T03:04:05.000Z",
+                "2026-01-02T03:04:05.000Z",
+            ]);
+            expect(heads).toHaveBeenCalledTimes(1);
+            // No line yet is an answer for this file only: the first line changes it.
+            expect(startedAtOf(plain)).toBeNull();
+            writeFileSync(plain, line("2026-01-03T00:00:00.000Z"));
+            expect(startedAtOf(plain)).toBe("2026-01-03T00:00:00.000Z");
+            expect(startedAtOf(join(dir, "gone.jsonl"))).toBeNull();
+        } finally {
+            heads.mockRestore();
+        }
+    });
+
     const { teams, row, dir } = fixture();
     const parent = readParent(row, [], teams, { now: NOW });
 

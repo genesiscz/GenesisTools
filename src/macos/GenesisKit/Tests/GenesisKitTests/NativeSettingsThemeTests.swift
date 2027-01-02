@@ -22,6 +22,22 @@ final class NativeSettingsThemeTests: XCTestCase {
         }
     }
 
+    func testABackgroundWindowShowsItsGlassStillUnlessTheSettingKeepsItLive() {
+        XCTAssertEqual(WindowGlass.state(canBecomeMain: true, blursInBackground: false), .followsWindowActiveState)
+        XCTAssertEqual(WindowGlass.state(canBecomeMain: true, blursInBackground: true), .active)
+        XCTAssertEqual(WindowGlass.state(canBecomeMain: false, blursInBackground: false), .active, "a panel is never the active window")
+
+        let name = "dev.genesis.theme.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let writer = NativeSettingsAppearance(defaults: defaults, notificationNamespace: name, observeExternalChanges: false)
+        let reader = NativeSettingsAppearance(defaults: defaults, notificationNamespace: name, observeExternalChanges: false)
+        XCTAssertFalse(writer.blursInBackground)
+        writer.blursInBackground = true
+        reader.reloadFromDefaults()
+        XCTAssertTrue(reader.blursInBackground)
+    }
+
     func testAStoredSmokedGlassIsReadAsGlassByTheSettingsAndByTheDecoder() throws {
         let name = "dev.genesis.theme.test.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!

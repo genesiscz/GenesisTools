@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { PinHost } from "@genesiscz/utils/agent-sessions/pins";
+import { databaseStamp } from "@genesiscz/utils/database/read-snapshot";
 import { env } from "@genesiscz/utils/env";
 import { logger } from "@genesiscz/utils/logger";
 import { profiler } from "@genesiscz/utils/profile";
@@ -30,6 +31,9 @@ export interface T3SessionThread {
     lastRunAt?: number;
 }
 
+/** The last complete read, by the state of T3's database file and its WAL. */
+let remembered: { path: string; stamp: string; threads: Map<string, T3SessionThread> } | undefined;
+
 interface ThreadRow {
     nativeId: string | null;
     threadId: string;
@@ -47,13 +51,27 @@ interface ThreadRow {
  * busy budget, never in immutable mode (the server writes it live, in WAL mode). A missing file, a lock or a changed
  * schema answers an empty map, logged, never a guess. Local only: no server, no network.
  */
-export function t3SessionThreads(homeDir: string = t3Home(env.getProcessEnv())): Map<string, T3SessionThread> {
+export function t3SessionThreads(homeDir: string = t3Home(env.getProcessEnv())): ReadonlyMap<string, T3SessionThread> {
     const path = join(homeDir, "userdata", "statev2.sqlite");
     const threads = new Map<string, T3SessionThread>();
 
     if (!existsSync(path)) {
         log.debug({ path }, "t3code: no T3 Code state database, so no session runs in a T3 thread");
         return threads;
+    }
+
+    // The stamp is taken before the read, so a commit during the read leaves a newer one and the next call reads again.
+    let stamp: string;
+
+    try {
+        stamp = databaseStamp(path);
+    } catch (error) {
+        log.debug({ error, path }, "t3code: the T3 Code state cannot be read; no row is marked as a T3 thread");
+        return threads;
+    }
+
+    if (remembered?.path === path && remembered.stamp === stamp) {
+        return remembered.threads;
     }
 
     return prof.measure("t3code.sessionThreads", () => {
@@ -86,7 +104,10 @@ export function t3SessionThreads(homeDir: string = t3Home(env.getProcessEnv())):
                 });
             }
 
-            addLastRuns(db, threads);
+            if (addLastRuns(db, threads)) {
+                remembered = { path, stamp, threads };
+            }
+
             log.debug({ path, threads: threads.size }, "t3code: read the T3 Code threads of native sessions");
             return threads;
         } catch (error) {
@@ -102,7 +123,7 @@ export function t3SessionThreads(homeDir: string = t3Home(env.getProcessEnv())):
  * Stamps each thread with the newest run T3 Code requested for its native session. Its own query: a state database
  * with no table of runs, or with another shape of it, still names the threads, and then a pin decides alone.
  */
-function addLastRuns(db: Database, threads: Map<string, T3SessionThread>): void {
+function addLastRuns(db: Database, threads: Map<string, T3SessionThread>): boolean {
     try {
         const rows = db
             .query<{ nativeId: string | null; requestedAt: string | null }, []>(
@@ -123,8 +144,11 @@ function addLastRuns(db: Database, threads: Map<string, T3SessionThread>): void 
                 thread.lastRunAt = Math.max(thread.lastRunAt ?? 0, at);
             }
         }
+
+        return true;
     } catch (error) {
         log.debug({ error }, "t3code: the runs of the T3 Code threads were not readable, so a pin decides alone");
+        return false;
     }
 }
 

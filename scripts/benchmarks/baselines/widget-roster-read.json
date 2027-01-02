@@ -102,6 +102,21 @@
             },
             "change": "the current model is read from a 32 KB tail first",
             "notes": "median of 3 interleaved rounds of roster-read.ts (4 reads 6 s apart): 231.854, 195.831, 185.542; rows=191 parents=150"
+        },
+        {
+            "capturedAt": "2026-12-30T18:04:19.212Z",
+            "commit": "f5f3aedb77",
+            "loadAvg": [
+                11.7744140625,
+                11.7412109375,
+                12.27099609375
+            ],
+            "hostname": "MartasBook.local",
+            "metrics": {
+                "rosterReadCpuMs": 237.349
+            },
+            "change": "the start of each session is remembered while its transcript is the same file",
+            "notes": "runs=8 gap=800ms | rows=303 parents=150 | Bun 1.4.2 | 19:04  up 32 days, 19:25, 20 users, load averages: 11.77 11.74 12.27"
         }
     ]
 }

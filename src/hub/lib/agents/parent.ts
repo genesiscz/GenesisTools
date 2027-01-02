@@ -1,6 +1,7 @@
 import { readTaskNotifications } from "@genesiscz/utils/ai/transcripts/file-scan";
 import { readHead } from "@genesiscz/utils/ai/transcripts/native-scan";
 import { listSubagents } from "@genesiscz/utils/ai/transcripts/subagents";
+import { FileIdentityCache, fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { logger } from "@genesiscz/utils/logger";
 import { readSessionTeam, unreadInbox } from "./team";
 import { buildParent, type ParentRow } from "./tree";
@@ -9,10 +10,30 @@ import type { WorkerAgent } from "./workers";
 
 const HEAD_BYTES = 16 * 1024;
 
+/**
+ * When each session started, while its transcript is the file it was read from. The widget's resident worker builds the
+ * tree every few seconds, and unpacking the same finished `.jsonl.zst` rollouts for it was half of each build (284 of
+ * 595 ms of CPU, 2026-12-30).
+ */
+const starts = new FileIdentityCache<{ at: string | null }>({ limit: 10_000 });
+
 /** The first `timestamp` in a transcript's head (a `.jsonl.zst` rollout's decompressed head): when the session started. */
 export function startedAtOf(path: string): string | null {
+    const identity = fileIdentity(path);
+    const known = starts.get(path, identity);
+
+    if (known) {
+        return known.at;
+    }
+
     try {
-        return /"timestamp":"([^"]+)"/.exec(readHead(path, HEAD_BYTES).toString("utf8"))?.[1] ?? null;
+        const at = /"timestamp":"([^"]+)"/.exec(readHead(path, HEAD_BYTES).toString("utf8"))?.[1] ?? null;
+
+        if (identity) {
+            starts.set(path, identity, { at });
+        }
+
+        return at;
     } catch (error) {
         logger.debug({ error, path }, "[hub agents] unreadable parent head");
         return null;

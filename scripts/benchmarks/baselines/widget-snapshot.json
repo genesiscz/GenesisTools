@@ -73,6 +73,22 @@
             },
             "change": "dialogs are read only for sessions with a dialog record",
             "notes": "median of 3 interleaved rounds of snapshot.ts (median of 9 snapshots): 45.693, 47.703, 45.313; sessions=1471"
+        },
+        {
+            "capturedAt": "2026-12-30T17:36:25.653Z",
+            "commit": "4e35e7f074",
+            "loadAvg": [
+                6.5634765625,
+                9.03076171875,
+                9.95947265625
+            ],
+            "hostname": "MartasBook.local",
+            "metrics": {
+                "snapshotCpuMs": 63.264,
+                "snapshotWallMs": 36.68595800000003
+            },
+            "change": "the resident watch reads the question store and the decision log again only after a change",
+            "notes": "runs=9 | sessions=2022 bytes=2768410 | 18:36  up 32 days, 18:57, 20 users, load averages: 6.56 9.03 9.96"
         }
     ]
 }

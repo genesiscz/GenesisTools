@@ -393,7 +393,7 @@ package func runHub(_ args: [String]) -> Never {
     }
     delegate.window = window
     MainActor.assumeIsolated {
-        HubGlass.apply(to: window, enabled: HubLook.current.seeThrough)
+        HubGlass.apply(to: window, enabled: HubLook.current.seeThrough, blursInBackground: HubDefaults.appearance.blursInBackground)
         HubLiveResize.shared.watch(window)
     }
 

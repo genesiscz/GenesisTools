@@ -97,6 +97,7 @@ struct WidgetHostView: View {
         )
         .nativeSettingsAppearance(model.appearance)
         .widgetAccessibility(reduceMotion: model.reduceMotion, reduceTransparency: model.reduceTransparency)
+        .environment(\.workingMotion, WorkingMotion(rawValue: model.preferences.workingMark) ?? .smooth)
         // A file link in a card, a prompt or a transcript opens by Inbox behavior → Clicking a file link, never through
         // the system's openURL, which answered a plain `/Users/…/Note.md` link with Finder's "-50" alert (2026-11-01).
         .pathLinks(model.pathLinks)
@@ -329,14 +330,19 @@ struct WidgetHostView: View {
         }
     }
 
+    /// The settings, or Reconnect while the link to the hub is gone: the rail's counts are old then, and nothing else on
+    /// it would say so.
     private var sideSettingsButton: some View {
-        Button {
-            model.showSettings?()
+        let lost = model.connectionLost && model.snapshot != nil
+        return Button {
+            if lost { model.start() } else { model.showSettings?() }
         } label: {
-            Image(systemName: "slider.horizontal.3").font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            Image(systemName: lost ? "bolt.horizontal.circle" : "slider.horizontal.3").font(.system(size: lost ? 13 : 11))
+                .foregroundStyle(lost ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
                 .frame(width: WidgetSideStripMetrics.settingsWidth, height: WidgetSideStripMetrics.settingsHeight)
-        }.buttonStyle(.genHoverPlain()).accessibilityLabel("Widget settings")
+        }.buttonStyle(.genHoverPlain())
+            .instantTooltip(lost ? "Disconnected. These counts may be old. Click to reconnect" : "Widget settings")
+            .accessibilityLabel(lost ? "Disconnected. Reconnect" : "Widget settings")
     }
 
     @ViewBuilder private var content: some View {
@@ -502,10 +508,11 @@ struct WidgetHostView: View {
 
     private func sessionActivity(_ session: WidgetSession) -> some View {
         let inbox = model.inboxFor(session.key)
-        return WidgetSessionActivity(status: session.visualStatus,
+        // With the watch gone the status is only the last one seen: no ring may say that an agent still works.
+        return WidgetSessionActivity(status: model.connectionLost ? .recent : session.visualStatus,
             count: (inbox?.unread ?? 0) + (inbox?.needsAnswer ?? 0),
             needsAnswer: (inbox?.needsAnswer ?? 0) > 0,
-            animate: !model.effectiveReduceMotion, complete: model.inbox.complete,
+            animate: !model.effectiveReduceMotion && !model.watchAway, complete: model.inbox.complete,
             pulse: model.inboxPulseFor(session.key))
             .allowsHitTesting(false)
     }
