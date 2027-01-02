@@ -4,11 +4,13 @@ import { clockAt } from "../clock-text";
 import { all, any, heShows, type Moment, rule, type Scene, signal, withWitnesses } from "../conditions";
 import { signalSource } from "../conditions/signal-adapters";
 import type { Box, FactsFile } from "../facts";
-import { cameraIn, hasHalf, headNear, headsIn, layoutAt, meantAt } from "../layout";
+import { cameraIn, hasHalf, headNear, headsIn, type LayoutSpan, layoutAt, meantAt, middleOf, partsOf } from "../layout";
 import { strong } from "../modes";
+import { gameStops } from "../motion";
 import { defineParams, type ValuesOf } from "../params";
 import { soundPath } from "../sounds";
-import { closeUps, gameWaits, LEAST_SEEN, regionFor, seenShare } from "./close-face";
+import { cameraBand } from "./band-zoom";
+import { closeUps, gameWaits, LEAST_SEEN, pictureStands, regionFor, seenShare } from "./close-face";
 import { sec } from "./make";
 import { strongLook } from "./punch-in";
 import { stillsBack } from "./rewind";
@@ -26,6 +28,8 @@ const LARGE_ENOUGH = { camera: 0.3, stream: 0.16 };
 const WIND = { sec: 0.8, volume: 0.5, leastWaySec: 0.5 };
 /** The face may clear up this long after the reaction starts: behind a cap or a hand there is nothing to tease with. */
 const CLEARS_SEC = 4;
+/** The last picture that moves before a stop can be the change to the pause screen itself: two samples back. */
+const BEFORE_STOP_SEC = 1.2;
 const LABEL_SEC = 1.8;
 const WHOLE: Box = { x: 0, y: 0, width: 1, height: 1 };
 
@@ -66,6 +70,20 @@ const earlier = (language: string | null, seconds: number) =>
     (LABELS[language ?? ""] ?? ((count: number) => `${count} s earlier`))(seconds);
 
 const startOfClip = ({ context }: Scene) => Math.min(...context.kept.map((part) => part.fromSec));
+
+const gameIn = (span: LayoutSpan | undefined) => partsOf(span).find(({ part }) => part === "game");
+
+/**
+ * The layout with which the clip opens, when the teaser borrows it: where the teaser was filmed the camera has the
+ * picture alone, and the clip opens with the same camera above the game. Null: the teaser keeps its own layout.
+ */
+function borrowed(opens: LayoutSpan | undefined, own: LayoutSpan | undefined, face: Box): LayoutSpan | null {
+    const camera = cameraIn(opens, face);
+    const { x, y } = middleOf(face);
+    const isHis =
+        camera !== null && x > camera.x && x < camera.x + camera.width && y > camera.y && y < camera.y + camera.height;
+    return opens && isHis && !gameIn(own) && gameIn(opens) ? opens : null;
+}
 
 /** The second in which his face shows most of it: the sound of a laugh starts before the head goes back. */
 function faceSec({ peakSec, fromSec }: Moment, { facts }: Scene): number {
@@ -177,7 +195,10 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
             return refuse("there is no room at the start for the words that say how much earlier it is");
         }
 
-        const within = cameraIn(span, head.box) ?? WHOLE;
+        const opens = layoutAt(context.layout, start);
+        // A game on pause under the face is an empty, blurred band, so only a game that moves is borrowed.
+        const taken = pictureStands(scene, from, to) ? null : borrowed(opens, span, head.box);
+        const within = cameraIn(taken ?? span, head.box) ?? WHOLE;
 
         if (!own.when) {
             const least = within === WHOLE ? LARGE_ENOUGH.stream : LARGE_ENOUGH.camera;
@@ -195,7 +216,9 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
             }
         }
 
-        const region = regionFor(span, gameWaits(scene, from, to), head.box);
+        // A borrowed layout stays as the clip has it, so the game below keeps its size.
+        const region =
+            (taken && cameraBand(taken, head.box)?.canvas) ?? regionFor(span, gameWaits(scene, from, to), head.box);
         const share = own.face ?? (region.height < 1 ? 0.7 : 0.55);
         const track = closeUps({ from, to, face: head.box, within, share, region }, scene);
 
@@ -216,9 +239,31 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
             y: region.y + region.height / 2,
             width: 1,
         };
-        const winds = own.back === "wind" && from - start >= WIND.leastWaySec;
+        const game = gameIn(taken ?? undefined);
+        const below: EditOp[] = game
+            ? [
+                  {
+                      op: "layerAdd",
+                      kind: "video",
+                      source: "movie",
+                      name: "The game below it",
+                      crop: game.source,
+                      startUs: face.startUs,
+                      endUs: face.endUs,
+                      x: game.canvas.x + game.canvas.width / 2,
+                      y: game.canvas.y + game.canvas.height / 2,
+                      width: game.canvas.width,
+                  },
+              ]
+            : [];
+        // The picture runs back only through the layout that the clip opens with: a later one would jump in first.
+        const opened = Math.min(from, opens?.toSec ?? from);
+        // A pause screen that stands at the end of it would be the first picture of the way back.
+        const stop = gameStops(facts).find((at) => at > start && at < opened && pictureStands(scene, at, opened));
+        const until = stop === undefined ? opened : stop - BEFORE_STOP_SEC;
+        const winds = own.back === "wind" && until - start >= WIND.leastWaySec;
         const back = winds
-            ? stillsBack({ earliestSec: start, latestSec: from, replayAt: start, seconds: WIND.sec }).filter((still) =>
+            ? stillsBack({ earliestSec: start, latestSec: until, replayAt: start, seconds: WIND.sec }).filter((still) =>
                   context.kept.some((part) => part.fromSec <= still.from && part.toSec >= still.to)
               )
             : [];
@@ -239,6 +284,7 @@ export class ReactionFirst extends ClipEffect<typeof PARAMS> {
                 ...back,
                 ...(winds ? scratch : []),
                 face,
+                ...below,
                 label.op,
             ],
             does: `Start with the face close from ${clockAt(from)}`,
