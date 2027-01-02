@@ -12,7 +12,7 @@ import { cleanTranscript, isHeard } from "./heard-words";
 import { readJsonFile } from "./json-file";
 import { transcriptPathFor } from "./paths";
 import { plainLength } from "./plain-length";
-import { transcribeWork } from "./prepare/words";
+import { transcribeWork } from "./prepare/transcribe-work";
 
 /**
  * Hearing a clip again with the model of this Mac, when the captions of the site lost letters. The better words are the

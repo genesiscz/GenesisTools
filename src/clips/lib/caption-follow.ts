@@ -198,14 +198,15 @@ function stayingPut(
     };
 
     for (const [index, card] of scene.entries()) {
-        if (!onAText(card, common, input) && isFree(card, common)) {
-            move();
-        } else if (!onAText(card, common, input) && coversFace(card, common, input)) {
-            run.push(index);
-        } else {
-            // A title is under it, or it is too wide here: the nearest place for this one card.
+        if (onAText(card, common, input)) {
+            // A title is under it: the nearest place for this one card.
             move();
             placed[index] = fitted(card, near, input);
+        } else if (!isFree(card, common) && coversFace(card, common, input)) {
+            run.push(index);
+        } else {
+            // Whatever else is under it (a board of the game) does not move it.
+            move();
         }
     }
 
