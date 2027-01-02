@@ -370,6 +370,7 @@ describe("pitch", () => {
         const file = run("pitch-peak", { channels: [voice(() => null)], turns });
         expect(file.readings).toHaveLength(1);
         expect(rowOf(file.readings[0], file.baselines)).toMatchObject({
+            title: "Pitch peaks and range",
             standsOut: false,
             chance: expect.stringMatching(/^of 60 windows, chance alone puts about/),
         });

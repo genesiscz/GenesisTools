@@ -1,6 +1,7 @@
 import type { Baseline } from "./baseline";
 import { byChance, standsOut } from "./chance";
 import type { Subject } from "./channel";
+import { DETECTORS } from "./detectors";
 import { QUANTITIES, type QuantityId } from "./quantity";
 import type { ErrorBar, Quality, Reading } from "./reading";
 
@@ -116,13 +117,17 @@ const LONGEST_SPOT_SEC = 30;
 export const sayWhen = ({ fromSec, toSec, peakSec }: Reading["when"]): string =>
     toSec - fromSec > LONGEST_SPOT_SEC ? `${sayTime(fromSec)} to ${sayTime(toSec)}` : sayTime(peakSec);
 
+/** Two clues can measure one quantity (both of the pitch do), so a value has the name of its clue. An old file can name a clue that is gone. */
+export const nameOf = ({ detector, quantity }: Pick<Reading, "detector" | "quantity">): string =>
+    DETECTORS.find(({ id }) => id === detector.id)?.title ?? QUANTITIES[quantity].label;
+
 export function rowOf(reading: Reading, baselines: readonly Baseline[]): ReadingRow {
     const { outcome, quantity } = reading;
     const isMeasured = outcome.state === "measured";
     const chance = chanceOf(reading, baselines);
     return {
         id: reading.id,
-        title: QUANTITIES[quantity].label,
+        title: nameOf(reading),
         at: sayWhen(reading.when),
         value: isMeasured ? sayValue(quantity, outcome.value) : "inconclusive",
         error: isMeasured

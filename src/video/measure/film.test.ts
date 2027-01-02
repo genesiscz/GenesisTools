@@ -87,8 +87,8 @@ describe("the film", () => {
         // The recorder shows these beside the rows of its timeline.
         expect(media.slice(0, 3).map(({ name }) => name)).toEqual([
             "Curves",
-            "Pitch 0:20.4",
-            "Pitch 0:20.4, time left",
+            "Pitch peaks and range 0:20.4",
+            "Pitch peaks and range 0:20.4, time left",
         ]);
     });
 

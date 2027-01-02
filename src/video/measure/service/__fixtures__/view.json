@@ -2050,7 +2050,7 @@
   },
   {
    "id": "pitch/speaker:A/141.99",
-   "title": "Pitch",
+   "title": "Typical pitch",
    "at": "0:00.0 to 4:44.0",
    "value": "inconclusive",
    "error": "16 separate stretches to compare with, 20 are needed",
@@ -2088,7 +2088,7 @@
   },
   {
    "id": "pitch/speaker:B/159.99",
-   "title": "Pitch",
+   "title": "Typical pitch",
    "at": "0:05.0 to 5:15.0",
    "value": "121 Hz",
    "error": "plus 1, minus 6, mostly from the soft ends of sentences",
@@ -2107,7 +2107,7 @@
   },
   {
    "id": "memory/speaker:B/85.00",
-   "title": "Does not remember",
+   "title": "Admitting a gap in memory",
    "at": "1:25.0",
    "value": "1 time",
    "error": "found by a list of phrases, which misses other ways to say it",
