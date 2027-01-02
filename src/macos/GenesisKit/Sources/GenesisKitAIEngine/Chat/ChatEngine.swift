@@ -1464,7 +1464,12 @@ public actor ChatEngine {
         let closed = stayingKinds, askable = askable
         // These stay here now, and no card can show them. An answer that used one stays with it.
         let kept = Set(told.values.filter { $0.staysHere && !askable.allows($0) }.map(\.ref))
-        if asking.before.contains(where: { $0.role == .model && $0.used.contains { kept.contains($0.source) } }) {
+        // So does one that stays for another reason, such as an answer by code that no card may show. The next question can mean
+        // it ("Translate that"), so it is not left out in silence.
+        if asking.before.contains(where: { message in
+            guard message.role == .model, !message.text.isEmpty, message.failureReason == nil else { return false }
+            return message.used.contains { kept.contains($0.source) } || (self.staysHere(message) && !asks.contains(message.id))
+        }) {
             leftOut(String(localized: "Earlier answers"))
         }
         // An answer that asks is marked for the door too, so that it does not hang on this one place.

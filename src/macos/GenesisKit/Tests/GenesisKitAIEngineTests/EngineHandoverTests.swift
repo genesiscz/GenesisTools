@@ -358,8 +358,9 @@ final class EngineHandoverTests: XCTestCase {
             script.plan([.say("Fine.")])
             _ = try await ask(engine, "Count", in: chat, cards: cards) { _ in }
             XCTAssertEqual(cards.all.count, 0, "code asks no model")
-            _ = try await ask(engine, "Shorter, please", in: chat, cards: cards, press: press(engine, chat, [0]))
+            let next = try await ask(engine, "Shorter, please", in: chat, cards: cards, press: press(engine, chat, [0]))
             XCTAssertEqual(cards.all.count, isShown ? 1 : 0, "\(items.count) \(staysHere)")
+            XCTAssertEqual(next.leftOut.contains("Earlier answers"), !isShown, "what stays behind is named")
             let sent = script.requests.dropFirst(before).map { String(describing: $0) }.joined()
             XCTAssertEqual(sent.contains("Priya wants the orchard sold."), isShown, "\(items.count) \(staysHere)")
         }
