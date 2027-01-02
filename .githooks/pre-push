@@ -120,6 +120,12 @@ echo "▶ placeholder-check (local needle list)..."
 stage placeholder-check bash scripts/ci/placeholder-check.sh
 stage_done
 
+# The assistant of GenesisKit comes from a private repository. Its files are read in every commit that leaves, because a
+# name that a later commit removes is public too. A push that changes none of them ends here at once.
+echo "▶ assistant-private-check (the assistant's files, each commit)..."
+stage assistant-private-check bash scripts/ci/assistant-private-check.sh "$range_base" "$local_sha"
+stage_done
+
 # A retry of a push that already passed skips the stages below (scripts/ci/push-receipt.ts): GitHub can drop the SSH
 # connection while a long hook runs, and the push then fails after a green run. The probe above always runs. Under
 # GT_PRE_PUSH_TIP=disk the stages read files that the pushed commit does not hold, so no receipt is used or written.
