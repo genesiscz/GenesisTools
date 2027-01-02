@@ -86,6 +86,21 @@ public enum CommandOutcome: Sendable, Equatable {
     case said(String, problem: String?)
 }
 
+/// Who the press of a target hands words that ask to, and the parts that go. The card shows these words in the target,
+/// and the kit makes the `Handover` of the press from them.
+public struct CommandHanding: Sendable, Equatable {
+    public var receiver: Receiver
+    /// The id of the chosen model. Nil: the receiver is no model.
+    public var model: String?
+    public var pieces: [ReleasePiece]
+
+    public init(receiver: Receiver, model: String? = nil, pieces: [ReleasePiece]) {
+        self.receiver = receiver
+        self.model = model
+        self.pieces = pieces
+    }
+}
+
 /// One thing that a command would act on, as the card shows it. What the card shows is what the app does.
 public struct CommandTarget: Sendable, Equatable {
     public enum State: Sendable, Equatable {
@@ -104,6 +119,8 @@ public struct CommandTarget: Sendable, Equatable {
     public var number: Int?
     /// It is looked at again right before the action.
     public var source: SourceRef?
+    /// For a row of a handover: the characters of what goes, with its head lines. Nil: those of `detail`.
+    public var characters: Int?
     public var seen: Date?
     /// Where the source comes from, such as an application.
     public var place: String?
@@ -121,6 +138,8 @@ public struct CommandTarget: Sendable, Equatable {
     public var state: State
     /// What it wrote or answered, as the card shows it. Nil for most.
     public var said: CommandSaid?
+    /// Set: something in this target asks, and only a press of its card hands it on.
+    public var handing: CommandHanding?
 
     public init(number: Int? = nil, source: SourceRef? = nil, seen: Date? = nil, place: String? = nil, title: String,
                 detail: String, action: CommandAction, warning: String? = nil, state: State = .offered) {
@@ -133,6 +152,69 @@ public struct CommandTarget: Sendable, Equatable {
         self.action = action
         self.warning = warning
         self.state = state
+    }
+}
+
+extension ChatOrder {
+    /// The answer waits for this card: no model goes on before the person presses. So it is drawn while the answer is made.
+    public var holdsTheAnswer: Bool {
+        command == HandoverCard.command && targets.contains { $0.state == .offered } && targets.first?.action != HandoverCard.turn
+    }
+}
+
+/// The card that hands words of a source that asks to a receiver: one command of the kit. It is no command of the app, so
+/// no model can call it, and it has no "Always".
+public enum HandoverCard {
+    public static let command = "kit.handover"
+    public static let takeBack = CommandAction.own("handover.takeBack")
+
+    /// How much goes, in words a person reads. A page is 2,500 characters here.
+    public static func size(_ characters: Int) -> String {
+        let count = characters.formatted(.number.locale(Locale(identifier: "en_US")))
+        let pages = Int((Double(characters) / 2_500).rounded())
+        return switch pages {
+        case 0: String(localized: "less than a page, \(count) characters")
+        case 1: String(localized: "about 1 page, \(count) characters")
+        default: String(localized: "about \(pages) pages, \(count) characters")
+        }
+    }
+    /// A row of a card that hands a part of the chat to somebody.
+    public static let turn = CommandAction.own("handover.turn")
+}
+
+/// Somebody that a part of the chat can go to: another model, or an agent that the app starts. The app gives them.
+public struct RelayReceiver: Sendable, Equatable, Identifiable {
+    public var id: String
+    /// What the card calls it.
+    public var name: String
+    public var receiver: Receiver
+    /// The id of the model, for a receiver that is one. Two accounts of one plan have the same `Receiver.key`.
+    public var model: String?
+    /// What the card says about it, such as the account, the folder and the permission mode of an agent.
+    public var detail: String
+    /// The account that it is billed to or runs as. The card shows it as a line of its own. Nil: the card reads it from
+    /// the model id of a plan, and else says that the one of the settings is used.
+    public var account: String?
+
+    public init(id: String, name: String, receiver: Receiver, model: String? = nil, detail: String = "",
+                account: String? = nil) {
+        self.account = account
+        self.id = id
+        self.name = name
+        self.receiver = receiver
+        self.model = model
+        self.detail = detail
+    }
+}
+
+/// A card that was made from a command of the person, under the answer that it stands under.
+public struct RelayCard: Sendable, Equatable {
+    public var message: UUID
+    public var order: ChatOrder
+
+    public init(message: UUID, order: ChatOrder) {
+        self.message = message
+        self.order = order
     }
 }
 
@@ -155,6 +237,18 @@ public struct ChatOrder: Identifiable, Sendable, Equatable {
     public var mixesKinds = false
     /// The rows are files to save, and each one shows its name and its first lines.
     public var showsFiles = false
+    /// Lines under the head of the card, such as who asks. Each one stands on a line of its own.
+    public var notes: [String] = []
+    /// What the model wrote when it asked, such as the words that it searches for. Text of a source can have told it what to
+    /// write, so the card draws it alone on one line, and no note holds it.
+    public var said: String?
+    /// The kind of source whose setting makes this card, when one setting makes all of it. An app can open that setting.
+    public var setting: SourceKind?
+    /// The rows that are ticked when the card is new. Nil: as a card of this kind starts.
+    public var ticked: Set<Int>?
+    /// The card hands a part of its chat to another model: the chat that the press makes. An app that keeps private chats
+    /// tells its store of it before the press, as of a branch.
+    public var continues: ChatID?
 
     public init(id: UUID = UUID(), command: String, app: String? = nil, targets: [CommandTarget], isChoice: Bool = false,
                 answer: UUID? = nil, title: String? = nil, mixesKinds: Bool = false, showsFiles: Bool = false) {
@@ -185,6 +279,11 @@ public protocol ChatCommand: Sendable {
     /// It may have a default, because no command is an actor: an actor that answers without the word `async` would lose
     /// its own answer to the default.
     func run(_ value: String) async -> CommandOutcome?
+    /// As `run(_:)`, with the press of the card for a target that has `handing`. It goes to the door with what the
+    /// command sends. Nil: nothing on the card asks, or no person pressed.
+    ///
+    /// It may have a default for a command that sends nothing that asks.
+    func run(_ value: String, handed: Handover?) async -> CommandOutcome?
     /// Whether doing a done action `own` a second time means something, such as opening a page again. False, as for
     /// "stop the recording": the engine runs it once. The words of the card say the same to the person.
     func repeats(_ value: String) -> Bool
@@ -198,6 +297,7 @@ public protocol ChatCommand: Sendable {
 
 extension ChatCommand {
     public func run(_ value: String) async -> CommandOutcome? { nil }
+    public func run(_ value: String, handed: Handover?) async -> CommandOutcome? { await run(value) }
     public func repeats(_ value: String) -> Bool { true }
     public func sentence(for target: CommandTarget, isDone: Bool) -> String? { nil }
     public func stepTitle(app: String?, isDone: Bool) -> String? { nil }
@@ -288,9 +388,32 @@ public protocol CommandRunner: Sendable {
 public protocol OrderActing: Sendable {
     func perform(_ order: UUID, targets: [Int], in chat: ChatID, as grant: CommandGrant) async -> ChatOrder?
     func refuse(_ order: UUID, in chat: ChatID) async -> ChatOrder?
+    /// "Answer on this Mac" on the card of a handover: this one answer goes to the model of this Mac.
+    func answerHere(_ order: UUID, in chat: ChatID) async -> ChatOrder?
+    /// A window closed or the app quits: each card of a handover ends, and nothing leaves.
+    func endHandovers(in chat: ChatID?) async
+    /// The app erased these. Their presses end, a card that waits with one of them ends as "leave out", and no card of a
+    /// handover shows their words any more. An app calls it with each erase.
+    func erased(_ refs: Set<SourceRef>) async
+    /// A card that hands a part of the chat to this receiver: each question with its answer is a row, and the last one
+    /// is ticked. Only a press of the card sends. Nil: there is nothing that may go, or this app relays nothing.
+    func offerRelay(to receiver: RelayReceiver, in chat: ChatID) async -> RelayCard?
+    /// A card that hands a part of the chat to another model of the list, with the rows of `offerRelay`. Its press sends
+    /// nothing: it makes a new chat that begins with the ticked turns, which go with the first question there. The card
+    /// holds the id of that chat in `ChatOrder.continues`. Nil: there is nothing that may go, or the model cannot be asked.
+    func offerHandOver(to model: ChatChoice.ID, in chat: ChatID) async -> RelayCard?
     /// The person changed what the card shows, such as the text of a mail. An action of another case is refused.
     func revise(_ order: UUID, target: Int, to action: CommandAction, in chat: ChatID) async -> ChatOrder?
     func undo(_ order: UUID, target: Int, in chat: ChatID) async -> ChatOrder?
     /// The ids of the commands that a card allowed for this chat.
     func allowances(in chat: ChatID) async -> Set<String>
+}
+
+extension OrderActing {
+    /// An app whose engine makes no card of a handover has nothing to answer.
+    public func answerHere(_ order: UUID, in chat: ChatID) async -> ChatOrder? { nil }
+    public func endHandovers(in chat: ChatID?) async {}
+    public func erased(_ refs: Set<SourceRef>) async {}
+    public func offerRelay(to receiver: RelayReceiver, in chat: ChatID) async -> RelayCard? { nil }
+    public func offerHandOver(to model: ChatChoice.ID, in chat: ChatID) async -> RelayCard? { nil }
 }

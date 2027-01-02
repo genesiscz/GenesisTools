@@ -123,6 +123,14 @@ final class DoorTests: XCTestCase {
         XCTAssertEqual([here, there], [.erasing, .erasing], "while an erase runs nothing leaves, also a text without a source")
     }
 
+    func testTheDoorTellsAnOwnerWhoWouldGetTheWords() async throws {
+        let world = World()
+        let door = ReleaseDoor(owners: [Listening()], rules: TestRules(book: world.book))
+        let page = Page(sources: [SourceRef(SourceKind("line"), "1")])
+        let refusal = await world.refusal(page, .thisMac, door)
+        XCTAssertEqual(refusal, .other("asked for this Mac"))
+    }
+
     func testTwoOwnersOfOneKindOrOneNameShutTheDoor() async throws {
         let world = World()
         let second = Owner("second", .afterRelease(what: ""), "capture", shelf: world.shelf)
@@ -264,6 +272,17 @@ private actor Shelf {
     var refs: Set<SourceRef>
     init(_ refs: Set<SourceRef>) { self.refs = refs }
     func erase(_ ref: SourceRef) { refs.remove(ref) }
+}
+
+private struct Listening: ReleaseOwner {
+    let id = PluginID("listening")
+    let leaving = LeavingRule.afterRelease(what: "Lines")
+    let kinds: Set<SourceKind> = [SourceKind("line")]
+
+    func existing(_ refs: Set<SourceRef>) async throws -> Set<SourceRef> { refs }
+    func existing(_ refs: Set<SourceRef>, for receiver: Receiver) async throws -> Set<SourceRef> {
+        throw ReleaseRefusal.other("asked for \(receiver == .thisMac ? "this Mac" : "outside")")
+    }
 }
 
 private struct Owner: ReleaseOwner {

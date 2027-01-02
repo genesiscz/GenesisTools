@@ -70,6 +70,11 @@ public struct ChatMessages<Row: View, Live: View>: View {
     var isBusy = false
     /// A card waits for a press at the end.
     var waits = false
+
+    /// The words of the button that leads to the end of the list.
+    static func latestTitle(waits: Bool) -> String {
+        waits ? String(localized: "Waiting for you") : String(localized: "Latest")
+    }
     /// The hit of the finder that the person stands on, and how far down it is in a long piece.
     var hit: ChatFindHit?
     var share: (ChatFindHit) -> CGFloat? = { _ in nil }
@@ -175,6 +180,8 @@ private struct FollowsByPlace: ViewModifier {
                 follow()
             }
             .onChange(of: tops) { follow() }
+            // A card that comes to wait is scrolled to, also under text of the model.
+            .onChange(of: waits) { follow() }
             .onScrollPhaseChange { old, new in
                 // Only what the person does decides whether the list follows.
                 if new == .interacting { follows = .nothing }
@@ -189,7 +196,7 @@ private struct FollowsByPlace: ViewModifier {
                         follows = .end
                         position.scrollTo(edge: .bottom)
                     } label: {
-                        Label(String(localized: "Latest"), systemImage: "arrow.down")
+                        Label(ChatMessages<EmptyView, EmptyView>.latestTitle(waits: waits), systemImage: "arrow.down")
                             .font(look.font(.caption, size: 12))
                             .foregroundColor(look.colors.textPrimary)
                             .padding(.horizontal, look.sizes.md)

@@ -13,9 +13,44 @@ public struct PluginID: Hashable, Sendable, Codable {
 public enum LeavingRule: Sendable, Equatable {
     /// Text of this owner goes to the model of this Mac only.
     case staysHere
+    /// Text may go to a receiver outside only after the person pressed a card that shows it and names that receiver.
+    case afterYes(what: String)
     /// Text may go to a model outside, after the door has asked the rules of the app. `what` tells the person in the
     /// settings what would go, such as "Words of your notes".
     case afterRelease(what: String)
+}
+
+/// The three states that a person can give a source: what its row in the settings offers.
+public enum LeavingChoice: String, Sendable, Codable, CaseIterable {
+    /// Its words go to a model outside this Mac without a question.
+    case always
+    /// A card comes before each handover.
+    case ask
+    /// Its words stay on this Mac, and no card comes.
+    case never
+
+    public func rule(what: String) -> LeavingRule {
+        switch self {
+        case .always: .afterRelease(what: what)
+        case .ask: .afterYes(what: what)
+        case .never: .staysHere
+        }
+    }
+}
+
+extension LeavingRule {
+    private var strictness: Int {
+        switch self {
+        case .staysHere: 2
+        case .afterYes: 1
+        case .afterRelease: 0
+        }
+    }
+
+    /// The one that lets less leave.
+    package static func stricter(_ one: LeavingRule, _ other: LeavingRule) -> LeavingRule {
+        other.strictness > one.strictness ? other : one
+    }
 }
 
 /// Who owns some kinds of sources, as the door has to know it. A plug-in is one, and a small app can write one by hand.
@@ -28,6 +63,16 @@ public protocol ReleaseOwner: Sendable {
     /// that used it loses its words for good. So this throws when it cannot look, such as without a permission. It never
     /// gives an empty set for "I do not know". The door asks it each time something leaves, so it should be quick.
     func existing(_ refs: Set<SourceRef>) async throws -> Set<SourceRef>
+    /// The same question, asked by the door when something is about to leave, with who would get the words. The default
+    /// asks the one above. A receiver never changes what is missing: an owner that keeps a source from this receiver
+    /// throws a refusal, such as `ReleaseRefusal.staysHere`, and never leaves it out.
+    func existing(_ refs: Set<SourceRef>, for receiver: Receiver) async throws -> Set<SourceRef>
+}
+
+extension ReleaseOwner {
+    public func existing(_ refs: Set<SourceRef>, for receiver: Receiver) async throws -> Set<SourceRef> {
+        try await existing(refs)
+    }
 }
 
 /// Who gets text. Only `thisMac` is inside: a program at an address of this Mac is outside, because nobody sees what it
@@ -119,6 +164,23 @@ public protocol RecordedContent: Sendable {
     /// The same with every text given through `cover`, which takes out keys and passwords. Only what the person typed stays as
     /// it is. A picture cannot be covered here: the app covers it before it gives it to the chat.
     func covered(by cover: (String) -> String) -> Self
+    /// The chat that sends this. A press of a card counts only in its own chat. Nil: this content is of no chat.
+    var chat: ChatID? { get }
+    /// The id of the chosen model that reads this. A press counts only for the model that its card named.
+    var model: String? { get }
+    /// Each part that asks, with its words as they stand in this content. Every one of them needs a press, and a source
+    /// that asks and stands in no part is refused.
+    var pieces: [ReleasePiece] { get }
+    /// When `staysHere`: the sources that make it stay, all of them in `pieces`, so that a press can open it. Nil: it
+    /// cannot say, such as for words without a source, and then nothing opens it.
+    var staysFor: Set<SourceRef>? { get }
+}
+
+extension RecordedContent {
+    public var chat: ChatID? { nil }
+    public var model: String? { nil }
+    public var pieces: [ReleasePiece] { [] }
+    public var staysFor: Set<SourceRef>? { nil }
 }
 
 /// Text that the door gave out for one receiver. Every way out takes this and nothing else.
@@ -148,6 +210,9 @@ public struct RequestBody: Sendable, Equatable {
 public enum ReleaseRefusal: Error, Sendable, Equatable {
     /// The plug-in, or one of its things, allows no model outside this Mac.
     case staysHere(PluginID?)
+    /// The person has to say yes first, on a card that shows these words and names this receiver. The sources are those
+    /// that no press covers. Empty: words without a source, which no card can show.
+    case asks(Set<SourceRef>)
     /// The content names a plug-in or a kind of source that the app did not give to the door.
     case unknown(String)
     /// A mistake of the app: two owners have this name or this kind. The door stays shut, also for this Mac.
@@ -181,6 +246,8 @@ public struct Leaving: Sendable, Equatable {
     public let origins: Set<PluginID>
     public let sources: Int
     public let bytes: Int
+    /// A press of the person allowed it. The log says so.
+    public var confirmed = false
 }
 
 /// What only the app can decide. Each step is a member of its own and none has a default, so an app that leaves one out does
@@ -223,14 +290,17 @@ public actor ReleaseDoor {
         self.rules = rules
     }
 
-    public func release<Content: RecordedContent>(_ content: Content, to receiver: Receiver, by route: ReleaseRoute)
+    /// `handed`: the presses of the person that still hold. Only words of a source that asks need one.
+    public func release<Content: RecordedContent>(_ content: Content, to receiver: Receiver, by route: ReleaseRoute,
+                                                  handed: [Handover] = [])
         async throws(ReleaseRefusal) -> Released<Content> {
         if let twice { throw .ownedTwice(twice) }
         let isOutside = receiver != .thisMac
         // 1. Keys, passwords and card numbers go out of every text.
         let content = content.covered(by: rules.covered)
-        // 2. Content that stays here.
-        if isOutside, content.staysHere { throw .staysHere(nil) }
+        // 2. Content that stays here, and cannot say which source makes it so.
+        let staying = content.staysHere ? content.staysFor ?? [] : []
+        if isOutside, content.staysHere, staying.isEmpty || !staying.isSubset(of: content.sources) { throw .staysHere(nil) }
         // 3. The owner of each source. It joins the origins, so a text cannot hide its plug-in by leaving it out.
         let asked = Dictionary(grouping: content.sources, by: \.kind)
         var origins = content.origins
@@ -238,21 +308,49 @@ public actor ReleaseDoor {
             guard let owner = owners[kind] else { throw .unknown(kind.rawValue) }
             origins.insert(owner.id)
         }
-        // 4. Each origin is known, and none stays here.
+        // 4. Each origin is known, and none stays here. A press does not open an owner that stays here.
+        var need = isOutside ? staying : []
         for origin in origins {
             guard let owner = names[origin] else { throw .unknown(origin.name) }
-            if isOutside, owner.leaving == .staysHere { throw .staysHere(origin) }
+            guard isOutside else { continue }
+            switch owner.leaving {
+            case .staysHere: throw .staysHere(origin)
+            case .afterYes:
+                let own = content.sources.filter { owners[$0.kind]?.id == origin }
+                // Words of an owner that asks, and no source of it: no card could show them.
+                if own.isEmpty { throw .asks([]) }
+                need.formUnion(own)
+            case .afterRelease: break
+            }
+        }
+        // 4b. A press covers exactly the parts that its card showed, for one receiver and model, in one chat.
+        let pieces = isOutside ? content.pieces : []
+        if !need.isEmpty || !pieces.isEmpty {
+            let holding = handed.filter { $0.holds(for: receiver, model: content.model, in: content.chat) }
+            var open = need.subtracting(pieces.flatMap(\.refs)), used: Set<Int> = [], isShown = open.isEmpty
+            for piece in pieces {
+                if let index = holding.firstIndex(where: { $0.covers(piece) }) {
+                    used.insert(index)
+                } else {
+                    open.formUnion(piece.refs)
+                    isShown = false
+                }
+            }
+            if !isShown { throw .asks(open) }
+            // A press for one send is used up here, also when a later step refuses.
+            for index in used where !holding[index].claim() { throw .asks(need) }
         }
         guard isOutside else {
-            try await stillThere(asked)
+            try await stillThere(asked, for: receiver)
             return Released(value: content, receiver: receiver)
         }
         // 5. Room in the budget. From here on `free` runs at every end.
-        let leaving = Leaving(receiver: receiver, route: route, tool: content.tool, origins: origins, sources: content.sources.count, bytes: content.bytes)
+        let leaving = Leaving(receiver: receiver, route: route, tool: content.tool, origins: origins, sources: content.sources.count, bytes: content.bytes,
+                              confirmed: !pieces.isEmpty)
         try await rules.reserve(leaving)
         do throws(ReleaseRefusal) {
             // 6. No erase runs, and nothing was erased.
-            try await stillThere(asked)
+            try await stillThere(asked, for: receiver)
             // 7. The person can take the access back while this waited. Without the line in the log nothing leaves.
             guard await rules.hasAccess(receiver) else { throw .noAccess }
             try await rules.record(leaving)
@@ -265,12 +363,12 @@ public actor ReleaseDoor {
         return Released(value: content, receiver: receiver)
     }
 
-    private func stillThere(_ asked: [SourceKind: [SourceRef]]) async throws(ReleaseRefusal) {
+    private func stillThere(_ asked: [SourceKind: [SourceRef]], for receiver: Receiver) async throws(ReleaseRefusal) {
         try await rules.ready()
         for (kind, refs) in asked {
             guard let owner = owners[kind] else { throw .unknown(kind.rawValue) }
             let left: Set<SourceRef>
-            do { left = try await owner.existing(Set(refs)) } catch { throw error as? ReleaseRefusal ?? .unreadable }
+            do { left = try await owner.existing(Set(refs), for: receiver) } catch { throw error as? ReleaseRefusal ?? .unreadable }
             if left != Set(refs) { throw .changed }
         }
     }

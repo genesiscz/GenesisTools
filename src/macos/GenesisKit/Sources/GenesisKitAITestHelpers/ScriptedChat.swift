@@ -19,7 +19,7 @@ public actor ScriptedChat {
         /// The models of the picker, at least one. The first one answers until another is chosen.
         public var models: [ChatChoice] = [
             Script.model("apple", nil, "Apple Intelligence", .thisMac, context: 4_096),
-            Script.model("local", "general", "A model server on this Mac", .program("Ollama"),
+            Script.model("local", "general", "Model server on this Mac", .program("Ollama"),
                          problem: "Ollama does not answer.", context: 32_000),
             Script.model("cloud", "large", "Claude (Anthropic)", .internet("Anthropic"), name: "Claude Large",
                          efforts: ["low", "medium", "high", "xhigh", "max"], standard: "high", context: 1_000_000),

@@ -26,7 +26,7 @@ struct ChatThreadView: View {
 
     var body: some View {
         ChatMessages(entries: session.entries, outline: session.outline, chat: session.id, isBusy: session.isBusy,
-                     waits: session.newestOffered != nil, hit: find.current, share: find.share(of:)) { entry, question, textTop in
+                     waits: session.isWaitingForPress, hit: find.current, share: find.share(of:)) { entry, question, textTop in
             ChatEntryView(session: session, entry: entry, question: question, detail: detail, folds: session.folds, find: find,
                           openSource: openSource, openAnswers: openAnswers, textTop: textTop)
         } live: { questionTop, textTop in
@@ -94,6 +94,8 @@ struct ChatEntryView: View {
         actions.branch = session.isBusy || entry.message.state == .removed
             ? nil : { Task { await session.branch(from: entry.id) } }
         actions.readAloud = { voice.toggle(entry.id, text: entry.message.text) }
+        let models = session.isBusy || entry.message.state == .removed ? [] : session.handOverModels
+        if !models.isEmpty { actions.handOver = (models, { model in Task { await session.handOver(to: model) } }) }
         actions.openKeptHere = openAnswers
         actions.openAnswers = openAnswers
         actions.textTop = textTop
@@ -109,7 +111,7 @@ struct ChatEntryView: View {
             isSpeaking: voice.speaking == entry.id,
             readAloudMissing: voice.missing?.answer == entry.id ? voice.missing?.text : nil,
             orders: entry.orders, newestOrder: session.newestOffered?.id, leftOut: reply?.leftOut ?? [], skill: entry.skill,
-            choices: session.choices, chosen: session.pick?.choice.id,
+            sourcesStartClosed: entry.sourcesStartClosed, choices: session.choices, chosen: session.pick?.choice.id,
             found: find.mark(of: entry.id, isQuestion: false), folds: folds, ticks: session.ticks,
             screens: session.screens(openSource),
             catalog: session.catalog, orderActions: session.orderActions, actions: actions)
@@ -175,7 +177,7 @@ struct ChatLiveView: View {
             isSpeaking: voice.speaking == reply.id,
             readAloudMissing: voice.missing?.answer == reply.id ? voice.missing?.text : nil,
             orders: reply.orders, newestOrder: session.newestOffered?.id, leftOut: reply.leftOut, skill: reply.skill,
-            choices: session.choices, chosen: session.pick?.choice.id,
+            sourcesStartClosed: reply.sourcesStartClosed, choices: session.choices, chosen: session.pick?.choice.id,
             found: find.mark(of: reply.id, isQuestion: false), folds: folds, ticks: session.ticks,
             screens: session.screens(openSource),
             catalog: session.catalog, orderActions: session.orderActions, actions: actions)

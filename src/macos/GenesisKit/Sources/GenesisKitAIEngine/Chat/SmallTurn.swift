@@ -49,7 +49,9 @@ extension ChatEngine {
         let step = board.begin(.plan, sentences.understood,
                                activity: sentences.readingQuestion)
         // A hint is made of the words of its plug-in: one that stays here gives none to a model outside.
-        let hint = model.recipient == .thisMac || plugin.leaving != .staysHere ? reader.hint(for: asking.question) : nil
+        var isOpen = false
+        if case .afterRelease = leaving(of: plugin) { isOpen = true }
+        let hint = model.recipient == .thisMac || isOpen ? reader.hint(for: asking.question) : nil
         var plan = ChatPlan(kind: .history, question: hint ?? asking.question)
         // Code reads a request to do something, so the model is not asked.
         if commands != nil, var requests = await commandWords(asking) {
@@ -101,8 +103,32 @@ extension ChatEngine {
             reading = try await wanted.use(await otherWords(wanted, of: plugin.id, writer, model, board))
         }
         turn.numberRest(reading.items, storedAnyway: result.behind)
+        var handed: [SourceItem] = []
+        let askable = turn.askable
+        if model.recipient != .thisMac, reading.answer == nil, reading.items.contains(where: askable.allows) {
+            let asks = reading.items.filter(askable.allows)
+            let open = reading.items.filter { !askable.allows($0) && !$0.staysHere }
+            let go = try await confirm(asks.map { row($0, askable: askable) }, to: model.recipient, about: model.about,
+                                       model: model.id, modelAsks: false,
+                                       opens: open, in: turn)
+            handed = asks.filter { go.contains(Handover.piece(of: $0.covered(by: setup.covered)).id) }
+            let items = open + handed
+            turn.forget(Set(reading.items.map(\.ref)).subtracting(items.map(\.ref)))
+            // Every word that the plug-in wrote can hold words of a row that the person took out.
+            reading.text = (items.isEmpty ? [] : [rendered(items, in: turn)]
+                            + (items.count < reading.items.count ? [Self.leftOutWords] : [])).joined(separator: "\n\n")
+            if items.isEmpty { reading.text = Self.leftOutWords }
+            (reading.items, reading.totals, reading.lines, reading.question) = (items, [], nil, nil)
+            (reading.guide, reading.plain, reading.staysHere) = ("", "", false)
+            if !handed.isEmpty {
+                board.stayAsking()
+                result.handedTo = (model.recipient, model.id)
+            }
+        }
         // Before the model writes, so that a stop and an error keep the mark.
-        if reading.staysHere || plugin.leaving == .staysHere || keptHere(reading.items + reading.totals) { board.stayHere() }
+        if handed.isEmpty, reading.staysHere || (!isOpen && askable.isEmpty) || keptHere(reading.items + reading.totals) {
+            board.stayHere()
+        }
         if let answer = reading.answer {
             // What code wrote needs no check.
             result.isUnchecked = true
@@ -122,6 +148,9 @@ extension ChatEngine {
             items: reading.items + Self.named(told.union(result.noted.map(\.source)).subtracting(read)))
         board.change { $0.skill = skill?.name }
         request.blockName = setup.words.blockName
+        request.chat = asking.chat
+        request.model = model.id
+        request.handed = handed
         request.tools = await specs(for: asking, model)
         request.origins.formUnion(result.noteGivers)
         request.foundStaysHere = reading.staysHere || reading.totals.contains(where: \.staysHere)

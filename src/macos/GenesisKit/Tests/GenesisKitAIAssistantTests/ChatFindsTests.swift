@@ -219,6 +219,32 @@ final class ChatFindsTests: XCTestCase {
                        ["Lanterna", "Lantern", "lan.txt", "Lan Vu"])
     }
 
+    func testARowOfTheAppWithAThingIsFilteredByTheTypedWords() {
+        let own = ["Lantern note", "Invoice"].map { title in
+            NamedThing(id: title, symbol: "note", title: title,
+                       chip: ChatChip(.sources([SourceRef(SourceKind("notes"), title)]), label: title, symbol: "note"))
+        }
+        XCTAssertEqual(ChatMentions.matching("lan", among: own).map(\.title), ["Lantern note"])
+    }
+
+    func testTheSearchOfTheAppIsAskedAtEachLetterAndAnOldAnswerIsDropped() async {
+        let finder = ChatFinder(ChatFindSources(pause: .zero, things: { words in
+            if words == "l" { try? await Task.sleep(for: .milliseconds(300)) }
+            return [NamedThing(id: words, symbol: "note", title: "answer for \(words)")]
+        }))
+        finder.type("l")
+        try? await Task.sleep(for: .milliseconds(50))
+        finder.type("la")
+        await finder.settle()
+        XCTAssertEqual(finder.found.map(\.title), ["answer for la"])
+        try? await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(finder.found.map(\.title), ["answer for la"], "the slow answer came late and was dropped")
+        XCTAssertEqual(ChatMentions.matching("zz", among: finder.found).map(\.title), ["answer for la"])
+        finder.type("x")
+        await finder.settle()
+        XCTAssertEqual(finder.found.map(\.title), ["answer for x"], "one letter is enough for the app")
+    }
+
     func testWithoutAnAttachmentOfTheAppNoPersonIsOffered() async {
         let finder = finder(FakeFiles(), FakeContacts([ChatContact(name: "Priya Raman", address: nil)]))
         finder.sources.contactAttachment = nil

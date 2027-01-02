@@ -1,4 +1,5 @@
 // The rules of the session, with invented words. The cases come from Rewinder's tests of the chat.
+import SwiftUI
 import XCTest
 import GenesisKitAIBorder
 import GenesisKitAITestHelpers
@@ -59,6 +60,49 @@ private func desk(step: Duration = .zero, clock: (() -> TimeInterval)? = nil,
 
 @MainActor
 final class ChatSessionTests: XCTestCase {
+    func testAnAppWithoutDictationOrAPageForModelsHasNeitherControl() {
+        let shelf = ChatShelf(kept: ChatMemory(), doNotSave: { false }, mask: { $0 }, keys: AssistantKeys(prefix: "invented."))
+        var setup = AssistantSetup.inventedApp(talker: ScriptedChat(store: shelf, step: .zero) { [] }, store: shelf)
+        let full = ChatComposerOfSession(session: AssistantDesk(setup).open, openAnswers: {})
+        XCTAssertNotNil(full.dictation)
+        XCTAssertNotNil(full.actions.openAnswers)
+        (setup.hasDictation, setup.hasAnswersPage) = (false, false)
+        let bare = ChatComposerOfSession(session: AssistantDesk(setup).open, openAnswers: {})
+        XCTAssertNil(bare.dictation)
+        XCTAssertNil(bare.actions.openAnswers)
+    }
+
+    func testANewChatStandsInTheListWhileItsFirstAnswerRuns() async throws {
+        let session = desk(step: .milliseconds(200))
+        session.open.draft = "What about the lanterns?"
+        session.open.send()
+        func isListed() -> Bool { session.chats.contains { $0.id == session.open.id } }
+        for _ in 0..<150 where !isListed() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(session.open.isBusy, "the answer still runs")
+        XCTAssertTrue(isListed())
+        session.open.stop()
+        await session.settled()
+    }
+
+    /// The list scrolls to it and its button says so, also while the answer under it is not done.
+    func testACardOfAHandOverWaitsAtTheEndOfTheList() {
+        let chat = desk().open!
+        func card(_ state: CommandTarget.State) -> ChatEntry {
+            var target = CommandTarget(title: "Lanterns", detail: "Two are lit.", action: .own("Lanterns"))
+            target.state = state
+            var entry = ChatEntry(message: ChatMessage(role: .model, text: "Text before the card.", created: Date()))
+            entry.orders = [ChatOrder(command: HandoverCard.command, targets: [target])]
+            return entry
+        }
+        chat.show([card(.offered)])
+        XCTAssertNil(chat.newestOffered, "no key presses it")
+        XCTAssertTrue(chat.isWaitingForPress)
+        XCTAssertEqual(ChatMessages<EmptyView, EmptyView>.latestTitle(waits: chat.isWaitingForPress), "Waiting for you")
+        chat.show([card(.refused)])
+        XCTAssertFalse(chat.isWaitingForPress)
+        XCTAssertEqual(ChatMessages<EmptyView, EmptyView>.latestTitle(waits: false), "Latest")
+    }
+
     func testASecondQuestionWaitsUntilTheFirstIsStored() async throws {
         let shelf = ChatShelf(kept: ChatMemory(), doNotSave: { false }, mask: { $0 }, keys: AssistantKeys(prefix: "invented."))
         let talker = GatedTalker(ScriptedChat(store: shelf, step: .zero) { [] })
@@ -115,6 +159,23 @@ final class ChatSessionTests: XCTestCase {
         for _ in 0..<1_000 { await Task.yield() }
         XCTAssertEqual(session.open.entries.last?.orders.first?.targets.map(\.state), order.targets.map(\.state))
         XCTAssertEqual(order.targets.map(\.state), [.offered])
+    }
+
+    /// No key presses the card of a handover: not Return, and not Command Return after it stood there.
+    func testNoKeyPressesTheCardOfAHandover() async throws {
+        var now: TimeInterval = 100
+        let session = desk(clock: { now })
+        session.open.draft = "open"
+        session.open.send()
+        await session.settled()
+        var card = try XCTUnwrap(session.open.entries.last?.orders.first)
+        card.command = HandoverCard.command
+        session.open.replace(card)
+        now += 10
+        XCTAssertNil(session.open.newestOffered)
+        session.open.commandReturn()
+        for _ in 0..<1_000 { await Task.yield() }
+        XCTAssertEqual(session.open.entries.last?.orders.first?.targets.map(\.state), [.offered])
     }
 
     func testAKeyRunsACardOnlyAfterItStoodThereForASecond() async throws {

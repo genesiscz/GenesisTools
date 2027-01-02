@@ -441,6 +441,12 @@ public struct ChatComposer: View {
             ?? values.destination?.model ?? String(localized: "Model")
     }
 
+    /// What the button shows. The help and VoiceOver always have the whole name.
+    var shownModelName: String {
+        guard isNarrow, let pick = values.pick else { return modelName }
+        return ChatModelWords.short(modelName, provider: pick.choice.provider)
+    }
+
     private var modelButton: some View {
         Button {
             (showsEfforts, showsCommands) = (false, false)
@@ -454,10 +460,12 @@ public struct ChatComposer: View {
                         place: values.pick?.choice.destination.place ?? .thisMac))
                         .foregroundColor(look.colors.textSecondary)
                 }
-                Text(verbatim: modelName)
+                Text(verbatim: shownModelName)
                     .foregroundColor(look.colors.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    // A short name keeps its width, so that its version is not cut.
+                    .fixedSize(horizontal: isNarrow && shownModelName.count <= 20, vertical: false)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(look.colors.textTertiary)
@@ -466,7 +474,7 @@ public struct ChatComposer: View {
         }
         .buttonStyle(ChatToolButtonStyle())
         .keyboardShortcut("m", modifiers: [.command, .shift])
-        .help(String(localized: "Choose the model (Shift Command M)"))
+        .help(String(localized: "\(modelName). Choose the model (Shift Command M)"))
         .accessibilityLabel(String(localized: "Model"))
         .accessibilityValue(modelName)
         .accessibilityIdentifier("chat.model")
@@ -478,9 +486,11 @@ public struct ChatComposer: View {
                     actions.choose(id)
                     actions.focus()
                 },
-                setUp: {
-                    showsModels = false
-                    actions.openAnswers?()
+                setUp: actions.openAnswers.map { open in
+                    {
+                        showsModels = false
+                        open()
+                    }
                 })
         }
     }

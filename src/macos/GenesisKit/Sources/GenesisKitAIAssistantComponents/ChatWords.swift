@@ -80,6 +80,7 @@ public nonisolated enum ChatWords {
     /// Only a lookup finds sources. A lookup that found none says so.
     static func foundWords(_ step: ChatStep) -> String? {
         guard case .lookup = step.kind, step.state == .done else { return nil }
+        guard step.looked else { return nil }
         return step.found.isEmpty ? String(localized: "none found") : String(localized: "\(step.found.count) found")
     }
 
@@ -126,7 +127,11 @@ public nonisolated enum ChatWords {
                            words: AssistantWords = .standard) -> String? {
         var parts = [model, seconds.map(duration), usageLine(usage)].compactMap { $0 }
         if let destination {
-            if let line = words.sentLine(sent, destination) {
+            // The model of this Mac got nothing sent to it. What an earlier try sent names who got it.
+            var to = destination
+            if let other = sent?.to { to.model = other }
+            let counted = sent?.to == nil && destination.place == .thisMac ? nil : sent
+            if let line = words.sentLine(counted, to) {
                 parts.append(line)
             } else if isDone, place(destination) != .internet {
                 parts.append(String(localized: "Nothing left this Mac"))
@@ -159,7 +164,9 @@ public nonisolated enum ChatWords {
     /// is written, and when it is done.
     package static func activity(of reply: ChatReply, words: AssistantWords) -> String? {
         guard reply.state == .working else { return nil }
-        if let running = reply.work.steps.last(where: { $0.state == .working }) { return running.title }
+        // A card that waits for the person stops everything else, also in the middle of a step and of the text.
+        if reply.orders.contains(where: \.holdsTheAnswer), let activity = reply.activity { return activity }
+        if let running = reply.work.steps.last(where: { $0.state == .working }) { return reply.activity ?? running.title }
         guard reply.text.isEmpty else { return nil }
         return reply.activity ?? words.lookingThrough
     }

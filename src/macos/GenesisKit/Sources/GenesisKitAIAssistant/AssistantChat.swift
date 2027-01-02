@@ -396,7 +396,8 @@ public final class AssistantChat: ObservableObject, Identifiable {
         isBusy = true
         pacer = ChatPacer()
         newest = nil
-        if entries.isEmpty, live.reply == nil { title = question }
+        let isFirst = entries.isEmpty && live.reply == nil
+        if isFirst { title = question }
         live.reply = waiting
         // A private chat asks only once the shelf knows it, so that no line of it is written.
         let hiding = hiding
@@ -404,8 +405,15 @@ public final class AssistantChat: ObservableObject, Identifiable {
         running = Task { [weak self] in
             await hiding?.value
             var last: ChatReply?
+            // A new chat stands in the list from its first question on: its question is stored by the first reply.
+            var isUnlisted = isFirst
             for await reply in stream ?? ask() {
                 guard let self, turn?.token == token else { return }
+                if isUnlisted, !isPrivate {
+                    isUnlisted = false
+                    await desk.reloadList()
+                    guard turn?.token == token else { return }
+                }
                 last = reply
                 turn?.reply = reply
                 draw(reply)
@@ -484,7 +492,16 @@ public final class AssistantChat: ObservableObject, Identifiable {
     public var newestOffered: ChatOrder? {
         let shown = live.reply.map { $0.state == .working ? [] : $0.orders }
             ?? entries.last { $0.message.role == .model }?.orders ?? []
-        return shown.last { !ticks.ticked($0).isEmpty }
+        // No key presses the card of a handover.
+        return shown.last { $0.command != HandoverCard.command && !ticks.ticked($0).isEmpty }
+    }
+
+    /// A card waits for a press at the end of the list: one of a command, or one of a hand-over.
+    public var isWaitingForPress: Bool {
+        let shown = live.reply?.orders ?? entries.last { $0.message.role == .model }?.orders ?? []
+        return newestOffered != nil || shown.contains { order in
+            order.command == HandoverCard.command && order.targets.contains { $0.state == .offered }
+        }
     }
 
     public func runNewestOffered() {
@@ -539,6 +556,9 @@ public final class AssistantChat: ObservableObject, Identifiable {
         var actions = ChatOrderActions()
         actions.perform = { [weak self] in _ = self?.perform($0, targets: $1, as: $2) }
         actions.refuse = { [weak self] in _ = self?.refuse($0) }
+        actions.answerHere = { [weak self] in _ = self?.answerHere($0) }
+        actions.openSetting = setup.openSourceSetting
+        actions.open = { [desk] new in Task { await desk.openContinued(new) } }
         actions.undo = { [weak self] in _ = self?.undo($0, target: $1) }
         actions.allowAlways = { [weak self] in _ = self?.allowAlways($0, targets: $1) }
         actions.allowPreset = { [weak self] in _ = self?.allowPreset($0, targets: $1) }
@@ -560,6 +580,11 @@ public final class AssistantChat: ObservableObject, Identifiable {
         replace(running)
         return Task { [orders = doors.orders, chat = self.id] in
             if let edited { _ = await orders?.revise(id, target: 0, to: .draft(edited), in: chat) }
+            // A hand-over makes a new chat. It is kept where this one is, and the store has to know before it makes it.
+            if let new = order.continues, let shelf = setup.store as? ChatShelf {
+                await hiding?.value
+                await shelf.keepBranch(new, of: chat)
+            }
             let done = await orders?.perform(id, targets: targets, in: chat, as: grant)
             if grant == .chat { await readAllowances() }
             guard let done else {
@@ -569,8 +594,16 @@ public final class AssistantChat: ObservableObject, Identifiable {
                 }
                 return replace(lost)
             }
-            replace(done)
+            // A press of a card of a hand-over answers with rows that still run. The answer that goes with them may
+            // have settled them already, and the older copy must not take their place.
+            let isOld = done.targets.contains { $0.state == .running }
+                && self.order(id)?.targets.contains { $0.state == .running || $0.state == .offered } == false
+            if !isOld { replace(done) }
             if isOpen { say(done, targets) }
+            // The new chat opens with the cursor in its field.
+            if isOpen, let new = done.continues, done.targets.contains(where: { if case .done = $0.state { true } else { false } }) {
+                await desk.openContinued(new)
+            }
         }
     }
 
@@ -608,6 +641,47 @@ public final class AssistantChat: ObservableObject, Identifiable {
         }
     }
 
+    /// A card that hands a part of this chat to another model or an agent. The app gives the receiver. Only a press of
+    /// the card sends. False: there is nothing that may go.
+    @discardableResult
+    public func relay(to receiver: RelayReceiver) async -> Bool {
+        guard !isBusy, let card = await doors.orders?.offerRelay(to: receiver, in: id),
+              let place = entries.firstIndex(where: { $0.message.id == card.message }) else { return false }
+        entries[place].orders.append(card.order)
+        noteOffered([card.order])
+        return true
+    }
+
+    /// The models that this chat can be handed to: those of the list but its own. Empty: there is nothing to offer.
+    public var handOverModels: [ChatChoice] {
+        guard setup.offersHandOver, doors.orders != nil, desk.choices.count >= 2 else { return [] }
+        return desk.choices.filter { $0.id != pick?.choice.id }
+    }
+
+    /// The card that hands a part of this chat to another model of the list. Its press makes a new chat, and nothing is
+    /// sent before the first question there.
+    @discardableResult
+    public func handOver(to model: ChatChoice.ID) async -> Bool {
+        guard !isBusy, let card = await doors.orders?.offerHandOver(to: model, in: id),
+              let place = entries.firstIndex(where: { $0.message.id == card.message }) else {
+            attachNote = String(localized: "Nothing of this chat can go to that model.")
+            return false
+        }
+        entries[place].orders.append(card.order)
+        noteOffered([card.order])
+        return true
+    }
+
+    /// "Answer on this Mac" on the card of a handover.
+    @discardableResult
+    public func answerHere(_ id: UUID) -> Task<Void, Never>? {
+        guard order(id) != nil else { return nil }
+        return Task { [orders = doors.orders, chat = self.id] in
+            guard let card = await orders?.answerHere(id, in: chat) else { return }
+            replace(card)
+        }
+    }
+
     @discardableResult
     public func undo(_ id: UUID, target: Int) -> Task<Void, Never>? {
         guard order(id) != nil else { return nil }
@@ -631,7 +705,8 @@ public final class AssistantChat: ObservableObject, Identifiable {
         live.reply?.orders.first { $0.id == id } ?? entries.lazy.flatMap(\.orders).first { $0.id == id }
     }
 
-    private func replace(_ order: ChatOrder) {
+    /// Internal, so that a test can put a card into a chat.
+    func replace(_ order: ChatOrder) {
         if let index = live.reply?.orders.firstIndex(where: { $0.id == order.id }) { live.reply?.orders[index] = order }
         for entry in entries.indices {
             if let index = entries[entry].orders.firstIndex(where: { $0.id == order.id }) {

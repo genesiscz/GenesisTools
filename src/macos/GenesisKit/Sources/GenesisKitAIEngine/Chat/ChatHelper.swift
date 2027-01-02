@@ -13,6 +13,24 @@ struct Prepared {
     var sources: [Int: SourceItem]
     /// Something that may only stay on this Mac went into the request.
     var keepsHere: Bool
+    /// The parts that ask. None of them is in `request`: each one goes only after a card showed it.
+    var rows: [AskedRow] = []
+    var items: [PieceID: [SourceItem]] = [:]
+    var turns: [PieceID: EarlierTurn] = [:]
+    /// Writes the words of the rows that are left, each with its number.
+    var turn: EngineTurn
+    /// The id of the model, which a press names.
+    var modelID = ""
+    /// What goes along without a press.
+    var opens: [SourceItem] = []
+}
+
+/// The card of a helper while it shows the parts that ask. It has the id of the card of the helper, and that one comes
+/// back with the press or when the person leaves the parts out.
+struct HelperCard {
+    var chat: ChatID
+    var order: ChatOrder
+    var made: Prepared
 }
 
 extension ChatEngine {
@@ -23,7 +41,7 @@ extension ChatEngine {
             guard choice.destination.problem == nil,
                   let about = providers.first(where: { $0.about.id == choice.id.provider && $0 is any ChatProvider })?.about,
                   about.writes == .sentences else { return nil }
-            let account = about.keepsCopyBetween ? choice.id.model?.split(separator: "/").first.map(String.init) : nil
+            let account = Self.account(of: about, named: choice.id.model)
             return HelperModel(id: choice.id, name: choice.model ?? choice.name, provider: about.name,
                                account: account, isPaid: about.isPaidPerCall, destination: choice.destination)
         }
@@ -41,6 +59,7 @@ extension ChatEngine {
     /// Makes, or makes again, what goes to the helper. A press sends exactly what the last call returned.
     public func helperPackage(_ order: UUID, task: String?, model: ChatChoice.ID?, in chat: ChatID) async
         -> HelperPackage? {
+        restoreHelper(order, in: chat)
         // Nothing is made again under a helper that runs.
         guard find(order, in: chat)?.order.targets.first?.state != .running else { return nil }
         return await package(order, task: task, model: model, in: chat)
@@ -100,6 +119,7 @@ extension ChatEngine {
     }
 
     private func prepare(_ ask: HelperAsk, _ chosen: HelperModel, order: UUID, chat: ChatID) async throws -> Made {
+        await readRules()
         let settings = await settings()
         guard let standard = providers.first(where: { $0.about.id == chosen.id.provider }) as? any ChatProvider else {
             throw ProviderProblem(words: String(localized: "This model cannot be asked."))
@@ -121,15 +141,20 @@ extension ChatEngine {
                                     destination: ChatDestination(place: .thisMac, model: "")), yield: { _ in })
         let asking = Asking(chat: chat, question: ask.task, attachments: attached[chat] ?? [], before: messages, all: messages, old: [])
         // The last answer comes along, when who gets the task may have its words.
-        let (told, turns) = try await earlier(asking, for: recipient) { board.leftOut($0) }
-        let last = Array(turns.suffix(1))
-        let kind = EngineTurn.Kind(receiver: recipient, budget: ChatBudget.of(contextTokens: traits.contextTokens))
+        let (told, turns) = try await earlier(asking, for: recipient, admitsAsking: true) { board.leftOut($0) }
+        let asks = recipient == .thisMac ? [] : askingAnswers(messages, told: told)
+        // One that asks is a row of the card and no part of the history before the press.
+        let newest = turns.last
+        let asked = newest?.id.map(asks.contains) == true ? newest : nil
+        let last = asked == nil ? Array(turns.suffix(1)) : []
+        let kind = EngineTurn.Kind(receiver: recipient, budget: ChatBudget.of(contextTokens: traits.contextTokens),
+                                   askable: askable)
         let book = ChatNumbers(SourceBook(messages.flatMap(\.used), atLeast: highest))
         let open: @Sendable () async throws -> Released<EarlierChat> = {
             try await self.opened(asking, last, for: recipient, marking: board)
         }
         let turn = EngineTurn(asking, kind, board: board, book: book, now: setup.now, calendar: setup.calendar, open: open)
-        let material: Material
+        var material: Material
         do {
             var unused = Result()
             material = try await self.material(for: ask.task, in: turn, readsNotes: false, &unused)
@@ -138,6 +163,39 @@ extension ChatEngine {
             throw error
         }
         await ended(turn.id)
+        var items: [PieceID: [SourceItem]] = [:], earlierTurns: [PieceID: EarlierTurn] = [:]
+        var rows: [AskedRow] = [], opens: [SourceItem] = []
+        let leftBefore = helperLeft[order] ?? []
+        for one in material.pending {
+            if !one.open.isEmpty {
+                material.origins.insert(one.plugin.id)
+                material.texts.append(rendered(one.open, in: turn))
+                opens += one.open
+            }
+            for item in one.asks {
+                let row = row(item, askable: turn.askable)
+                if leftBefore.contains(row.piece.id) {
+                    turn.leftOut(one.plugin.name)
+                } else {
+                    items[row.piece.id, default: []].append(item)
+                    rows.append(row)
+                }
+            }
+        }
+        material.text = material.texts.joined(separator: "\n\n")
+        if let asked, let id = asked.id {
+            let shown = EarlierTurn(question: asked.question, answer: setup.covered(asked.answer), used: asked.used,
+                                    staysHere: asked.staysHere)
+            let piece = shown.piece(id)
+            if leftBefore.contains(piece.id) {
+                board.leftOut(String(localized: "Earlier answers"))
+            } else {
+                earlierTurns[piece.id] = shown
+                rows.append(AskedRow(piece: piece, title: shown.question, place: String(localized: "Earlier answer"),
+                                     text: shown.answer, why: String(localized: "It was made from things that ask."),
+                                     whyAll: String(localized: "All of these were made from things that ask.")))
+            }
+        }
         var sources = turn.items
         for used in last.flatMap(\.used) where sources[used.number] == nil {
             sources[used.number] = told[used.source] ?? SourceItem(ref: used.source, time: used.time)
@@ -150,7 +208,8 @@ extension ChatEngine {
             question: ask.task, isTyped: false, found: material.text, origins: material.origins, items: Array(turn.items.values),
             foundStaysHere: material.staysHere)
         let kept = Prepared(ask: ask, request: request, recipient: recipient, provider: provider, model: chosen,
-                            sources: sources, keepsHere: board.staysHere || request.staysHere)
+                            sources: sources, keepsHere: board.staysHere || request.staysHere, rows: AskedRow.merged(rows), items: items,
+                            turns: earlierTurns, turn: turn, modelID: Self.modelID(chosen.id, traits.model), opens: opens)
         return Made(kept: kept, text: Self.shownText(covered(request)), leftOut: board.reply.leftOut)
     }
 
@@ -167,16 +226,14 @@ extension ChatEngine {
 
     /// The press on the card, or a task that the person typed and allowed for a model on this Mac. The helper gets no
     /// tool, so it has no helper and does nothing.
-    func askHelper(_ order: UUID, _ ask: HelperAsk, in chat: ChatID) async -> (CommandOutcome, CommandSaid?) {
-        if prepared[order]?.ask != ask, ask.model != nil,
-           find(order, in: chat)?.order.targets.first?.warning == nil {
-            _ = await package(order, task: nil, model: nil, in: chat)
-        }
-        guard let made = prepared[order], made.ask == ask else {
+    func askHelper(_ order: UUID, _ ask: HelperAsk, in chat: ChatID,
+                   handing: (made: Prepared, press: Handover)? = nil) async -> (CommandOutcome, CommandSaid?) {
+        if handing == nil { await prepareHelper(order, ask, in: chat) }
+        guard let made = handing?.made ?? prepared[order], made.ask == ask else {
             return (.failed(String(localized: "Look at what goes along first, then press again.")), nil)
         }
         do {
-            let released = try await release(made.request, to: made.recipient)
+            let released = try await release(made.request, to: made.recipient, handed: handing.map { [$0.press] })
             guard released.value == covered(made.request) else {
                 return (.failed(String(localized: "What would go has changed. Look at it again.")), nil)
             }
@@ -221,6 +278,126 @@ extension ChatEngine {
             }
             return (.failed(String(localized: "The helper could not write an answer.")), nil)
         }
+    }
+
+    /// A press on a helper that has no package yet makes it. One that is paid for needs a look first.
+    func prepareHelper(_ order: UUID, _ ask: HelperAsk, in chat: ChatID) async {
+        guard prepared[order]?.ask != ask, ask.model != nil, find(order, in: chat)?.order.targets.first?.warning == nil
+        else { return }
+        _ = await package(order, task: nil, model: nil, in: chat)
+    }
+
+    // MARK: - What asks
+
+    /// The press on a helper whose package leaves out parts that ask: its card becomes the card of a handover, with one
+    /// row for each part. Nothing is sent. Nil: no part asks, or this is no helper.
+    func showRows(of order: UUID, in chat: ChatID) async -> ChatOrder? {
+        guard let found = find(order, in: chat), found.order.targets.count == 1,
+              found.order.targets[0].state != .running,
+              let ask = HelperAsk(action: found.order.targets[0].action) else { return nil }
+        await prepareHelper(order, ask, in: chat)
+        guard let made = prepared[order], made.ask == ask, !made.rows.isEmpty,
+              var card = find(order, in: chat)?.order else { return nil }
+        helperCards[order] = HelperCard(chat: chat, order: card, made: made)
+        let who = "\(made.model.provider) · \(made.model.name)"
+        card.command = HandoverCard.command
+        card.app = who
+        card.title = String(localized: "Send to \(who)?")
+        card.targets = made.rows.map { row in
+            var target = CommandTarget(source: row.piece.refs.count == 1 ? row.piece.refs.first : nil, place: row.place,
+                                       title: row.title, detail: row.text, action: HandoverCard.turn, warning: row.why)
+            target.seen = row.time
+            target.characters = row.characters
+            return target
+        }
+        let shared = Self.sayOnce(made.rows, on: &card.targets)
+        switch ask.asker {
+        case .person: card.notes = [String(localized: "You asked.")]
+        case .app: card.notes = [String(localized: "The app asks, because the model of this Mac cannot answer.")]
+        case .model(let why):
+            card.notes = [String(localized: "The model asks for this.")]
+            card.said = Self.line(setup.covered(why))
+        }
+        card.setting = Self.setting(of: made.rows)
+        let about = providers.first { $0.about.id == made.model.id.provider }?.about
+        if let account = Self.accountLine(made.model.account, of: about) { card.notes.append(account) }
+        card.notes.append(String(localized: "The task: \(covered(made.request).question)"))
+        if let shared { card.notes.append(shared) }
+        if let open = openNote(made.opens) { card.notes.append(open) }
+        if !made.request.history.isEmpty { card.notes.append(String(localized: "The last answer goes along.")) }
+        let onCard = made.rows.count { if case .turn = $0.piece.id { true } else { false } }
+        let asked = (try? await chats.messages(of: chat)).map(Self.answered) ?? 0
+        if let behind = Self.behindNote(asked - made.request.history.count - onCard) { card.notes.append(behind) }
+        card.ticked = Set(card.targets.indices)
+        change(order, in: chat) { $0 = card }
+        cardRefs[order] = (chat, Set(made.rows.flatMap(\.piece.refs)))
+        return card
+    }
+
+    /// The card of the helper is a card of a helper again.
+    func restoreHelper(_ order: UUID, in chat: ChatID) {
+        guard let held = helperCards[order], held.chat == chat else { return }
+        helperCards[order] = nil
+        change(order, in: chat) { $0 = held.order }
+    }
+
+    /// "Leave these out": the helper's card comes back, and its next press sends without them.
+    func leaveOutOfHelper(_ order: UUID, in chat: ChatID) -> ChatOrder? {
+        guard let held = helperCards[order], held.chat == chat else { return nil }
+        helperLeft[order, default: []].formUnion(held.made.rows.map(\.piece.id))
+        // The package stays as it was shown, and it never held them.
+        var made = held.made
+        (made.rows, made.items, made.turns) = ([], [:], [:])
+        prepared[order] = made
+        restoreHelper(order, in: chat)
+        return find(order, in: chat)?.order
+    }
+
+    /// The press of the card: one send to the helper, with exactly the rows that are ticked.
+    func sendToHelper(_ order: UUID, targets: [Int], in chat: ChatID, as grant: CommandGrant) async -> ChatOrder? {
+        guard let held = helperCards[order], held.chat == chat else { return nil }
+        let places = Array(Set(targets).filter(held.made.rows.indices.contains)).sorted()
+        guard !places.isEmpty, let ask = HelperAsk(action: held.order.targets[0].action) else {
+            return find(order, in: chat)?.order
+        }
+        // Used up before anything waits, so that a second press finds nothing.
+        restoreHelper(order, in: chat)
+        change(order, in: chat) { $0.targets[0].state = .running }
+        var made = held.made
+        let chosen = places.map { made.rows[$0] }
+        let ids = Set(chosen.map(\.piece.id))
+        helperLeft[order, default: []].formUnion(made.rows.map(\.piece.id).filter { !ids.contains($0) })
+        let items = chosen.flatMap { made.items[$0.piece.id] ?? [] }
+        var request = made.request
+        if !items.isEmpty {
+            request.found = [request.found, rendered(items, in: made.turn)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            request.items += items
+            request.handed = items
+            for (number, item) in made.turn.items { made.sources[number] = item }
+        }
+        for row in chosen {
+            guard case .turn(let id) = row.piece.id, let turn = made.turns[row.piece.id] else { continue }
+            request.asking[request.history.count] = id
+            request.history.append(turn)
+        }
+        request.model = made.modelID
+        made.request = request
+        // An answer that was made from handed words goes to no model without a new card.
+        made.keepsHere = true
+        let press = Handover(pieces: chosen.flatMap(\.pieces), receiver: made.recipient, model: made.modelID, chat: nil)
+        let sent = made
+        let (outcome, said) = await turns.press(chat, {
+            await self.askHelper(order, ask, in: chat, handing: (sent, press))
+        })
+        change(order, in: chat) {
+            switch outcome {
+            case .done, .said(_, nil): $0.targets[0].state = .done(setup.now(), grant, undo: nil)
+            case .failed(let why), .said(_, let why?): $0.targets[0].state = .failed(why)
+            }
+            $0.targets[0].said = said
+        }
+        prepared[order] = nil
+        return find(order, in: chat)?.order
     }
 
     /// "Ask Opus to …" as the whole question: the card and the words for it. Nil when the words name no model, so the

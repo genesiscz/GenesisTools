@@ -2,7 +2,8 @@
 //
 //  ChatSourcesView.swift
 //
-//  The sources behind an answer, as cards with their picture. The ones that the answer cites come first.
+//  The sources behind an answer, as cards with their picture, or as compact rows when the app asks for them and no
+//  source has one. The ones that the answer cites come first.
 //
 
 import GenesisKitAIBorder
@@ -32,6 +33,7 @@ public struct ChatSourcesView: View {
     }
 
     @Environment(\.assistantLook) private var look
+    @Environment(\.assistantWords) private var words
 
     /// So many are shown first. More would push the answer out of view.
     nonisolated static let shownFirst = 6
@@ -52,9 +54,10 @@ public struct ChatSourcesView: View {
         let (shown, large) = Self.shown(of: sources, showsAll: folds.isOpen(key),
                                         isShortAnswer: isShortAnswer)
         let picturesKey = "\(answer)/pictures"
-        let isOpen = !startsClosed || folds.isOpen(picturesKey)
+        let closes = startsClosed
+        let isOpen = !closes || folds.isOpen(picturesKey)
         VStack(alignment: .leading, spacing: look.sizes.sm) {
-            if startsClosed {
+            if closes {
                 Button { folds.set(picturesKey, !isOpen) } label: {
                     HStack(spacing: look.sizes.xs) {
                         heading
@@ -66,7 +69,7 @@ public struct ChatSourcesView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Sources, \(sources.count)"))
+                .accessibilityLabel("\(title), \(sources.count)")
                 .accessibilityValue(isOpen ? String(localized: "Open") : String(localized: "Closed"))
             } else {
                 heading.accessibilityAddTraits(.isHeader)
@@ -79,12 +82,17 @@ public struct ChatSourcesView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(String(localized: "Sources"))
+        .accessibilityLabel(title)
+    }
+
+    /// A small model writes no numbers, so nobody knows which of these its answer used. An app can say that in the title.
+    private var title: String {
+        (sources.contains(where: \.isCited) ? nil : words.sourcesWithoutNumbers) ?? String(localized: "Sources")
     }
 
     private var heading: some View {
         HStack(spacing: look.sizes.xs) {
-            Text("Sources")
+            Text(verbatim: title)
                 .font(look.font(.caption, size: 12).weight(.semibold))
                 .foregroundColor(look.colors.textSecondary)
             Text(verbatim: "\(sources.count)")
@@ -93,7 +101,19 @@ public struct ChatSourcesView: View {
         }
     }
 
-    private func cards(_ shown: [ChatSource], large: Bool) -> some View {
+    @ViewBuilder private func cards(_ shown: [ChatSource], large: Bool) -> some View {
+        if look.rowsWithoutPicture, shown.allSatisfy({ screens.picture(of: $0, isLarge: true) == nil }) {
+            VStack(alignment: .leading, spacing: look.sizes.xs) {
+                ForEach(shown) { source in
+                    ChatSourceCard(source: source, screens: screens, isRow: true)
+                }
+            }
+        } else {
+            grid(shown, large: large)
+        }
+    }
+
+    private func grid(_ shown: [ChatSource], large: Bool) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: large ? 300 : Self.cardWidth, maximum: large ? 360 : .infinity),
                                      spacing: 10, alignment: .top)],
                   alignment: .leading, spacing: 10) {
@@ -107,11 +127,15 @@ public struct ChatSourcesView: View {
 private struct ChatSourceCard: View {
     let source: ChatSource
     let screens: PluginScreens
+    var isRow = false
 
     @Environment(\.assistantLook) private var look
     @Environment(\.assistantWords) private var words
     @State private var isHovered = false
     @State private var read: (any Sendable)?
+
+    /// A row costs no picture, so it reads at once what its menu says. A card waits for the pointer.
+    private var loads: Bool { isRow || isHovered || Self.isUsedWithoutPointer }
 
     /// VoiceOver and the keyboard open the menu of a card that no pointer was on.
     private static var isUsedWithoutPointer: Bool {
@@ -119,9 +143,11 @@ private struct ChatSourceCard: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: isRow ? .topTrailing : .bottomTrailing) {
             // lint-rules-ignore: short list (the sources of one answer, drawn lazily)
-            Button { screens.open(source) } label: { card }
+            Button { screens.open(source) } label: {
+                if isRow { row } else { card }
+            }
                 .buttonStyle(.plain)
                 .help(source.item.title ?? words.openSource)
                 .accessibilityLabel(String(localized: "Source \(source.number), \(words.sourceLabel(source))"))
@@ -136,7 +162,7 @@ private struct ChatSourceCard: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .padding(.trailing, look.sizes.xs)
-            .padding(.bottom, look.sizes.xs)
+            .padding(.vertical, look.sizes.xs)
             .help(String(localized: "Actions for this source"))
             .accessibilityLabel(String(localized: "Actions for source \(source.number)"))
         }
@@ -146,8 +172,8 @@ private struct ChatSourceCard: View {
                 .stroke(isHovered ? look.colors.accent.opacity(0.4) : look.colors.glassBorder, lineWidth: 1)
         )
         .onHover { isHovered = $0 }
-        .task(id: isHovered || Self.isUsedWithoutPointer ? source.item.ref.id : nil) {
-            guard isHovered || Self.isUsedWithoutPointer, let found = await screens.load(source), !Task.isCancelled else { return }
+        .task(id: loads ? source.item.ref.id : nil) {
+            guard loads, let found = await screens.load(source), !Task.isCancelled else { return }
             read = found
         }
         .contextMenu { screens.menu(of: source, loaded: read) }
@@ -195,4 +221,56 @@ private struct ChatSourceCard: View {
         .contentShape(Rectangle())
     }
 
+    /// Number, place, title, one line of the text and the address. Nothing is kept free for a picture.
+    private var row: some View {
+        HStack(alignment: .top, spacing: look.sizes.sm) {
+            Text(verbatim: "\(source.number)")
+                .font(look.font(.mono, size: 11, weight: .bold))
+                .foregroundColor(look.colors.accent)
+                .frame(minWidth: 18, minHeight: 18)
+                .background(look.colors.accentSubtle, in: Capsule())
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: words.sourceLabel(source))
+                    .font(look.font(.caption, size: 11, weight: .regular))
+                    .foregroundColor(look.colors.textSecondary)
+                    .lineLimit(1)
+                HStack(spacing: look.sizes.xs) {
+                    Text(verbatim: source.item.title ?? source.item.place ?? "")
+                        .font(look.font(.caption, size: 12).weight(.semibold))
+                        .foregroundColor(look.colors.textPrimary)
+                        .lineLimit(1)
+                    screens.badge(of: source)
+                }
+                if let line = Self.oneLine(source.item.text) {
+                    Text(verbatim: line)
+                        .font(look.font(.caption, size: 12, weight: .regular))
+                        .foregroundColor(look.colors.textSecondary)
+                        .lineLimit(1)
+                }
+                if let link = Self.link(source.item.address) {
+                    Text(verbatim: link)
+                        .font(look.font(.caption, size: 11, weight: .regular))
+                        .foregroundColor(look.colors.accent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(look.sizes.sm)
+        // The ellipsis lies here.
+        .padding(.trailing, look.sizes.xl)
+        .contentShape(Rectangle())
+    }
+
+    private static func oneLine(_ text: String) -> String? {
+        let line = text.split(whereSeparator: \.isWhitespace).prefix(40).joined(separator: " ")
+        return line.isEmpty ? nil : line
+    }
+
+    /// A web page without its scheme. Another address says nothing to a person.
+    private static func link(_ address: URL?) -> String? {
+        guard let address, ["http", "https"].contains(address.scheme?.lowercased()), let host = address.host() else { return nil }
+        return host + address.path()
+    }
 }

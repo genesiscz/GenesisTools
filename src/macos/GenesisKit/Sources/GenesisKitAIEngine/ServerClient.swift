@@ -74,19 +74,19 @@ public struct ServerClient: Sendable {
     /// the port, or when the system cannot say what the program is.
     public func program(at address: URL) throws(ProviderProblem) -> ListenerFacts {
         guard ServerAddress.isThisMac(address), let port = UInt16(exactly: address.port ?? 80) else {
-            throw ProviderProblem(words: String(localized: "\(appName) sends text only to a program on this Mac, at an address that starts with http://127.0.0.1, http://[::1] or http://localhost."))
+            throw ProviderProblem.unsent(String(localized: "\(appName) sends text only to a program on this Mac, at an address that starts with http://127.0.0.1, http://[::1] or http://localhost."))
         }
         let found = listeners(port)
         let place = Self.place(address)
         guard !found.isEmpty else {
-            throw ProviderProblem(words: String(localized: "Nothing listens at \(place). Start the program, then ask again."))
+            throw ProviderProblem.unsent(String(localized: "Nothing listens at \(place). Start the program, then ask again."))
         }
         guard let first = found.first, found.allSatisfy(\.isVerified) else {
-            throw ProviderProblem(words: String(localized: "\(appName) cannot tell which program listens at \(place), so it sends it nothing."))
+            throw ProviderProblem.unsent(String(localized: "\(appName) cannot tell which program listens at \(place), so it sends it nothing."))
         }
         guard found.allSatisfy({ $0.key == first.key }) else {
             let names = Set(found.map(\.name)).sorted().formatted(.list(type: .and))
-            throw ProviderProblem(words: String(localized: "More than one program listens at \(place) (\(names)), so \(appName) sends nothing."))
+            throw ProviderProblem.unsent(String(localized: "More than one program listens at \(place) (\(names)), so \(appName) sends nothing."))
         }
         return first
     }
@@ -181,7 +181,7 @@ public struct ServerClient: Sendable {
         case .service(let one) where one.host != nil: return body.receiver
         default:
             if case .proxyFile = place { throw ServerRefusal.notAllowed }
-            throw ProviderProblem(words: String(localized: "This text may not go to a server."))
+            throw ProviderProblem.unsent(String(localized: "This text may not go to a server."))
         }
     }
 
@@ -211,21 +211,21 @@ public struct ServerClient: Sendable {
                 }
             }
             guard await allowed(receiver) else {
-                throw ProviderProblem(words: String(localized: "\(service.name) has no access to \(words.content)."))
+                throw ProviderProblem.unsent(String(localized: "\(service.name) has no access to \(words.content)."))
             }
             if case .proxyFile = place {
                 // The key goes to the address in the file it came from, and to no other one.
                 guard let through else { throw ServerRefusal.notAllowed }
                 let access = try proxyAccess()
                 guard through == access.address else {
-                    throw ProviderProblem(words: String(localized: "The address of ai-proxy changed. Ask again."))
+                    throw ProviderProblem.unsent(String(localized: "The address of ai-proxy changed. Ask again."))
                 }
                 saved = access.key
             }
             if through == nil {
                 saved = usableKey(service.provider)
                 guard saved != nil else {
-                    throw ProviderProblem(words: String(localized: "Add your \(service.name) API key under \(words.settings)."))
+                    throw ProviderProblem.unsent(String(localized: "Add your \(service.name) API key under \(words.settings)."))
                 }
             }
         case .thisMac, .app:
@@ -233,7 +233,7 @@ public struct ServerClient: Sendable {
         }
         // Only a service behind the proxy gets the key of the proxy.
         if case .proxyFile = place, saved == nil { throw ServerRefusal.notAllowed }
-        guard let url else { throw ProviderProblem(words: String(localized: "This text may not go to a server.")) }
+        guard let url else { throw ProviderProblem.unsent(String(localized: "This text may not go to a server.")) }
         var request = URLRequest(url: url)
         if let body {
             request.httpMethod = "POST"
@@ -263,7 +263,7 @@ public struct ServerClient: Sendable {
         let now = try program(at: address)
         guard now.key == listener else {
             let place = Self.place(address)
-            throw ProviderProblem(words: String(localized: "Another program listens at \(place) now: \(now.name). \(appName) sends it nothing."))
+            throw ProviderProblem.unsent(String(localized: "Another program listens at \(place) now: \(now.name). \(appName) sends it nothing."))
         }
     }
 }

@@ -9,6 +9,8 @@ enum Step: Sendable {
     case call(String, [String: JSONValue])
     /// Something happens in the world while the model is at work.
     case run(@Sendable () async -> Void)
+    /// The request ends with this error.
+    case fail(any Error & Sendable)
     /// The model says no more until the turn is stopped.
     case hang
 }
@@ -26,6 +28,8 @@ final class Script: @unchecked Sendable {
     var usesTools = true
     var recipient = Receiver.thisMac
     var otherWords: [String: [String]] = [:]
+    /// As a provider that makes a sentence of every error that it does not know.
+    var hidesErrors = false
 
     /// The questions that a small model was asked for a plan.
     var plannedQuestions: [String] { lock.withLock { questions } }
@@ -88,12 +92,13 @@ struct ScriptedModel: ChatProvider {
                             number += 1
                             script.take(try await run(ToolCall(id: "\(number)", name: name, arguments: arguments)).value)
                         case .run(let happens): await happens()
+                        case .fail(let error): throw error
                         case .hang: try await Task.sleep(for: .seconds(3_600))
                         }
                     }
                     continuation.finish()
                 } catch {
-                    continuation.finish(throwing: error)
+                    continuation.finish(throwing: script.hidesErrors ? ProviderProblem(words: "The answer could not be read.") : error)
                 }
             }
             continuation.onTermination = { _ in task.cancel() }

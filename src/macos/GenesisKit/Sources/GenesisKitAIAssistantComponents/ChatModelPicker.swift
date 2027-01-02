@@ -79,6 +79,16 @@ nonisolated public enum ChatModelWords {
         }
     }
 
+    /// The model without the company, for a narrow place: "Claude Opus 5.6" of "Claude (Anthropic)" is "Opus 5.6".
+    /// A word is only dropped when the provider names it and a name is left, so a version number is never cut.
+    public static func short(_ model: String, provider: String) -> String {
+        let words = model.split(separator: " ")
+        guard words.count > 1, words[1].first?.isLetter == true else { return model }
+        let company = provider.split { !$0.isLetter }.map { $0.lowercased() }
+        guard company.contains(words[0].lowercased()) else { return model }
+        return words.dropFirst().joined(separator: " ")
+    }
+
     /// Such as "1M" or "128K".
     public static func window(_ tokens: Int?) -> String? {
         guard let tokens, tokens >= 1_000 else { return nil }
@@ -95,6 +105,8 @@ public struct ChatModelPicker: View {
     public let chosen: ChatChoice.ID?
     public let choose: (ChatChoice.ID) -> Void
     public let setUp: () -> Void
+    /// False: nothing was given to `setUp`, so the list has no button for it.
+    public let hasSetUp: Bool
 
     @State private var search = ""
     /// The row that Return takes. The arrows move it.
@@ -112,11 +124,12 @@ public struct ChatModelPicker: View {
     }
 
     public init(choices: [ChatChoice], chosen: ChatChoice.ID?, choose: @escaping (ChatChoice.ID) -> Void,
-                setUp: @escaping () -> Void) {
+                setUp: (() -> Void)?) {
         self.choices = choices
         self.chosen = chosen
         self.choose = choose
-        self.setUp = setUp
+        self.setUp = setUp ?? {}
+        hasSetUp = setUp != nil
     }
 
     public var body: some View {
@@ -205,12 +218,14 @@ public struct ChatModelPicker: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, look.sizes.sm)
                     .padding(.leading, 24)
-                Button(String(localized: "Set Up…"), action: setUp)
-                    .controlSize(.small)
-                    .padding(.horizontal, look.sizes.sm)
-                    .padding(.leading, 24)
-                    .padding(.vertical, look.sizes.xxs)
-                    .accessibilityLabel(String(localized: "Set up \(group.name)"))
+                if hasSetUp {
+                    Button(String(localized: "Set Up…"), action: setUp)
+                        .controlSize(.small)
+                        .padding(.horizontal, look.sizes.sm)
+                        .padding(.leading, 24)
+                        .padding(.vertical, look.sizes.xxs)
+                        .accessibilityLabel(String(localized: "Set up \(group.name)"))
+                }
             } else {
                 ForEach(group.choices) { row($0) }
             }

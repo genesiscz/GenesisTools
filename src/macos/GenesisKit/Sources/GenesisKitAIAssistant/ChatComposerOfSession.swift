@@ -34,9 +34,11 @@ struct ChatComposerOfSession: View {
     @Environment(\.assistantWords) private var words
 
     var body: some View {
-        ChatComposer(draft: $session.draft, values: values, rules: session.commandRules, dictation: session.dictation,
+        ChatComposer(draft: $session.draft, values: values, rules: session.commandRules, dictation: dictation,
                      showsAttachPanel: $showsDay, actions: actions)
     }
+
+    var dictation: ChatDictation? { session.desk.setup.hasDictation ? session.dictation : nil }
 
     private var values: ChatComposer.Values {
         var values = ChatComposer.Values()
@@ -63,7 +65,7 @@ struct ChatComposerOfSession: View {
         return values
     }
 
-    private var actions: ChatComposer.Actions {
+    var actions: ChatComposer.Actions {
         var actions = ChatComposer.Actions()
         actions.send = { session.send() }
         actions.stop = { session.stop() }
@@ -98,7 +100,7 @@ struct ChatComposerOfSession: View {
             showsDay = false
         }
         actions.framePart = session.framePart
-        actions.openAnswers = openAnswers
+        actions.openAnswers = session.desk.setup.hasAnswersPage ? openAnswers : nil
         actions.close = close
         actions.inWindow = inWindow
         return actions

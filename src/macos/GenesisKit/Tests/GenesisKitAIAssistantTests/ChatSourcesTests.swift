@@ -23,6 +23,16 @@ final class ChatSourcesTests: XCTestCase {
         XCTAssertFalse(ChatSourcesView.shown(of: Array(mixed.prefix(2)), showsAll: false, isShortAnswer: false).large)
     }
 
+    func testAThingWithoutADateNamesItsPlaceAndNoTime() {
+        func label(_ date: Date) -> String {
+            let item = SourceItem(ref: SourceRef(SourceKind("note"), "1"), time: date, title: "Goals", text: "", place: "Notes")
+            return AssistantWords.standard.sourceLabel(ChatSource(number: 1, item: item, isCited: false))
+        }
+        XCTAssertEqual(label(.distantPast), "Notes")
+        XCTAssertTrue(label(Date()).hasPrefix("Notes, "), "control")
+        XCTAssertEqual(AssistantWords.standard.sourceChip(.distantPast, "Notes"), "Notes")
+    }
+
     /// The place of an answer has as many cards as the answer will show, so nothing jumps when it comes.
     func testThePlaceOfAnAnswerHasItsCardsAndItsLines() {
         func outline(characters: Int, sources: Int, cited: Int) -> ChatOutline {

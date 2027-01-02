@@ -37,10 +37,10 @@ nonisolated public enum ChatMentions {
     }
 
     /// The names that start with the typed words come first, then those that hold them.
-    /// The things without a filter were found by their own search, so they only keep their order and come last.
+    /// What a search found (`isFound`) only keeps its order and comes last.
     public static func matching(_ typed: String, among mentions: [NamedThing]) -> [NamedThing] {
-        let outside = mentions.filter { $0.filter == nil }
-        let mentions = mentions.filter { $0.filter != nil }
+        let outside = mentions.filter(\.isFound)
+        let mentions = mentions.filter { !$0.isFound }
         let wanted = folded(typed).trimmingCharacters(in: .whitespaces)
         var taken: [String: Int] = [:]
         let starting = mentions.filter { folded($0.title).hasPrefix(wanted) }

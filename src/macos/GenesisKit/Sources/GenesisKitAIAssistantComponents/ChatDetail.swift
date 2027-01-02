@@ -40,6 +40,6 @@ nonisolated public enum ChatDetail: String, CaseIterable, Identifiable, Sendable
 
     /// A click on a step wins over the setting. A step that failed stays open with its reason.
     public func isOpen(_ step: ChatStep, chosen: Bool?) -> Bool {
-        chosen ?? (self == .everything || step.state == .failed)
+        chosen ?? (step.state == .failed || self == .everything && !step.startsClosed)
     }
 }

@@ -18,6 +18,8 @@ public struct ChatStepsView: View {
     private var folds: ChatFolds { givenFolds ?? ownFolds }
     public let screens: PluginScreens
     public let catalog: CommandCatalog
+    /// False: nothing left, so no step offers the text that the model got.
+    public let modelGot: Bool
     public let openSource: (ChatSource) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -25,7 +27,7 @@ public struct ChatStepsView: View {
     /// Without `folds` the view remembers by itself what was opened. A list gives its own, because it forgets its rows.
     public init(answer: UUID, steps: [ChatStep], sources: [ChatSource] = [], detail: ChatDetail = .everything,
          folds: ChatFolds? = nil, screens: PluginScreens = PluginScreens(), catalog: CommandCatalog = CommandCatalog([]),
-         openSource: @escaping (ChatSource) -> Void = { _ in }) {
+         modelGot: Bool = true, openSource: @escaping (ChatSource) -> Void = { _ in }) {
         self.answer = answer
         self.steps = steps
         self.sources = sources
@@ -33,14 +35,22 @@ public struct ChatStepsView: View {
         givenFolds = folds
         self.screens = screens
         self.catalog = catalog
+        self.modelGot = modelGot
         self.openSource = openSource
+    }
+
+    /// Under an opened step: the link to the text of a lookup.
+    static func offersText(_ step: ChatStep, modelGot: Bool) -> Bool {
+        guard case .lookup = step.kind else { return false }
+        return step.state != .failed && !step.result.isEmpty && modelGot
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(steps) { step in
                 ChatStepRow(answer: answer, step: step, sources: sources, detail: detail, folds: folds,
-                            isLast: step.id == steps.last?.id, screens: screens, catalog: catalog, openSource: openSource)
+                            isLast: step.id == steps.last?.id, screens: screens, catalog: catalog, modelGot: modelGot,
+                            openSource: openSource)
                     .transition(reduceMotion ? .identity : .offset(y: 4).combined(with: .opacity))
             }
         }
@@ -59,6 +69,7 @@ private struct ChatStepRow: View {
     let isLast: Bool
     let screens: PluginScreens
     let catalog: CommandCatalog
+    let modelGot: Bool
     let openSource: (ChatSource) -> Void
 
     @State private var isHovered = false
@@ -69,7 +80,13 @@ private struct ChatStepRow: View {
     private var key: String { "\(answer)/\(step.id)" }
     private var isOpen: Bool { detail.isOpen(step, chosen: folds.chosen(key)) }
     private var found: [ChatSource] { step.found.compactMap { number in sources.first { $0.number == number } } }
-    private var hasContent: Bool { !step.arguments.isEmpty || !step.result.isEmpty || !found.isEmpty }
+    /// A lookup whose text never left has no text to open.
+    private var showsResult: Bool {
+        if step.state != .failed, case .lookup = step.kind { return ChatStepsView.offersText(step, modelGot: modelGot) }
+        return !step.result.isEmpty
+    }
+
+    private var hasContent: Bool { !step.arguments.isEmpty || showsResult || !found.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: look.sizes.xs) {
@@ -113,12 +130,26 @@ private struct ChatStepRow: View {
         }
     }
 
-    private var head: some View {
-        // lint-rules-ignore: short list (the steps of one answer)
-        Button {
-            folds.set(key, !isOpen)
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: look.sizes.sm) {
+    /// A step with nothing under it is no button: a button that is off draws its words pale, also the reason of a failure.
+    @ViewBuilder private var head: some View {
+        if hasContent {
+            // lint-rules-ignore: short list (the steps of one answer)
+            Button {
+                folds.set(key, !isOpen)
+            } label: {
+                headLine
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .accessibilityLabel(isOpen ? String(localized: "Hide details of \(step.title)")
+                                       : String(localized: "Show details of \(step.title)"))
+        } else {
+            headLine.accessibilityElement(children: .combine)
+        }
+    }
+
+    private var headLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: look.sizes.sm) {
                 Text(verbatim: step.title)
                     .font(look.font(.caption, size: 13))
                     .foregroundColor(step.state == .failed ? look.colors.error : look.colors.textPrimary)
@@ -143,12 +174,6 @@ private struct ChatStepRow: View {
             }
             .frame(minHeight: 20)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!hasContent)
-        .onHover { isHovered = $0 }
-        .accessibilityLabel(isOpen ? String(localized: "Hide details of \(step.title)")
-                                   : String(localized: "Show details of \(step.title)"))
     }
 
     private var content: some View {
@@ -158,7 +183,7 @@ private struct ChatStepRow: View {
                 thought
             } else {
                 if !found.isEmpty { foundSources }
-                if !step.result.isEmpty { result }
+                if showsResult { result }
             }
         }
         .padding(.bottom, look.sizes.xs)

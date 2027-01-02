@@ -22,6 +22,12 @@ public struct AssistantSetup {
     public var catalog: CommandCatalog
     /// The microphone of the field.
     public var dictation: ChatDictation
+    /// False: the app has no dictation, and the field shows no microphone.
+    public var hasDictation = true
+    /// False: the app has no page for models, and the field and its list of models have no button to it.
+    public var hasAnswersPage = true
+    /// False: the chat does not offer "Hand to Another Model…". With it on, it does when there are two models or more.
+    public var offersHandOver = true
     /// Reads the text of an added picture on this Mac.
     public var pictureText: AttachReader.Recognition
     /// Whether a question only asks to remember a thing. It needs no model.
@@ -81,6 +87,8 @@ public struct AssistantSetup {
     public var helperPackage: ((UUID, String?, ChatChoice.ID?, ChatID) async -> HelperPackage?)?
     /// The switch "Propose things to remember".
     public var proposes: () -> Bool = { true }
+    /// Opens the setting that makes a source ask before its words leave. Nil: the card names the setting and links nowhere.
+    public var openSourceSetting: ((SourceKind) -> Void)?
     /// Makes a routine of a question. Nil while nothing runs routines: an answer then does not offer it.
     public var runEvery: ((String) -> Void)?
     /// Finds the question that keeps coming back. Nil while nothing runs routines.
