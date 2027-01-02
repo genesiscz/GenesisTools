@@ -1,3 +1,4 @@
+import GenesisKit
 import SwiftUI
 
 /// A picture for one shot: from the free archives, or an own one with its licence.
@@ -30,7 +31,7 @@ struct PictureSheet: View {
             .padding(.top, 14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let failure = finder.failure {
-                Text(verbatim: "\(failure.sentence) \(failure.detail)").font(ClipsFont.read(13)).foregroundStyle(skin(.warning)).lineLimit(3).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                FailureInline(failure.report("Take the picture"), form: .compact, identifier: "clips-picture-failure").padding(.bottom, 8)
             }
             HStack(spacing: 10) {
                 if finder.isTaking { Text("Taking the picture").font(ClipsFont.read(13)).foregroundStyle(skin(.second)) }
@@ -68,10 +69,7 @@ struct PictureSheet: View {
         case .start: note("Pictures from Openverse and NASA. Only licences that this kind of video takes come.")
         case .searching: note("Asking the archives. This takes a few seconds.")
         case .failed(let failure):
-            HStack(spacing: 10) {
-                note(failure.sentence)
-                Button("Try again") { finder.search() }.buttonStyle(.clipsKey()).fixedSize()
-            }
+            FailureInline(failure.report("Search for pictures"), form: .compact, identifier: "clips-search-failure") { finder.search() }
         case .found(let answer):
             ForEach(answer.failed, id: \.self) { Text(verbatim: $0).font(ClipsFont.read(12.5)).foregroundStyle(skin(.warning)) }
             if answer.pictures.isEmpty {

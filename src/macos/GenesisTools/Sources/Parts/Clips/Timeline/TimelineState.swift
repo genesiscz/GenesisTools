@@ -28,6 +28,15 @@ final class TimelineState {
         hover = nil
     }
 
+    /// The clip was changed. When all that plays was on screen, all of it still is: an undo of a cut brings the end back into
+    /// view. Everything else stays where it is.
+    func follow(gaps: [ClosedRange<Double>], played next: ClosedRange<Double>?) {
+        let wasWhole = played.map(scale.holds) ?? false
+        if scale.gaps != gaps { scale = scale.with(gaps: gaps) }
+        played = next
+        if wasWhole, let next, !scale.holds(next) { scale.show(next) }
+    }
+
     /// It shows exactly what plays, or all of it.
     var isFitted: Bool { played.map(scale.shows) ?? scale.isFitted }
 

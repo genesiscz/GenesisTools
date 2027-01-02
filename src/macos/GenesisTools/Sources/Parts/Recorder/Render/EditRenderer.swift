@@ -723,7 +723,11 @@ private struct SourceAudioMix {
     let composition: AVMutableComposition
     let clips: [TimelineMap.Placed]
     let leadUs: Int64
-    let ramps: [(startUs: Int64, endUs: Int64, from: Double, to: Double)]
+    /// The output times of the hard cuts (`Declick`) and the length of the movie without its cards.
+    let cuts: [Int64]
+    let lengthUs: Int64
+    /// The joins whose sound crosses over (`JoinSound`).
+    let crossings: [JoinSound.Crossing]
 
     /// A file's time zero is at originUs on the source clock. A looping inset repeats on the picture's period,
     /// including silence if its sound is shorter or starts later than its picture. `muted` source ranges (a lane's
@@ -738,14 +742,20 @@ private struct SourceAudioMix {
         guard available.isValid, available.start.isNumeric, available.end.isNumeric, available.duration > .zero else { return [] }
         let soundStart = available.start.convertScale(1_000_000, method: .roundHalfAwayFromZero).value
         let soundEnd = available.end.convertScale(1_000_000, method: .roundHalfAwayFromZero).value
-        var normal: AVMutableCompositionTrack?, changed: AVMutableCompositionTrack?
+        // A looping file has sound wherever the movie asks for it; any other one from its first sample to its last.
+        let heardFrom = periodUs == nil ? max(span.lowerBound, originUs + soundStart) : span.lowerBound
+        let heardTo = periodUs == nil ? min(span.upperBound, originUs + soundEnd) : span.upperBound
+        let windows = JoinSound.windows(crossings, sound: heardFrom..<max(heardFrom, heardTo))
+        // By lane (JoinSound.lane) and by whether the speed changes, in the order 0, 1, 2, 3.
+        var made: [Int: AVMutableCompositionTrack] = [:]
 
-        func soundTrack(changesSpeed: Bool) throws -> AVMutableCompositionTrack {
-            if let track = changesSpeed ? changed : normal { return track }
+        func soundTrack(lane: Int, changesSpeed: Bool) throws -> AVMutableCompositionTrack {
+            let key = lane * 2 + (changesSpeed ? 1 : 0)
+            if let track = made[key] { return track }
             guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
                 throw EditRenderer.RenderError.badComposition("could not add a sound track")
             }
-            if changesSpeed { changed = track } else { normal = track }
+            made[key] = track
             return track
         }
         func insert(from: Int64, to: Int64, origin: Int64, under placed: TimelineMap.Placed) throws {
@@ -760,7 +770,8 @@ private struct SourceAudioMix {
             }
             let start = at(from), duration = at(to) - start
             guard part.duration > .zero, duration > .zero else { return }
-            let output = try soundTrack(changesSpeed: speed != 1)
+            let lane = JoinSound.lane(outStartUs: placed.outStartUs, windows: windows)
+            let output = try soundTrack(lane: lane, changesSpeed: speed != 1)
             try output.insertTimeRange(part, of: track, at: start)
             if speed != 1 {
                 output.scaleTimeRange(CMTimeRange(start: start, duration: part.duration), toDuration: duration)
@@ -770,7 +781,8 @@ private struct SourceAudioMix {
         do {
             for placed in clips {
                 let clip = placed.clip
-                let start = max(span.lowerBound, clip.fromUs), end = min(span.upperBound, clip.toUs)
+                let more = JoinSound.handles(of: clip, windows: windows)
+                let start = max(span.lowerBound, clip.fromUs - more.headUs), end = min(span.upperBound, clip.toUs + more.tailUs)
                 guard start < end else { continue }
                 var origin = originUs
                 if let periodUs, start > origin { origin += (start - origin) / periodUs * periodUs }
@@ -786,19 +798,31 @@ private struct SourceAudioMix {
                 } while origin < end
             }
         } catch {
-            for track in [normal, changed].compactMap({ $0 }) { composition.removeTrack(track) }
+            for track in made.values { composition.removeTrack(track) }
             throw error
         }
-        let inputs = [normal, changed].compactMap { $0 }.map { levels(of: $0, gain: gain) }
-        // The player's own choice is another one than the export's, and it is heard 30 to 45 ms early in a slowed part.
-        if changed != nil { inputs.last?.audioTimePitchAlgorithm = .spectral }
-        return inputs
+        return made.sorted { $0.key < $1.key }.map { key, track in
+            let parameters = levels(of: track, gain: gain, lane: key / 2, windows: windows)
+            // The player's own choice is another one than the export's, and it is heard 30 to 45 ms early in a slowed part.
+            if key % 2 == 1 { parameters.audioTimePitchAlgorithm = .spectral }
+            return parameters
+        }
     }
 
-    /// The gain of the source and the short ramps at the cuts. Both tracks of a source get the same.
-    private func levels(of output: AVMutableCompositionTrack, gain: Float) -> AVMutableAudioMixInputParameters {
+    /// The gain of the source, the short ramps at the hard cuts and the fades of its lane at the crossed joins.
+    private func levels(of output: AVMutableCompositionTrack, gain: Float, lane: Int,
+                        windows: [JoinSound.Window]) -> AVMutableAudioMixInputParameters {
         let parameters = AVMutableAudioMixInputParameters(track: output)
-        if gain == 0 || ramps.isEmpty {
+        // A crossed join has its fade, so it takes no dip.
+        let ramps = Declick.ramps(at: cuts.filter { cut in !windows.contains { $0.atUs == cut } }, lengthUs: lengthUs)
+        if gain != 0, !windows.isEmpty {
+            let points = JoinSound.envelope(lane: lane, windows: windows, dips: ramps, lengthUs: lengthUs)
+            for (start, end) in zip(points, points.dropFirst()) {
+                parameters.setVolumeRamp(fromStartVolume: gain * Float(start.volume), toEndVolume: gain * Float(end.volume),
+                                         timeRange: CMTimeRange(start: EditRenderer.us(start.us + leadUs),
+                                                                duration: EditRenderer.us(end.us - start.us)))
+            }
+        } else if gain == 0 || ramps.isEmpty {
             let end = EditRenderer.us(leadUs + (clips.last?.outEndUs ?? 0))
             parameters.setVolumeRamp(fromStartVolume: gain, toEndVolume: gain, timeRange: CMTimeRange(start: .zero, duration: end))
         } else {
@@ -1417,7 +1441,8 @@ struct EditRenderer {
         var inputs: [AVMutableAudioMixInputParameters] = []
         if project.audio.include {
             let mix = SourceAudioMix(composition: composition, clips: TimelineMap.placed(project), leadUs: cardSpans.leadUs,
-                                     ramps: Declick.ramps(at: Declick.cuts(in: project), lengthUs: project.outputDurationUs))
+                                     cuts: Declick.cuts(in: project), lengthUs: project.outputDurationUs,
+                                     crossings: JoinSound.crossings(in: project))
             let movieSpan = 0..<project.source.durationUs
             var played = Set(project.movieTracksPlayed(lanes, facts: facts))
             for lane in lanes where lane.source != .music && lane.source != .voiceover {

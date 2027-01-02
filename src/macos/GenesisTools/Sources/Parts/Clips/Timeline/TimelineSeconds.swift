@@ -62,6 +62,8 @@ struct ClipWindow: Equatable {
         other.show(range)
         return abs(other.span - span) < 0.05 && abs(other.start - start) < 0.05
     }
+    /// Both ends of a stretch are on screen.
+    func holds(_ range: ClosedRange<Double>) -> Bool { start - 0.02 <= range.lowerBound && range.upperBound <= end + 0.02 }
     private static let room = 0.045
 
     /// The same clip after a cut: what is on screen stays there.

@@ -42,23 +42,25 @@ export async function setSeries({
         throw new Error("There is a kind of video with this name already");
     }
 
-    const base = readSeries(from ?? key);
+    const first = readSeries(from ?? key);
     const allowed: readonly string[] = LICENCES;
     const unknown = licences?.find((licence) => !allowed.includes(licence));
 
-    if (unknown || licences?.length === 0) {
+    if (unknown !== undefined || licences?.length === 0) {
         throw new Error(`A kind of video takes at least one of these licences: ${LICENCES.join(", ")}`);
     }
 
-    const spoken = language ?? base.language;
-    const speaker = voice || spoken !== base.language ? await speakerOf(base, spoken, voice) : base.voice;
+    const spoken = language ?? first.language;
+    const speaker = voice || spoken !== first.language ? await speakerOf(first, spoken, voice) : null;
+    // Another change may be saved while the voices are read, so what was not asked for is taken from the file as it is now.
+    const base = readSeries(from ?? key);
 
     return saveSeries({
         ...base,
         id: key,
         title: name || base.title,
-        language: spoken,
-        voice: speaker,
+        language: speaker ? spoken : (language ?? base.language),
+        voice: speaker ?? base.voice,
         look: { ...base.look, ...look },
         rules: {
             ...base.rules,

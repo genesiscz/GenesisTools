@@ -27,6 +27,9 @@ const answerSchema = z.object({
 /** A picture that names a partner or a copyright is not NASA's alone, and NASA's rules do not free it. */
 const SOMEBODY_ELSE = /©|copyright|\b(ESA|JAXA|CSA)\b/i;
 
+/** Some pictures name the copyright only in their text. A partner named there says nothing about who owns the picture. */
+const COPYRIGHTED = /©|\bcopyright\b/i;
+
 const fileOf = (links: ReadonlyArray<{ href: string }>, size: string) =>
     links.find(({ href }) => href.includes(`~${size}.`))?.href;
 
@@ -51,7 +54,9 @@ export const nasa: Archive = {
             }
 
             const author = about.photographer ?? about.secondary_creator ?? null;
-            const isNotOnlyNasa = SOMEBODY_ELSE.test([author, about.secondary_creator].join(" "));
+            const isNotOnlyNasa =
+                SOMEBODY_ELSE.test([author, about.secondary_creator].join(" ")) ||
+                COPYRIGHTED.test(about.description ?? "");
 
             return [
                 {

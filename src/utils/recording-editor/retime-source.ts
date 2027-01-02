@@ -98,7 +98,9 @@ export function retimeSource(
 
     const kept = edit.clips.flatMap((clip) => {
         const [part] = span("a part that plays", [{ ...clip, startUs: clip.fromUs, endUs: clip.toUs }]) ?? [];
-        return part ? [{ id: clip.id, speed: clip.speed, fromUs: part.startUs, toUs: part.endUs }] : [];
+        const { id, speed, joinSound } = clip;
+        const mark = joinSound ? { joinSound } : {};
+        return part ? [{ id, speed, ...mark, fromUs: part.startUs, toUs: part.endUs }] : [];
     });
     const fresh = stretches.flatMap(({ was, now }, index) => {
         const covered = now && kept.some((clip) => clip.fromUs <= now[0] && clip.toUs >= now[1]);

@@ -143,6 +143,11 @@ public final class ApprovalDialogModel: ObservableObject {
     public var picture: String?
     public var pictureAccent: String?
 
+    /// A long text behind a closed part, between the facts and the rows; nil shows none.
+    public var text: ApprovalText?
+    /// The opened text; nil while the part is closed.
+    @Published public private(set) var openedText: String?
+
     @Published public var rememberIndex = 0
     @Published public var showsDetails = false
     @Published public private(set) var answered = false
@@ -218,6 +223,11 @@ public final class ApprovalDialogModel: ObservableObject {
     /// (with nothing ticked, from the first tick).
     public func armTouchID() {
         verifier?.arm(listen: !denying && !(selectable && selected.isEmpty))
+    }
+
+    /// Opens or closes the text. It is read at each opening, so a question that ended says so.
+    public func setShowsText(_ shows: Bool) {
+        openedText = shows ? text.map { $0.load() ?? ApprovalText.gone } : nil
     }
 
     /// The same links with their current words and actions; a click on a link never answers the request.
@@ -386,6 +396,21 @@ public struct ApprovalDialogView: View {
                     .padding(.leading, 66)
             }
 
+            if let text = model.text {
+                GenDisclosure(isExpanded: textBinding, minHeight: 22, identifier: "\(model.identifier)-text") {
+                    if let opened = model.openedText {
+                        ApprovalTextArea(text: opened, identifier: model.identifier)
+                            .padding(.leading, 18)
+                            .padding(.top, 2)
+                    }
+                } label: {
+                    Text("\(text.title) · \(text.size)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.leading, 66)
+            }
+
             if !model.items.isEmpty {
                 ApprovalItemList(items: model.items, identifier: model.identifier,
                                  selection: model.selectable ? selectionBinding : nil, hovered: $hoveredPath)
@@ -393,8 +418,9 @@ public struct ApprovalDialogView: View {
             }
 
             if !model.checks.isEmpty {
+                // The opened text takes height that the window takes from the rows, so that it stays on the screen.
                 ApprovalCheckList(checks: model.checks, identifier: model.identifier, selection: checkBinding,
-                                  choices: $model.choices)
+                                  choices: $model.choices, visibleRows: model.openedText == nil ? 4 : 2)
                     .padding(.leading, 66)
                     .disabled(model.answered)
             }
@@ -471,6 +497,10 @@ public struct ApprovalDialogView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(model.identifier)
+    }
+
+    private var textBinding: Binding<Bool> {
+        Binding(get: { model.openedText != nil }, set: { model.setShowsText($0) })
     }
 
     private var checkBinding: Binding<Set<String>> {
@@ -1028,6 +1058,20 @@ public final class ApprovalPanelPresenter: NSObject, NSWindowDelegate {
         guard let panel, model?.answered == false else { return }
         panel.setFrameOrigin(Self.origin(for: panel.frame.size))
         panel.orderFrontRegardless()
+    }
+
+    /// A window that grew (the opened text) moves up when its lower edge left the screen.
+    public func windowDidResize(_ notification: Notification) {
+        guard let panel, panel.isVisible, let visible = panel.screen?.visibleFrame else { return }
+        let origin = Self.onScreen(panel.frame, visible: visible)
+        if origin != panel.frame.origin {
+            panel.setFrameOrigin(origin)
+        }
+    }
+
+    /// The origin that keeps `frame` inside `visible` where it fits; a taller window keeps its top on the screen.
+    nonisolated static func onScreen(_ frame: CGRect, visible: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX, y: min(max(frame.minY, visible.minY), visible.maxY - frame.height))
     }
 
     /// ⌘W answers the way Deny does.

@@ -2,7 +2,7 @@ import { SafeJSON } from "@genesiscz/utils/json";
 import { RpcError } from "@genesiscz/utils/rpc/errors";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import { z } from "zod";
-import { askerOf, heldForLimit } from "../ai-uses";
+import { askedBy, heldForLimit } from "../ai-uses";
 import { clipIdOf } from "../studio/build";
 import { readVideo, studioDir } from "../studio/store";
 import { judgeStudioVideo, type WriterDeps, writeVideo } from "../studio/writer/run";
@@ -26,6 +26,8 @@ function kept(videoId: string, name: string, answer: unknown) {
     return { clipId: clipIdOf({ id: videoId }), path };
 }
 
+const STUDIO_PAGE = "the Clips window, page Studio";
+
 export function studioWriterHandlers({
     jobs,
     changed,
@@ -37,7 +39,13 @@ export function studioWriterHandlers({
 }) {
     jobs.handle("studio.write", writeParams, async (params, { signal, progress, by }) => {
         const onStep = (message: string) => progress(null, message);
-        const asked = { ...params, signal, asker: askerOf(by), askVault: by.kind === "person", onStep };
+        const asked = {
+            ...params,
+            signal,
+            ...askedBy(by, STUDIO_PAGE),
+            askVault: by.kind === "person",
+            onStep,
+        };
         const answer = await writeVideo(asked, deps).catch((error) => {
             throw heldForLimit(error, by);
         });
@@ -46,7 +54,13 @@ export function studioWriterHandlers({
     });
     jobs.handle("studio.judge", judgeParams, async (params, { signal, progress, by }) => {
         const onSentence = (done: number, of: number) => progress(done / of, `Sentence ${done + 1} of ${of}`);
-        const asked = { ...params, signal, asker: askerOf(by), askVault: by.kind === "person", onSentence };
+        const asked = {
+            ...params,
+            signal,
+            ...askedBy(by, STUDIO_PAGE),
+            askVault: by.kind === "person",
+            onSentence,
+        };
         const answer = await judgeStudioVideo(asked, deps).catch((error) => {
             throw heldForLimit(error, by);
         });

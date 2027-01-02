@@ -179,8 +179,9 @@ export class AIOpenAITextToSpeechProvider implements AITextToSpeechProvider {
 
             if (!response.ok) {
                 const errBody = await response.text().catch(() => "");
-                throw new Error(
-                    `OpenAI TTS failed: ${response.status} ${response.statusText} — ${errBody.slice(0, 500)}`
+                throw speechRefused(
+                    `OpenAI TTS failed: ${response.status} ${response.statusText} — ${errBody.slice(0, 500)}`,
+                    response
                 );
             }
 

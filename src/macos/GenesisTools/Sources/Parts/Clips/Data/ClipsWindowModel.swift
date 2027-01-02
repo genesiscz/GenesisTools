@@ -78,6 +78,8 @@ final class ClipsWindowModel {
     @ObservationIgnored private var shapeOfSteps: [String: String] = [:]
     /// The tool whose page is open; nil shows the list of all tools. "The clip" is the page of a clip with nothing chosen.
     var tool: EditorToolID? = .clip { didSet { if tool != oldValue { toolChanged() } } }
+    /// The tool changes only to show the question over the source.
+    @ObservationIgnored var isAskingOnStream = false
     /// Every element of the edit, whoever made it.
     var items: [ClipsItem] = []
     /// The chosen thing when it is no effect: an element, a frame on the stream, a scene.
@@ -477,7 +479,6 @@ final class ClipsWindowModel {
         media.load(detail.clip.movie, seconds: detail.clip.durationSec)
         if clip.value?.clip.durationSec != detail.clip.durationSec { timeline.show(duration: detail.clip.durationSec, gaps: detail.trim?.gaps ?? []) }
         clip = .loaded(filled(detail))
-        timeline.played = playedRange
         if detail.effects == nil { readChances(after: .milliseconds(700)) }
         if detail.transcript { wordsQuestion = nil }
         // An undo and the page of the whole clip change the look, too, and the styles come with another answer. With that page

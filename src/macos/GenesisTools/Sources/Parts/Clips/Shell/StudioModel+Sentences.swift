@@ -21,7 +21,12 @@ extension StudioModel {
             if case .make(let order) = sheet {
                 order.words = "A thick cloud over a hot planet, seen from above"
                 Task {
-                    while order.picture == nil, order.servicesFailure == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                    // Ten seconds for the services, and none after the sheet was closed.
+                    for _ in 0..<100 {
+                        guard case .make(let open) = sheet, open === order else { return }
+                        if order.pictures != nil || order.servicesFailure != nil { break }
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
                     askPrice(of: order)
                 }
             }
@@ -117,6 +122,8 @@ extension StudioModel {
 
     func save() {
         guard let done = draft else { return }
+        // What is typed stays in its field until Claude is done or stopped.
+        guard writing?.kind != .write else { return tell(.init(text: "Claude is writing this video. Stop it to save your sentence.")) }
         draft = nil
         let say = done.say.split(whereSeparator: \.isWhitespace).joined(separator: " "), spoken = done.spoken.flatMap { $0.isEmpty || $0 == say ? nil : $0 }
         guard !say.isEmpty else { return }

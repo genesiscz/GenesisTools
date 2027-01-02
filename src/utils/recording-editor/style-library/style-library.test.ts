@@ -10,6 +10,7 @@ import { toolDataDir } from "@genesiscz/utils/storage/root";
 import * as locks from "@genesiscz/utils/storage/under-lock";
 import { applyOp, type EditProject, editProjectSchema, wholeProject } from "../project";
 import { textFont } from "../text-fonts";
+import { measureFont } from "../text-fonts/measure";
 import { layoutCard } from "../text-layout";
 import { textLookSchema } from "../text-look";
 import { addFont, listOwnFonts, removeFont } from "./fonts";
@@ -203,6 +204,31 @@ describe("style library", () => {
     };
     const never = () => new AbortController().signal;
 
+    it("names the picture that it wrote, also when its font changes while it is drawn", async () => {
+        addFont({ path: fontFile("a.ttf"), licence: "OFL", title: "Alice Hand" });
+        const style = saveStyle({ kind: "text", title: "Mine", look: { type: { font: "own-alice-hand" } } });
+        const render: Render = async (path, signal) => {
+            await writes(path, signal);
+            removeFont("own-alice-hand");
+        };
+        const named = await stylePictures({ ids: [style.id], render, signal: never() });
+
+        expect(existsSync(named[style.id] ?? "")).toBe(true);
+    });
+
+    it("says at a restore that a font of that revision is gone", async () => {
+        addFont({ path: fontFile("a.ttf"), licence: "OFL", title: "Alice Hand" });
+        const first = saveStyle({ kind: "text", title: "Mine", look: { type: { font: "own-alice-hand" } } });
+        saveStyle({ id: first.id, kind: "text", title: "Mine", look: look("#00FF00") });
+        removeFont("own-alice-hand");
+        const handlers = styleHandlers({ render: writes, signalOf: never });
+        const answer = await handlers["styles.restore"]({ id: first.id, revision: first.revision }, undefined);
+
+        expect(answer).toMatchObject({
+            warnings: ['The font "Alice Hand" is not on this Mac. Inter takes its place.'],
+        });
+    });
+
     it("ends the drawing of pictures when the request is cancelled, and keeps no half picture", async () => {
         const started: AbortSignal[] = [];
         const handlers = styleHandlers({
@@ -369,5 +395,57 @@ describe("own fonts", () => {
         expect(() => addFont({ path: fontFile("b.ttf"), licence: "  " })).toThrow("which licence");
         expect(listOwnFonts()).toEqual([]);
         expect(existsSync(toolDataDir("styles", "fonts"))).toBe(false);
+    });
+});
+
+/** A bundled font whose character map is replaced by one table of format 12 with these groups: from, to, first glyph. */
+const withCharacters = (groups: ReadonlyArray<readonly [number, number, number]>): Uint8Array => {
+    const font = readFileSync(join(import.meta.dir, "../text-fonts/paytone-one/PaytoneOne-Regular.ttf"));
+    const at = Math.ceil(font.byteLength / 4) * 4;
+    const bytes = new Uint8Array(at + 12 + 16 + 12 * groups.length);
+    bytes.set(font);
+    const view = new DataView(bytes.buffer);
+    view.setUint16(at + 2, 1);
+    view.setUint16(at + 4, 3);
+    view.setUint16(at + 6, 10);
+    view.setUint32(at + 8, 12);
+    view.setUint16(at + 12, 12);
+    view.setUint32(at + 24, groups.length);
+
+    for (const [index, group] of groups.entries()) {
+        for (const [field, value] of group.entries()) {
+            view.setUint32(at + 28 + 12 * index + 4 * field, value);
+        }
+    }
+
+    for (let entry = 12; entry < 12 + 16 * view.getUint16(4); entry += 16) {
+        if (String.fromCharCode(...bytes.subarray(entry, entry + 4)) === "cmap") {
+            view.setUint32(entry + 8, at);
+        }
+    }
+
+    return bytes;
+};
+
+describe("the character map of a font", () => {
+    it("counts a letter that it maps to no drawing as missing", () => {
+        const result = measureFont(
+            withCharacters([
+                [0x0159, 0x0159, 0],
+                [0x0161, 0x0161, 3],
+            ])
+        );
+
+        expect(result.ok && [result.font.missing.includes("ř"), result.font.missing.includes("š")]).toEqual([
+            true,
+            false,
+        ]);
+    });
+
+    it("refuses a table that names every code point again and again", () => {
+        const everything = [0, 0x10ffff, 1] as const;
+        const result = measureFont(withCharacters([everything, everything, everything, everything, everything]));
+
+        expect(result).toMatchObject({ ok: false, refusal: "broken" });
     });
 });

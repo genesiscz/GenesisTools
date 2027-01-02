@@ -6,6 +6,7 @@ import { describeFx, transitionJoins } from "./fx";
 import {
     applyOp,
     boundaryWindows,
+    cutRange,
     describeProject,
     type EditProject,
     editOpSchema,
@@ -13,6 +14,7 @@ import {
     savedProjectSchema,
     wholeProject,
 } from "./project";
+import { transcriptSegmentSchema } from "./transcript-cuts";
 import { keptLooks, lookOf } from "./transition-data";
 import { sidesAt, transitionCases } from "./transition-sides";
 import { TRANSITIONS, type TransitionLook, transitionRow } from "./transitions";
@@ -62,6 +64,59 @@ describe("transitions", () => {
             default: { look: "crossfade", kind: "crossfade", ms: 300 },
             looks: { crossfade: libraryLook("crossfade") },
         });
+    });
+
+    test("sound cut is kept through later changes, and fade takes it out of the edit again", () => {
+        let project = applyOp(cutProject(), { op: "transition", kind: "crossfade", sound: "cut" });
+        project = applyOp(project, { op: "transition", ms: 500 });
+        expect(project.transitions?.default).toEqual({ look: "crossfade", kind: "crossfade", ms: 500, sound: "cut" });
+        expect(describeProject(project, "/p/edit.json").transitions.joins[0].sound).toBe("cut");
+        project = applyOp(project, { op: "transition", sound: "fade" });
+        expect(project.transitions?.default).toEqual({ look: "crossfade", kind: "crossfade", ms: 500 });
+        expect(() => editOpSchema.parse({ op: "transition", sound: "dip" })).toThrow();
+    });
+
+    test("the piece after cut words starts at once, and only an explicit fade on that join crosses it", () => {
+        const transcript = transcriptSegmentSchema.array().parse([{ start: 3, end: 4, text: "damn", words: [] }]);
+        const joinSounds = (edit: EditProject) => transitionJoins(edit).map((join) => join.sound);
+        let project = applyOp(wholeProject(source), { op: "cutWords", at: 3.5, words: "damn" }, { transcript });
+        project = applyOp(project, { op: "cut", from: 14, to: 15 });
+        expect(project.clips.map((clip) => clip.joinSound)).toEqual([undefined, "cut", undefined]);
+        const marked = project.clips[1].id;
+
+        project = applyOp(project, { op: "transition", kind: "crossfade" });
+        expect(joinSounds(project)).toEqual(["cut", undefined]);
+
+        project = applyOp(project, { op: "transition", clip: marked, sound: "fade" });
+        expect(project.transitions?.joins?.[marked]?.sound).toBe("fade");
+        expect(joinSounds(project)).toEqual([undefined, undefined]);
+        project = applyOp(project, { op: "transition", clip: marked, ms: 300 });
+        expect(project.transitions?.joins?.[marked]?.sound).toBe("fade");
+        project = applyOp(project, { op: "transition", sound: "fade" });
+        expect(project.transitions?.default.sound).toBeUndefined();
+
+        project = applyOp(project, { op: "transition", clip: marked, kind: "default" });
+        project = applyOp(project, { op: "split", at: 6 });
+        expect(project.clips.map((clip) => clip.joinSound)).toEqual([undefined, "cut", undefined, undefined]);
+        project = applyOp(project, { op: "trim", clip: marked, from: 4.5 });
+        expect(project.clips[1].joinSound).toBe("cut");
+        const again = applyOp(project, { op: "reset", clips: project.clips.map(({ id: _id, ...clip }) => clip) });
+        expect(again.clips.map((clip) => clip.joinSound)).toEqual([undefined, "cut", undefined, undefined]);
+        // The gap closed again: the piece before goes straight on, so that is no join.
+        project = applyOp(project, { op: "trim", clip: project.clips[0].id, to: 4.5 });
+        expect(joinSounds(project)).toEqual([undefined]);
+    });
+
+    test("a word cut that takes the end of a piece marks the next one, a time cut marks none", () => {
+        const marks = (edit: EditProject) => edit.clips.map((clip) => clip.joinSound);
+        expect(marks(cutRange(cutProject(), 4_000_000, 5_000_000, { words: true }))).toEqual([
+            undefined,
+            "cut",
+            undefined,
+        ]);
+        expect(marks(cutRange(cutProject(), 8_000_000, 12_000_000, { words: true }))).toEqual([undefined, "cut"]);
+        expect(marks(cutRange(cutProject(), 4_000_000, 5_000_000))).toEqual([undefined, undefined, undefined]);
+        expect(cutProject().clips.some((clip) => "joinSound" in clip)).toBe(false);
     });
 
     test("the first piece and a default without a kind are refused with what to give", () => {

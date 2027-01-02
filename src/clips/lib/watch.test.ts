@@ -237,6 +237,13 @@ function state(dir = folder): string[] {
 }
 
 describe("the clock", () => {
+    test("the clips whose old movie was removed are named, so that the window hears of them", async () => {
+        const { deps } = clock({}, { clean: async () => ["alice-1"] });
+
+        expect((await tick({ deps })).removed).toEqual(["alice-1"]);
+        expect((await tick({ deps, dry: true })).removed).toEqual([]);
+    });
+
     test("a new recording gets one job, behind which stands the streamer's name, and the next look adds none", async () => {
         await watchAlice("prepare", 3);
         const { deps, calls } = clock({ twitch: [seen(1), seen(4), seen(5, { live: true }), seen(2)] });
