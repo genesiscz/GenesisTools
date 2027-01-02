@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import {
     appendFileSync,
@@ -20,10 +21,18 @@ import { join } from "node:path";
 import { Storage } from "@genesiscz/utils/storage";
 import { buildIndex, statePathFor } from "../index/build";
 import { openIndexDbForRead } from "../index/db";
+import { diffIndex } from "../index/diff";
 import { growthLines } from "./commands";
 import { rankBytes, readGrowth, refreshRoots } from "./growth";
-import { decideQuietRun, FULL_WALK_EVERY_MS, FULL_WALK_OVERDUE_MS, OVERDUE_MS, PRESENT_INTERVAL_MS } from "./quiet";
-import { changeGrowthRoots, type GrowthRoot, growthRoots } from "./roots";
+import {
+    decideQuietRun,
+    FULL_WALK_EVERY_MS,
+    FULL_WALK_OVERDUE_MS,
+    OVERDUE_MS,
+    PRESENT_INTERVAL_MS,
+    planRefresh,
+} from "./quiet";
+import { changeGrowthRoots, type GrowthRoot, growthRoots, rootDbPath } from "./roots";
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -299,6 +308,146 @@ describe.if(process.platform === "darwin")("an incremental index", () => {
         const results = await refreshRoots(roots);
         expect(results.map((result) => result.root)).toEqual(roots.map((root) => root.path));
         expect(results.every((result) => result.snapshot_id !== null)).toBe(true);
+    });
+
+    it("keeps the database paths of two roots apart when their readable names collide", () => {
+        expect(rootDbPath("/Volumes/work/a-b")).not.toBe(rootDbPath("/Volumes/work/a/b"));
+        expect(rootDbPath("/Volumes/work/a-b")).toMatch(/Volumes-work-a-b-[0-9a-f]{8}\.db$/);
+    });
+
+    it("keeps a root that is not connected right now when another one is added", async () => {
+        fresh("disconnected");
+        const storage = new Storage("du-growth-disconnected");
+        const gone = join(work, "unplugged");
+        mkdirSync(gone);
+        await changeGrowthRoots({ reset: true }, storage);
+        await changeGrowthRoots({ add: [gone] }, storage);
+        rmSync(gone, { recursive: true });
+        await changeGrowthRoots({ add: [tree] }, storage);
+
+        expect(await storage.getConfigValue<string[]>("growthRoots")).toContain(gone);
+        expect((await growthRoots(storage)).map((root) => root.path)).not.toContain(gone);
+        await changeGrowthRoots({ remove: [gone] }, storage);
+        expect(await storage.getConfigValue<string[]>("growthRoots")).not.toContain(gone);
+    });
+
+    it("leaves no older walk state behind a build that did not read it", async () => {
+        fresh("stale-state");
+        const db = join(work, "s.db");
+        await build("s.db", {});
+        expect(existsSync(statePathFor(db))).toBe(true);
+        await build("s.db");
+        expect(existsSync(statePathFor(db))).toBe(false);
+    });
+
+    it("does not call the real bytes of a folder that shrank below the floor zero", async () => {
+        fresh("folded");
+        mkdirSync(join(tree, "fold"));
+        oldFile(join(tree, "fold/big"), 3 * MB);
+        oldFile(join(tree, "fold/small"), MB);
+        const db = join(work, "f.db");
+        const options = { db, root: tree, minDirBytes: 2 * MB, snapshotFloor: 2 * MB, minFreeBytes: 0 };
+        await buildIndex(options);
+        rmSync(join(tree, "fold/big"));
+        await buildIndex(options);
+
+        const row = diffIndex({ db, from: "1", withPrivate: true, attribute: "all" }).rows.find(
+            (entry) => entry.path === join(tree, "fold")
+        );
+        expect(row).toMatchObject({ status: "shrunk", private_delta: null });
+    });
+
+    it("reports a folder whose real bytes changed while its listed bytes did not", async () => {
+        fresh("unshared");
+        mkdirSync(join(tree, "kept"));
+        oldFile(join(tree, "kept/image"), 3 * MB);
+        mkdirSync(join(tree, "copy"));
+        copyFileSync(join(tree, "kept/image"), join(tree, "copy/image"), constants.COPYFILE_FICLONE_FORCE);
+        const db = join(work, "u.db");
+        const options = { db, root: tree, minDirBytes: 0, snapshotFloor: 0, minFreeBytes: 0 };
+        await buildIndex(options);
+        rmSync(join(tree, "copy"), { recursive: true });
+        await buildIndex(options);
+
+        const rows = diffIndex({ db, from: "1", withPrivate: true, attribute: "all" }).rows;
+        expect(rows.find((entry) => entry.path === join(tree, "kept"))).toMatchObject({
+            delta: 0,
+            status: "grown",
+            private_delta: statSync(join(tree, "kept/image")).blocks * 512,
+        });
+    });
+
+    it("reads no path for a change below the asked rank, and names a root without real bytes", async () => {
+        fresh("rank");
+        const root: GrowthRoot = { path: tree, db: join(work, "r.db") };
+        await build("r.db", {});
+        mkdirSync(join(tree, "large"));
+        oldFile(join(tree, "large/video"), 6 * MB);
+        mkdirSync(join(tree, "tiny"));
+        oldFile(join(tree, "tiny/note"), 64 * KB);
+        await build("r.db", {});
+
+        const paths = (minRank: number) =>
+            diffIndex({ db: root.db, from: "1", withPrivate: true, attribute: "all", minRank }).rows.map(
+                (row) => row.path
+            );
+        expect(paths(0)).toContain(join(tree, "tiny"));
+        expect(paths(MB)).toContain(join(tree, "large"));
+        expect(paths(MB)).not.toContain(join(tree, "tiny"));
+
+        const handle = new Database(root.db);
+        handle.run("UPDATE snapshot_dirs SET private_bytes = NULL WHERE snapshot_id = 1");
+        handle.close();
+        const report = readGrowth([root], { since: "24h", limit: 5, minDelta: 0 });
+        expect(report.real_unknown_roots).toEqual([tree]);
+        expect(report.real_delta).toBeNull();
+    });
+
+    it("reads both free-space numbers from the volume of the first root", async () => {
+        fresh("volumes");
+        const roots = ["a", "c"].map((name) => ({ path: join(tree, name), db: join(work, `${name}-v.db`) }));
+        const now = Date.now();
+        const at = (index: number, hoursAgo: number) =>
+            buildIndex({
+                db: roots[index].db,
+                root: roots[index].path,
+                minDirBytes: 0,
+                snapshotFloor: 0,
+                minFreeBytes: 0,
+                now: () => now - hoursAgo * HOUR,
+            });
+        await at(0, 1);
+        await at(0, 0);
+        await at(1, 5);
+        await at(1, 0);
+        const marked = new Database(roots[1].db);
+        marked.run("UPDATE snapshots SET free_bytes = 1");
+        marked.close();
+        const options = { since: "5h", limit: 5, minDelta: 0, now: () => now };
+
+        expect(readGrowth(roots, { ...options, volumeOf: () => 1 }).free_before).toBe(1);
+        expect(
+            readGrowth(roots, { ...options, volumeOf: (path) => (path === roots[0].path ? 1 : 2) }).free_before
+        ).toBeGreaterThan(1);
+    });
+
+    it("lists a root without walk state only in a run that may do full walks", () => {
+        const candidates = [
+            { root: "due", fullWalkAgeMs: FULL_WALK_EVERY_MS, hasState: true },
+            { root: "fresh", fullWalkAgeMs: HOUR, hasState: true },
+            { root: "lost", fullWalkAgeMs: HOUR, hasState: false },
+        ];
+
+        expect(planRefresh(candidates, { full: false })).toEqual({
+            full: [],
+            incremental: ["due", "fresh"],
+            skipped: ["lost"],
+        });
+        expect(planRefresh(candidates, { full: true })).toEqual({
+            full: ["due", "lost"],
+            incremental: ["fresh"],
+            skipped: [],
+        });
     });
 
     it("ranks a row without private bytes by what du lists", () => {

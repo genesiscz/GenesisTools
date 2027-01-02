@@ -27,6 +27,39 @@ export const FULL_WALK_EVERY_MS = 7 * 24 * HOUR_MS;
 /** Three weeks without one: the small drift of the state is then worth a walk at any time. */
 export const FULL_WALK_OVERDUE_MS = 3 * FULL_WALK_EVERY_MS;
 
+export interface RefreshCandidate<T> {
+    root: T;
+    /** Null when no walk listed everything yet. */
+    fullWalkAgeMs: number | null;
+    /** The walk state of the last incremental build is there. Without it a walk lists every folder. */
+    hasState: boolean;
+}
+
+/**
+ * Which roots a background run walks, and how. Only a run that may do full walks lists a root that has no state; any
+ * other run leaves it for later, because that walk would be a full one in the middle of someone's work.
+ */
+export function planRefresh<T>(
+    candidates: RefreshCandidate<T>[],
+    decision: { full: boolean }
+): { full: T[]; incremental: T[]; skipped: T[] } {
+    const plan: { full: T[]; incremental: T[]; skipped: T[] } = { full: [], incremental: [], skipped: [] };
+
+    for (const { root, fullWalkAgeMs, hasState } of candidates) {
+        const due = (fullWalkAgeMs ?? Number.POSITIVE_INFINITY) >= FULL_WALK_EVERY_MS;
+
+        if (decision.full && (due || !hasState)) {
+            plan.full.push(root);
+        } else if (hasState) {
+            plan.incremental.push(root);
+        } else {
+            plan.skipped.push(root);
+        }
+    }
+
+    return plan;
+}
+
 export function decideQuietRun(input: QuietInput): QuietDecision {
     const { away, loadPerCore, snapshotAgeMs, fullWalkAgeMs } = input;
     const overdue = snapshotAgeMs === null || snapshotAgeMs >= OVERDUE_MS;

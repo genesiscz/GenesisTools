@@ -450,6 +450,13 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                         walk_ms: walk.end.walk_ms,
                     });
                     db.run("UPDATE scans SET threads = ? WHERE id = ?", [walk.end.threads, scanId]);
+
+                    // A walk that did not read the old state leaves it behind the rows: the next one must not
+                    // take folder sums from before this walk out of it, also when saving the new state failed.
+                    if (walk.end.state !== "used") {
+                        dropFile(statePathFor(opts.db));
+                    }
+
                     db.run("COMMIT");
                 } catch (err) {
                     db.run("ROLLBACK");

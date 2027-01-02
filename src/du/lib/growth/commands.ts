@@ -62,9 +62,13 @@ export function growthLines(report: GrowthReport): string[] {
     }
 
     if (report.real_delta !== null) {
+        const partial =
+            report.real_unknown_roots.length > 0
+                ? ` (the real number leaves out ${report.real_unknown_roots.join(", ")}: no real bytes stored)`
+                : "";
         lines.push(
             pc.dim(
-                `All watched folders together: ${signedBytes(report.real_delta)} real, ${signedBytes(report.listed_delta)} listed. ` +
+                `All watched folders together: ${signedBytes(report.real_delta)} real, ${signedBytes(report.listed_delta)} listed${partial}. ` +
                     "The rest of a change in free space is swap, snapshots, or a folder that is not watched."
             )
         );
@@ -77,7 +81,7 @@ export function growthLines(report: GrowthReport): string[] {
     );
 
     if (report.rows.some((row) => realCell(row) === "?")) {
-        lines.push(pc.dim("? : the older snapshot did not store real bytes yet."));
+        lines.push(pc.dim("? : the real bytes of one side are not known."));
     }
 
     if (report.truncated) {

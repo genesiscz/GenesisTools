@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { logger } from "@genesiscz/utils/logger";
 import { Storage } from "@genesiscz/utils/storage";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
-import { defaultDbPath } from "../index/db";
+import { defaultDbPath, getMeta, openIndexDbForRead } from "../index/db";
 
 export interface GrowthRoot {
     path: string;
@@ -13,6 +15,7 @@ export interface GrowthRoot {
 }
 
 const ROOTS_KEY = "growthRoots";
+const log = logger.child({ component: "du:growth" });
 
 /** `/private/var/folders/6w/6sns…/T` is one of the user's two temp folders; its parent holds both. */
 function userTempParent(): string | null {
@@ -27,7 +30,30 @@ export function defaultRootPaths(): string[] {
     );
 }
 
-/** One file name per root: `/private/tmp` becomes `private-tmp.db`. */
+/** An index made under the name without a hash belongs to this root only when it says so. */
+function indexesRoot(db: string, path: string): boolean {
+    if (!existsSync(db)) {
+        return false;
+    }
+
+    try {
+        const handle = openIndexDbForRead(db);
+
+        try {
+            return getMeta(handle, "root") === path;
+        } finally {
+            handle.close();
+        }
+    } catch (err) {
+        log.debug({ err, db }, "growth: an older root index cannot be read");
+        return false;
+    }
+}
+
+/**
+ * One file name per root: `/private/tmp` becomes `private-tmp-<hash>.db`. The hash keeps `/work/a-b` and `/work/a/b`
+ * apart, which the readable part alone does not. An index already made under the name without it stays in use.
+ */
 export function rootDbPath(path: string): string {
     const home = env.paths.getHome();
 
@@ -36,7 +62,14 @@ export function rootDbPath(path: string): string {
     }
 
     const name = path.replace(/^\/+|\/+$/g, "").replace(/[^A-Za-z0-9._-]+/g, "-") || "root";
-    return join(toolDataDir("du"), "roots", `${name}.db`);
+    const plain = join(toolDataDir("du"), "roots", `${name}.db`);
+
+    if (indexesRoot(plain, path)) {
+        return plain;
+    }
+
+    const hash = createHash("sha1").update(path).digest("hex").slice(0, 8);
+    return join(toolDataDir("du"), "roots", `${name}-${hash}.db`);
 }
 
 export async function growthRoots(storage = new Storage("du")): Promise<GrowthRoot[]> {
@@ -56,9 +89,11 @@ export async function changeGrowthRoots(
     }
 
     if (change.add?.length || change.remove?.length) {
-        const removed = new Set((change.remove ?? []).map((path) => (existsSync(path) ? realpathSync(path) : path)));
-        const current = (await growthRoots(storage)).map((root) => root.path);
-        const next = [...current, ...(change.add ?? []).map((path) => realpathSync(path))];
+        const known = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(path));
+        // From the saved list, not from growthRoots: that one leaves out a volume that is not connected right now.
+        const saved = (await storage.getConfigValue<string[]>(ROOTS_KEY)) ?? defaultRootPaths();
+        const removed = new Set((change.remove ?? []).map(known));
+        const next = [...saved.map(known), ...(change.add ?? []).map((path) => realpathSync(path))];
         await storage.setConfigValue(
             ROOTS_KEY,
             [...new Set(next)].filter((path) => !removed.has(path))

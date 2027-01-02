@@ -7,9 +7,10 @@ import { existsSync } from "node:fs";
 import { availableParallelism, loadavg } from "node:os";
 import { logger, out } from "@genesiscz/utils/logger";
 import { awayFromDesk, readDeskPresence } from "@genesiscz/utils/macos/desk-presence";
+import { statePathFor } from "../index/build";
 import { getMeta, openIndexDbForRead } from "../index/db";
 import { refreshRoots } from "./growth";
-import { decideQuietRun, FULL_WALK_EVERY_MS } from "./quiet";
+import { decideQuietRun, planRefresh } from "./quiet";
 import { type GrowthRoot, growthRoots } from "./roots";
 
 const log = logger.child({ component: "du:growth:daemon" });
@@ -62,17 +63,29 @@ async function main(): Promise<void> {
     }
 
     // Only the roots whose own full walk is due pay for one.
-    const due = (index: number) => (ages[index].fullWalkAgeMs ?? Number.POSITIVE_INFINITY) >= FULL_WALK_EVERY_MS;
+    const plan = planRefresh(
+        roots.map((root, index) => ({
+            root,
+            fullWalkAgeMs: ages[index].fullWalkAgeMs,
+            hasState: existsSync(statePathFor(root.db)),
+        })),
+        decision
+    );
+
+    if (plan.skipped.length > 0) {
+        log.info(
+            { roots: plan.skipped.map((root) => root.path) },
+            "growth: roots without walk state wait for a full walk"
+        );
+    }
+
     const results = [
-        ...(await refreshRoots(
-            roots.filter((_, index) => decision.full && due(index)),
-            { threads: BACKGROUND_THREADS, full: true }
-        )),
-        ...(await refreshRoots(
-            roots.filter((_, index) => !(decision.full && due(index))),
-            // A full walk in the middle of someone's work is exactly what this task must not start.
-            { threads: BACKGROUND_THREADS, maxFullAgeMs: Number.POSITIVE_INFINITY }
-        )),
+        ...(await refreshRoots(plan.full, { threads: BACKGROUND_THREADS, full: true })),
+        // A full walk in the middle of someone's work is exactly what this task must not start.
+        ...(await refreshRoots(plan.incremental, {
+            threads: BACKGROUND_THREADS,
+            maxFullAgeMs: Number.POSITIVE_INFINITY,
+        })),
     ];
     const seconds = results.reduce((sum, result) => sum + result.elapsed_ms, 0) / 1000;
     out.println(`Snapshot of ${results.length} roots in ${seconds.toFixed(0)} s: ${decision.reason}.`);

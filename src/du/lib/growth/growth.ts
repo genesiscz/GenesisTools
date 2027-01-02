@@ -1,9 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { parseDuration } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { buildIndex } from "../index/build";
 import { freeBytesAt, openIndexDbForRead } from "../index/db";
-import { attributeToLeaves, diffIndex } from "../index/diff";
+import { attributeToLeaves, diffIndex, LEAF_SHARE, rankBytes } from "../index/diff";
 import { type BuildResult, type DiffRowOut, IndexError } from "../index/types";
 import type { GrowthRoot } from "./roots";
 
@@ -57,6 +57,8 @@ export interface GrowthReport {
     /** The roots' change in bytes that no other file shares. Null when no root knows both sides. */
     real_delta: number | null;
     listed_delta: number;
+    /** Compared roots without real bytes on one side: `real_delta` does not include them. */
+    real_unknown_roots: string[];
     rows: GrowthRow[];
     truncated: boolean;
     /** Roots with a first snapshot only: nothing to compare yet. */
@@ -69,6 +71,8 @@ export interface GrowthOptions {
     limit: number;
     minDelta: number;
     now?: () => number;
+    /** The volume a root is on; a test stands in for a second disk. */
+    volumeOf?: (path: string) => number;
 }
 
 interface RootFacts {
@@ -98,10 +102,7 @@ function rootFacts(db: string, snapshotId: number): { before: RootFacts; private
     }
 }
 
-/** Real bytes decide; a row whose private side is unknown ranks by what `du` would list. */
-export function rankBytes(row: Pick<DiffRowOut, "delta" | "private_delta">): number {
-    return Math.abs(row.private_delta ?? row.delta);
-}
+export { rankBytes };
 
 /** Drops a folder whose real change one folder inside it already explains; `du index diff` decides that by listed bytes. */
 function leafRows(rows: DiffRowOut[]): DiffRowOut[] {
@@ -152,12 +153,17 @@ export function readGrowth(roots: GrowthRoot[], options: GrowthOptions): GrowthR
         free_now: freeBytesAt(roots[0]?.path ?? "/"),
         real_delta: null,
         listed_delta: 0,
+        real_unknown_roots: [],
         rows: [],
         truncated: false,
         baseline_only: [],
     };
 
     const at = sinceMs(options.since, now);
+    // Free space is one number per volume, so both readings come from the volume of the first root.
+    const volumeOf = options.volumeOf ?? ((path: string) => statSync(path).dev);
+    const volume = roots[0] ? volumeOf(roots[0].path) : null;
+    let freeSince: number | null = null;
 
     for (const root of roots) {
         const from = existsSync(root.db) ? nearestSnapshot(root.db, at) : null;
@@ -174,6 +180,7 @@ export function readGrowth(roots: GrowthRoot[], options: GrowthOptions): GrowthR
             limit: Number.MAX_SAFE_INTEGER,
             attribute: "all",
             withPrivate: true,
+            minRank: Math.floor(options.minDelta * LEAF_SHARE),
             now: () => now,
         });
 
@@ -181,11 +188,17 @@ export function readGrowth(roots: GrowthRoot[], options: GrowthOptions): GrowthR
 
         if (report.since_ms === null || diff.from.taken_at_ms < report.since_ms) {
             report.since_ms = diff.from.taken_at_ms;
+        }
+
+        if (volumeOf(root.path) === volume && (freeSince === null || diff.from.taken_at_ms < freeSince)) {
+            freeSince = diff.from.taken_at_ms;
             report.free_before = before.free_bytes;
         }
 
         if (before.private_bytes !== null && privateNow !== null) {
             report.real_delta = (report.real_delta ?? 0) + (privateNow - before.private_bytes);
+        } else {
+            report.real_unknown_roots.push(root.path);
         }
 
         report.listed_delta += diff.total_delta.alloc_bytes;
