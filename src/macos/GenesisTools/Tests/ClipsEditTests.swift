@@ -53,6 +53,7 @@ final class ClipsEditTests: ClipsWindowCase {
         XCTAssertEqual(model.look?.zooms.value, "none", "the choice shows in the same frame")
         await model.changing?.value
         XCTAssertEqual(model.undoTitle, "Undo Zooms: None")
+        XCTAssertEqual(ClipsWindowModel.title("Undo", "wrote “Hello”"), "Undo: wrote “Hello”", "what an agent did is a sentence")
         model.undo()
         XCTAssertEqual(model.redoTitle, "Redo Zooms: None")
         await model.changing?.value
@@ -179,6 +180,16 @@ final class ClipsEditTests: ClipsWindowCase {
         XCTAssertNil(model.edit.tilesSecond, "the ones of the moment before are not of this one")
         try await until("the new moment") { model.edit.tilesSecond == 9 }
         XCTAssertEqual(model.edit.tileNotes["face"], "No head is seen here.")
+    }
+
+    func testTheWebcamQuestionStaysWhenItIsAskedFromAPageThatShowsTheSource() async throws {
+        let model = try await openClip()
+        model.tool = .effects
+        model.preview.picture = .source
+        model.pointAtWebcam()
+        XCTAssertEqual(model.tool, .clip)
+        XCTAssertNotNil(model.webcam)
+        XCTAssertTrue(model.showsWebcam)
     }
 
     func testAFailedChangeShowsWhatTheClipReallyHas() async throws {

@@ -1,3 +1,4 @@
+import GenesisKit
 import SwiftUI
 
 /// Beside the clip: what the chosen effect does at three moments, and the parts that it is made of. With nothing chosen, the
@@ -100,44 +101,54 @@ private struct EffectMoments: View {
     @State private var pictures: [Int: CGImage] = [:]
     /// A moment that is cut out of the clip has no picture, and its place goes.
     @State private var without: Set<Int> = []
+    /// Why a picture did not come, when its moment is still in the clip.
+    @State private var failure: ClipsFailure?
+    @State private var tries = 0
     @Environment(\.clipsSkin) private var skin
 
-    private struct Asked: Equatable { let id: String; let from: Double; let to: Double; let values: [String: ClipsValue?]?; let variant: String? }
+    private struct Asked: Equatable { let id: String; let from: Double; let to: Double; let values: [String: ClipsValue?]?; let variant: String?; let tries: Int }
 
     var body: some View {
         let _ = RenderProbe.hit("clips.effectMoments")
         let seconds = Self.seconds(proposal)
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(Array(seconds.enumerated()).filter { !without.contains($0.offset) }, id: \.offset) { index, second in
-                Button { model.show(second) } label: {
-                    VStack(alignment: .leading, spacing: 7) {
-                        ZStack {
-                            Color.black
-                            if let picture = pictures[index] { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fill) } else { Snip(size: 22, mood: .works) }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(Array(seconds.enumerated()).filter { !without.contains($0.offset) }, id: \.offset) { index, second in
+                    Button { model.show(second) } label: {
+                        VStack(alignment: .leading, spacing: 7) {
+                            ZStack {
+                                Color.black
+                                if let picture = pictures[index] { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fill) } else if failure == nil { Snip(size: 22, mood: .works) }
+                            }
+                            .aspectRatio(model.stageShape, contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                            Text(verbatim: ClipsTime.fine(second)).font(ClipsFont.label(12.5)).monospacedDigit().foregroundStyle(skin(.second))
                         }
-                        .aspectRatio(model.stageShape, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                        Text(verbatim: ClipsTime.fine(second)).font(ClipsFont.label(12.5)).monospacedDigit().foregroundStyle(skin(.second))
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(CardPress())
+                    .instantTooltip("Go there")
+                    .accessibilityLabel("Go to \(ClipsTime.clock(second))")
+                    .frame(maxWidth: model.isWide ? 220 : 140)
                 }
-                .buttonStyle(CardPress())
-                .instantTooltip("Go there")
-                .accessibilityLabel("Go to \(ClipsTime.clock(second))")
-                .frame(maxWidth: model.isWide ? 220 : 140)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            if let failure { FailureInline(failure.report("Draw the moments"), form: .compact, identifier: "clips-moments-failure") { tries += 1 } }
         }
-        .task(id: Asked(id: proposal.id, from: proposal.atSec, to: proposal.toSec, values: proposal.values, variant: model.variant(of: proposal))) {
-            (pictures, without) = ([:], [])
+        .task(id: Asked(id: proposal.id, from: proposal.atSec, to: proposal.toSec, values: proposal.values, variant: model.variant(of: proposal), tries: tries)) {
+            (pictures, without, failure) = ([:], [], nil)
             await model.pictures(andLayouts: false, within: .seconds(3))
             for (index, second) in seconds.enumerated() {
                 guard !Task.isCancelled, let id = model.clipID else { return }
-                guard let answer = try? await model.backend.call(ClipsAPI.Still.self, .init(clipId: id, id: model.reference(proposal), atSec: second, width: 280)), let image = await ClipEdit.read(answer.path) else {
-                    if !Task.isCancelled { without.insert(index) }
-                    continue
+                do {
+                    let answer = try await model.backend.call(ClipsAPI.Still.self, .init(clipId: id, id: model.reference(proposal), atSec: second, width: 280))
+                    guard let image = await ClipEdit.read(answer.path) else { throw ClipsFailure(sentence: "The picture of this moment cannot be read.", detail: answer.path) }
+                    if !Task.isCancelled { pictures[index] = image }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    let why = ClipsService.failure(error, of: ClipsAPI.Still.name)
+                    if why.saysCutOut { without.insert(index) } else { failure = why }
                 }
-                if !Task.isCancelled { pictures[index] = image }
             }
         }
     }

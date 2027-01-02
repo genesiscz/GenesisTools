@@ -49,7 +49,9 @@ export async function countViews(
         asked: { ...file?.asked, [keyOf(item)]: at },
     }));
     const count = await read(item.url, ended);
-    return count === null ? null : addViews(item, count, new Date(now()).toISOString());
+    // The person may give the post another link while the site is asked, and this number is not about that one.
+    const current = listPublications().find((row) => row.clipId === item.clipId && row.platform === item.platform);
+    return count === null || current?.url !== item.url ? null : addViews(item, count, new Date(now()).toISOString());
 }
 
 /** The public links whose newest count and newest try are both older than the limit. */

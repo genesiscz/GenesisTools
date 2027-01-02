@@ -204,6 +204,20 @@ describe("call log store", () => {
         expect(row.finishedAt).toBe(1_002_500);
     });
 
+    test("a key in the answer of a voice service never reaches the log", () => {
+        const db = openMemoryDb();
+        const key = `sk-proj-${"a1B2".repeat(10)}`;
+        finishCall(db, request(), {
+            status: "failed",
+            speakerPid: 501,
+            error: `TTS failed: 401, incorrect key ${key}, see your account`,
+            finishedAt: 1_000_900,
+        });
+
+        const [row] = listCalls(db, { limit: 10 });
+        expect(row.error).toBe("TTS failed: 401, incorrect key [redacted], see your account");
+    });
+
     test("speaker before foreground: the row survives and the caller lands later", () => {
         const db = openMemoryDb();
         const req = request();

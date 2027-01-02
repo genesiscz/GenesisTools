@@ -47,8 +47,11 @@ extension ClipsWindowModel {
     /// was opened again still knows its last change from the service.
     private var nextBack: Step? { steps.last(where: isHere) ?? known(clip.value?.undo) }
     private var nextForth: Step? { undone.last(where: isHere) ?? known(clip.value?.redo) }
-    var undoTitle: String? { nextBack.map { "Undo \($0.name)" } }
-    var redoTitle: String? { nextForth.map { "Redo \($0.name)" } }
+    var undoTitle: String? { nextBack.map { Self.title("Undo", $0.name) } }
+    var redoTitle: String? { nextForth.map { Self.title("Redo", $0.name) } }
+
+    /// What an agent did is a sentence and no name: "Undo: wrote “Hello”".
+    static func title(_ verb: String, _ name: String) -> String { verb + (name.first?.isLowercase == true ? ": " : " ") + name }
 
     private func isHere(_ step: Step) -> Bool { clipID == step.clip }
 

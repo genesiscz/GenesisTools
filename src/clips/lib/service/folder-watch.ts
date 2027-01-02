@@ -111,15 +111,14 @@ export class FolderWatch {
     }
 
     private async watch({ dir, changeOf }: Watched): Promise<void> {
-        mkdirSync(dir(), { recursive: true });
-        // The system names the real folder, also when the home is a link.
-        const root = realpathSync(dir());
-        const changeAt = (path: string) => {
-            const inside = relative(root, path);
-            return isAbsolute(inside) || inside.startsWith("..") ? undefined : changeOf(inside);
-        };
-
         try {
+            mkdirSync(dir(), { recursive: true });
+            // The system names the real folder, also when the home is a link.
+            const root = realpathSync(dir());
+            const changeAt = (path: string) => {
+                const inside = relative(root, path);
+                return isAbsolute(inside) || inside.startsWith("..") ? undefined : changeOf(inside);
+            };
             const subscription = await createWatcher(
                 root,
                 // What the service writes itself it tells itself.
@@ -138,7 +137,7 @@ export class FolderWatch {
             );
             this.subscriptions.push(subscription);
         } catch (error) {
-            log.warn({ error, root }, "a folder is not watched, so a window hears only what this service does");
+            log.warn({ error, dir: dir() }, "a folder is not watched, so a window hears only what this service does");
         }
     }
 

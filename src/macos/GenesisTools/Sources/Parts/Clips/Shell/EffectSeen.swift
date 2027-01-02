@@ -35,6 +35,8 @@ final class EffectSeen {
     var refusal: String? { if case .refused(let why) = picture { why } else { nil } }
     /// The second that the picture over the stage shows.
     var second: Double? { if case .shown(_, let second) = picture { second } else { nil } }
+    /// An effect that has something to see is asked about, and its picture is not there: its second is not known yet.
+    var isWaiting: Bool { question != nil && second == nil }
     private(set) var question: Question?
     /// Moves when the same picture was drawn again with other values, so that the file is read anew.
     private(set) var turn = 0
@@ -68,11 +70,12 @@ final class EffectSeen {
     private func draw(after pause: Duration) {
         guard let asked = question else { return }
         drawing?.cancel()
+        // At once: the picture of the question before belongs to another clip or effect.
+        picture = .drawing
         drawing = Task {
             // Somebody who walks over the tiles with the arrows asks for the last one only.
             try? await Task.sleep(for: pause)
             guard !Task.isCancelled else { return }
-            picture = .drawing
             do {
                 let span = HubPerf.begin("clips.looks.effectStill", asked.clip, awaits: true)
                 defer { span.end() }

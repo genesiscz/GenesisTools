@@ -7,6 +7,7 @@ import { faceRecordSchema } from "./compilation/face-record";
 import { readJsonFile, writeJsonFile } from "./json-file";
 import { stepsPathFor, withoutHome } from "./paths";
 import { listOfToday, proposalsFileSchema } from "./proposals";
+import { stepWords } from "./step-words";
 
 /**
  * The steps of a clip beside its edit: what each one was called, and the list of proposals after it. The edit itself has the
@@ -96,5 +97,6 @@ export function stepNames(movie: string, edit: EditProject): { undo: string | nu
 
     const { index, steps } = standingStep(movie, edit);
     const led = steps.slice(0, index + 1).findLast((step) => !step.along);
-    return { undo: led?.say || null, redo: index >= 0 ? steps[index + 1]?.say || null : null };
+    const next = index >= 0 ? steps[index + 1] : undefined;
+    return { undo: stepWords(led?.say ?? "") || null, redo: stepWords(next?.say ?? "") || null };
 }

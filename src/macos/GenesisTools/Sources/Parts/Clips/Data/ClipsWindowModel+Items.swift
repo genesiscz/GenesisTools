@@ -129,7 +129,7 @@ extension ClipsWindowModel {
     func toolChanged() {
         if tool != nil, tool != .layout { layout.release() }
         // The question over the stream makes room for the page that was asked for.
-        if showsSource { leaveSource() }
+        if showsSource, !isAskingOnStream { leaveSource() }
         guard isClip, let tool else { return }
         if let element, toolTable.tool(owning: element.kind)?.id != tool { self.element = nil }
         if let proposal, self.tool(of: proposal) != tool { selectedProposal = nil }

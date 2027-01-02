@@ -18,6 +18,8 @@ public final class FontTables: @unchecked Sendable {
         public let fonts: [FontRow]
         /// Where the files of the rows are.
         public fileprivate(set) var folder = URL(fileURLWithPath: "/")
+        /// The table of the fonts that he added. Its place says nothing: a bundled table that does not read leaves no gap.
+        public fileprivate(set) var isOwn = false
 
         private enum CodingKeys: String, CodingKey { case chars, fonts }
     }
@@ -45,6 +47,7 @@ public final class FontTables: @unchecked Sendable {
         if stamp != ownStamp {
             ownStamp = stamp
             ownTable = found ? Self.read(own) : nil
+            ownTable?.isOwn = true
         }
         return (ownStamp, [bundled, ownTable].compactMap { $0 })
     }

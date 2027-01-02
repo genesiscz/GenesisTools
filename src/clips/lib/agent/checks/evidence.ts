@@ -1,6 +1,6 @@
 import { existsSync, unlinkSync } from "node:fs";
 import { logger } from "@genesiscz/utils/logger";
-import { textBoxes } from "@genesiscz/utils/recording-editor/check";
+import { shownBox } from "@genesiscz/utils/recording-editor/check";
 import { canvasShape, type EditProject, type EditTextNote } from "@genesiscz/utils/recording-editor/project";
 import { runVideoCommand } from "@genesiscz/utils/video/process";
 import { z } from "zod";
@@ -151,8 +151,8 @@ async function endsOf(movie: string, { clips }: EditProject, signal?: AbortSigna
 export function drawnTexts(project: EditProject): DrawnText[] {
     const canvas = canvasShape(project);
     return (project.texts ?? []).flatMap((note) => {
-        const { letters, plate } = textBoxes(note, canvas);
-        const box = note.style === "plain" ? letters : plate;
+        // With its look, which can make it much larger than its own size says.
+        const box = shownBox(note, canvas, project.looks);
         return box
             ? [
                   {

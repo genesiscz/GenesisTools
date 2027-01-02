@@ -117,7 +117,7 @@ function read(view: DataView): FontMeasure {
                 tops: extents.map(({ top }) => top).join(" "),
                 bottoms: extents.map(({ bottom }) => bottom).join(" "),
             },
-            missing: [...NEEDED].filter((char) => !map.has(char.codePointAt(0) ?? 0)),
+            missing: [...NEEDED].filter((char) => !map.get(char.codePointAt(0) ?? 0)),
             family: familyName(view, tables.get("name")),
             weight: os2 === undefined ? (macStyle & 1 ? 700 : 400) : view.getUint16(os2 + 4),
             italic: Boolean((os2 === undefined ? 0 : view.getUint16(os2 + 62) & 1) || macStyle & 2),
@@ -125,12 +125,31 @@ function read(view: DataView): FontMeasure {
     };
 }
 
+/** Every code point four times over. A table that asks for more is broken, and would hold the program for minutes. */
+const MAX_MAPPED = 4 * 0x110000;
+
 /** The Unicode tables of the formats 4 and 12, which every font here has. */
 function characterMap(view: DataView, cmap: number): Map<number, number> {
     const map = new Map<number, number>();
+    const read = new Set<number>();
+    let steps = 0;
+    const put = (code: number, glyph: number) => {
+        if (++steps > MAX_MAPPED) {
+            throw new Error("the character map of the font is too large");
+        }
+
+        map.set(code, glyph);
+    };
 
     for (let sub = 0; sub < view.getUint16(cmap + 2); sub++) {
         const at = cmap + view.getUint32(cmap + 8 + 8 * sub);
+
+        // Several platforms name one table; it is read once.
+        if (read.has(at)) {
+            continue;
+        }
+
+        read.add(at);
         const format = view.getUint16(at);
 
         if (format === 12) {
@@ -139,7 +158,7 @@ function characterMap(view: DataView, cmap: number): Map<number, number> {
 
                 // No Unicode code point is past this; a broken table must not make a loop of four billion steps.
                 for (let code = from; code <= Math.min(to, 0x10ffff); code++) {
-                    map.set(code, glyph + code - from);
+                    put(code, glyph + code - from);
                 }
             }
         }
@@ -158,7 +177,7 @@ function characterMap(view: DataView, cmap: number): Map<number, number> {
                     const found = skip === 0 ? code : view.getUint16(slot + skip + 2 * (code - from));
 
                     if (found) {
-                        map.set(code, (found + delta) & 0xffff);
+                        put(code, (found + delta) & 0xffff);
                     }
                 }
             }
