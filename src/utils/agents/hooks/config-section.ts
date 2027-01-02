@@ -237,6 +237,21 @@ export function boolOr(value: unknown, fallback: boolean): boolean {
     return typeof value === "boolean" ? value : fallback;
 }
 
+/**
+ * A feature switch as stored: a present value that is not true or false falls back and is named, so `hooks doctor` can
+ * say why the feature stays as it is.
+ */
+export function switchOr(
+    problems: string[],
+    { field, value, fallback }: { field: string; value: unknown; fallback: boolean }
+): boolean {
+    if (value !== undefined && typeof value !== "boolean") {
+        problems.push(`${field} is ${SafeJSON.stringify(value)}, not true or false; using ${fallback}`);
+    }
+
+    return boolOr(value, fallback);
+}
+
 /** `value` when it is one of `choices`, else `fallback`. */
 export function oneOf<T extends string>(value: unknown, choices: readonly T[], fallback: T): T {
     return choices.find((choice) => choice === value) ?? fallback;

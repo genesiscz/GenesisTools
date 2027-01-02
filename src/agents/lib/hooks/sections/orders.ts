@@ -1,4 +1,4 @@
-import { asSwitch, boolOr, type HookConfigSection, partOf } from "@genesiscz/utils/agents/hooks/config-section";
+import { asSwitch, type HookConfigSection, partOf, switchOr } from "@genesiscz/utils/agents/hooks/config-section";
 
 /**
  * Standing orders (`src/utils/agents/orders`) in the hooks. `deliver` gives a session the orders in force for it: all of
@@ -17,13 +17,12 @@ const SETTABLE = ["orders.deliver", "orders.detect"] as const;
 export const ORDERS_HOOK_SECTION: HookConfigSection<OrdersConfig> = {
     key: "orders",
     defaults: () => ({ ...DEFAULT_ORDERS }),
-    merge: (value) => {
+    merge: (value, problems) => {
         const stored = partOf(value);
+        const read = (name: keyof OrdersConfig): boolean =>
+            switchOr(problems, { field: `orders.${name}`, value: stored[name], fallback: DEFAULT_ORDERS[name] });
 
-        return {
-            deliver: boolOr(stored.deliver, DEFAULT_ORDERS.deliver),
-            detect: boolOr(stored.detect, DEFAULT_ORDERS.detect),
-        };
+        return { deliver: read("deliver"), detect: read("detect") };
     },
     settable: SETTABLE,
     owns: (key) => key.startsWith("orders."),

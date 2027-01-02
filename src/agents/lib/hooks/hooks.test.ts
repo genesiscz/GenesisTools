@@ -3614,6 +3614,21 @@ describe("the subagent edit nudge", () => {
         expect(problems).toHaveLength(2);
     });
 
+    it("a switch that is stored as anything but true or false is named, in each section", () => {
+        const problems: string[] = [];
+
+        HOOK_CONFIG_SECTIONS.orders.merge({ deliver: "on", detect: 1 }, problems);
+        HOOK_CONFIG_SECTIONS.worktreeCleanup.merge({ enabled: "true" }, problems);
+        HOOK_CONFIG_SECTIONS.openPrs.merge({ enabled: "true" }, problems);
+
+        expect(problems.map((problem) => problem.split(" ")[0])).toEqual([
+            "orders.deliver",
+            "orders.detect",
+            "worktreeCleanup.enabled",
+            "openPrs.enabled",
+        ]);
+    });
+
     it("wires SubagentStart only while on", () => {
         const events = (config: typeof DEFAULT_HOOKS_CONFIG) =>
             entriesFor("/dist", wantedEntryKinds(config, {})).map((item) => item.event);
@@ -3636,6 +3651,7 @@ describe("the subagent edit nudge", () => {
         ["the setting off", { settings: DEFAULT_HOOKS_CONFIG.replaceNudge }],
         ["a read-only built-in type", { agentType: "Explore" }],
         ["a tool list without the tool", { agentTools: ["Read", "Edit", "Bash"] }],
+        ["the tool of another server", { agentTools: ["Read", "mcp__other__genesis_replace"] }],
         ["no server", { server: "absent" }],
         ["an unreadable MCP config", { server: "unreadable" }],
     ])("stays silent for %s", (_name, facts) => {
@@ -3688,6 +3704,26 @@ describe("the subagent edit nudge", () => {
             hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: REPLACE_NUDGE_TEXT },
         });
         expect(await run(registered, "reader")).toBe("");
+
+        // A definition that cannot be read costs the nudge, never the orders.
+        const hooksJson = join(home, ".genesis-tools", "agents", "hooks.json");
+        const order = {
+            id: "o_1",
+            text: "Use staging.",
+            scope: { kind: "everywhere" },
+            state: "active",
+            createdAt: new Date().toISOString(),
+            until: new Date(Date.now() + 86_400_000).toISOString(),
+        };
+
+        mkdirSync(join(project, ".claude", "agents", "broken.md"));
+        writeFileSync(
+            join(home, ".genesis-tools", "agents", "orders.json"),
+            SafeJSON.stringify({ version: 1, orders: [order] })
+        );
+        writeFileSync(hooksJson, SafeJSON.stringify({ shadow: false, replaceNudge: ON, orders: { deliver: true } }));
+        expect(await run(registered, "broken")).toContain(order.text);
+        writeFileSync(hooksJson, SafeJSON.stringify({ shadow: false, replaceNudge: ON }));
         expect(
             await run(
                 { ...registered, projects: { [home]: { disabledMcpServers: ["genesis-tools"] } } },
@@ -3725,6 +3761,17 @@ describe("the pull request opener", () => {
         ["gh pr view 12", url, []],
         ["gh pr create --help", "see https://cli.github.com/manual", []],
         ["gh pr create", `${url}/files`, []],
+        [`echo gh pr create ${url}`, url, []],
+        ['rg "gh pr create" docs', url, []],
+        ["cat <<'EOF'\ngh pr create\nEOF", url, []],
+        ["ls # then gh pr create", url, []],
+        ["(cd shop && GH_PAGER= gh pr create)", url, [url]],
+        ['url=$(gh pr create --fill); echo "$url"', url, [url]],
+        [
+            "gh pr create -H a; gh pr create -H b",
+            `a pull request for branch "a" already exists:\n${url}\nhttps://github.com/acme/shop/pull/13\n`,
+            ["https://github.com/acme/shop/pull/13"],
+        ],
     ])("%s creates what its output names", (command, output, urls) => {
         expect(createdRequestUrls(command, output)).toEqual(urls);
     });

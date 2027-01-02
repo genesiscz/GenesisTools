@@ -1,4 +1,4 @@
-import { asSwitch, boolOr, type HookConfigSection, partOf } from "@genesiscz/utils/agents/hooks/config-section";
+import { asSwitch, type HookConfigSection, partOf, switchOr } from "@genesiscz/utils/agents/hooks/config-section";
 
 /**
  * The Stop-phase note about a worktree this session is done with: it is clean, and its commits are on a remote or in
@@ -16,7 +16,13 @@ const DEFAULT_WORKTREE_CLEANUP: WorktreeCleanupConfig = { enabled: false };
 export const WORKTREE_CLEANUP_HOOK_SECTION: HookConfigSection<WorktreeCleanupConfig> = {
     key: "worktreeCleanup",
     defaults: () => ({ ...DEFAULT_WORKTREE_CLEANUP }),
-    merge: (stored) => ({ enabled: boolOr(partOf(stored).enabled, DEFAULT_WORKTREE_CLEANUP.enabled) }),
+    merge: (stored, problems) => ({
+        enabled: switchOr(problems, {
+            field: KEY,
+            value: partOf(stored).enabled,
+            fallback: DEFAULT_WORKTREE_CLEANUP.enabled,
+        }),
+    }),
     settable: [KEY],
     owns: (key) => key.startsWith("worktreeCleanup."),
     set: (current, key, value) => {

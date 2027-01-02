@@ -1,4 +1,4 @@
-import { asSwitch, boolOr, type HookConfigSection, partOf } from "@genesiscz/utils/agents/hooks/config-section";
+import { asSwitch, type HookConfigSection, partOf, switchOr } from "@genesiscz/utils/agents/hooks/config-section";
 
 /**
  * Opens a pull or merge request in the browser when an agent's shell call created it: in the background, without
@@ -25,7 +25,11 @@ export const OPEN_PRS_HOOK_SECTION: HookConfigSection<OpenPrsConfig> = {
         }
 
         return {
-            enabled: boolOr(stored.enabled, DEFAULT_OPEN_PRS.enabled),
+            enabled: switchOr(problems, {
+                field: "openPrs.enabled",
+                value: stored.enabled,
+                fallback: DEFAULT_OPEN_PRS.enabled,
+            }),
             app: typeof stored.app === "string" ? stored.app.trim() : DEFAULT_OPEN_PRS.app,
         };
     },

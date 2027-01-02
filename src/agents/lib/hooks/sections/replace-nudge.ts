@@ -57,11 +57,7 @@ function silent(why: string): ReplaceNudgeVerdict {
 /** Whether a `tools:` list holds the tool the line names: an agent with Edit alone could not follow it. */
 function hasReplaceTool(tools: readonly string[]): boolean {
     return tools.some(
-        (tool) =>
-            tool === "*" ||
-            tool.includes("genesis_replace") ||
-            tool === `mcp__${SERVER}` ||
-            tool === `mcp__${SERVER}__*`
+        (tool) => tool === "*" || tool === TOOL || tool === `mcp__${SERVER}` || tool === `mcp__${SERVER}__*`
     );
 }
 
