@@ -16,7 +16,9 @@ import {
     approvalItemReason,
     defaultAdminTakeover,
     disposalGraceMinutes,
+    fillFreeable,
     folderStats,
+    freesNote,
     freshMeasurement,
     hardDenyReason,
     isRmMeasurementRunning,
@@ -54,10 +56,12 @@ import {
     stillAside,
     type TrashBatch,
     targetLiveState,
+    targetLocation,
     updateRmRequest,
 } from "@genesiscz/utils/rm";
 import pc from "picocolors";
 import { LOST_COPY_CAUSE } from "./display";
+import { measureFreeable } from "./freeable";
 import type { PersonAnswer, RunContext } from "./run";
 
 /** One target of a request with what is at its location now (the aside copy when it was moved). */
@@ -215,6 +219,8 @@ type MeasuredPath = Pick<RmRequestTarget, "path" | "stored"> & Partial<Pick<RmRe
 export interface ApprovalRowDeps {
     measure: (target: MeasuredPath, signal: AbortSignal) => Promise<RmMeasuredItem | null>;
     probeGit: typeof probeItemGit;
+    /** What deleting the path frees, saved with the request when there is one; null when it cannot be told. */
+    freeable: (request: RmRequest | null, target: MeasuredPath, signal: AbortSignal) => Promise<number | null>;
     loadMeasurements: (id: string) => RmRequestMeasurements | null;
     /** Saves one measured path with the request, so the next `approve` reads it. */
     record: (request: RmRequest, target: MeasuredPath, item: RmMeasuredItem) => void;
@@ -231,6 +237,12 @@ export interface ApprovalRowDeps {
 const DEFAULT_ROW_DEPS: ApprovalRowDeps = {
     measure: (target, signal) => measureTarget(target, { signal }),
     probeGit: probeItemGit,
+    freeable: async (request, target, signal) => {
+        const measure = (location: string) => measureFreeable(location, { signal });
+        return request
+            ? fillFreeable({ id: request.id, target, measure, signal })
+            : (await measure(targetLocation(target))).bytes;
+    },
     loadMeasurements: (id) => loadRmMeasurements(id),
     record: (request, target, item) => recordRmMeasurement({ request, target, item }),
     passRunning: (id) => isRmMeasurementRunning(id),
@@ -261,6 +273,7 @@ function sizeUpdate(wanted: MeasuredPath, item: RmMeasuredItem | null): Approval
 
     return rowUpdate(wanted, {
         bytes: item.bytes,
+        ...(item.freeable === undefined ? {} : { freeable: item.freeable }),
         empty: item.empty,
         folderStats: item.folderStats,
         measuring: false,
@@ -292,7 +305,7 @@ function takeSaved<T extends { wanted: MeasuredPath }>(
 /**
  * Sizes for the rows marked measuring. A pass started with the request may still walk: its saved results are read
  * instead of walking the same trees twice. What it leaves (it ended, or it walks too long) is measured here and saved
- * with the request. Without a request (a person's own run) every row is measured here.
+ * with the request. Without a request (a person's own run) every row is measured here. Returns the sizes walked here.
  */
 async function measureRows(input: {
     request: RmRequest | null;
@@ -300,8 +313,9 @@ async function measureRows(input: {
     updates: ApprovalUpdates;
     deps: ApprovalRowDeps;
     signal: AbortSignal;
-}): Promise<void> {
+}): Promise<Map<MeasuredPath, number>> {
     const { request, updates, deps, signal } = input;
+    const walked = new Map<MeasuredPath, number>();
     const followUntil = Date.now() + deps.followLimitMs;
     let left = [...input.entries];
 
@@ -319,7 +333,7 @@ async function measureRows(input: {
 
     for (const { wanted } of left) {
         if (signal.aborted) {
-            return;
+            return walked;
         }
 
         let item: RmMeasuredItem | null = null;
@@ -328,7 +342,7 @@ async function measureRows(input: {
             item = await deps.measure(wanted, signal);
         } catch (error) {
             if (signal.aborted) {
-                return;
+                return walked;
             }
 
             logger.debug({ error, path: wanted.path }, "rm: could not measure a path for the approval window");
@@ -343,7 +357,46 @@ async function measureRows(input: {
             }
         }
 
+        if (item) {
+            walked.set(wanted, item.bytes);
+        }
+
         updates.push(sizeUpdate(wanted, item));
+    }
+
+    return walked;
+}
+
+/** After the sizes: what each delete frees, one path at a time, for the rows that do not have it yet. */
+async function freeableRows(input: {
+    request: RmRequest | null;
+    rows: ReadonlyArray<{ wanted: MeasuredPath; bytes: () => number | undefined }>;
+    updates: ApprovalUpdates;
+    deps: ApprovalRowDeps;
+    signal: AbortSignal;
+}): Promise<void> {
+    const { request, updates, deps, signal } = input;
+
+    for (const { wanted, bytes } of input.rows) {
+        if (signal.aborted) {
+            return;
+        }
+
+        const size = bytes();
+
+        if (size === undefined) {
+            continue;
+        }
+
+        try {
+            const freeable = await deps.freeable(request, wanted, signal);
+
+            if (freeable !== null) {
+                updates.push(rowUpdate(wanted, { bytes: size, freeable }));
+            }
+        } catch (error) {
+            logger.debug({ error, path: wanted.path }, "rm: could not tell what a delete frees for the window");
+        }
     }
 }
 
@@ -368,6 +421,8 @@ async function fillRows(input: {
     entries: readonly ApproveEntry[];
     measuring: readonly ApproveEntry[];
     statsLater: readonly ApproveEntry[];
+    /** The delete rows that opened without what they free. */
+    freeableLater: readonly ApproveEntry[];
     updates: ApprovalUpdates;
     deps: ApprovalRowDeps;
     signal: AbortSignal;
@@ -389,7 +444,14 @@ async function fillRows(input: {
     await Promise.all([
         git,
         folderFacts(input.statsLater, updates, input.signal),
-        measureRows({ ...input, entries: input.measuring }),
+        measureRows({ ...input, entries: input.measuring }).then((walked) => {
+            const saved = deps.loadMeasurements(input.request.id);
+            const rows = input.freeableLater.map(({ wanted }) => ({
+                wanted,
+                bytes: () => walked.get(wanted) ?? freshMeasurement(saved, wanted, deps.mtimeOf)?.bytes ?? wanted.bytes,
+            }));
+            return freeableRows({ ...input, rows });
+        }),
     ]);
 }
 
@@ -404,11 +466,20 @@ export function liveSizes(
     const deps = { ...DEFAULT_ROW_DEPS, ...options.deps };
     const updates = new ApprovalUpdates();
     const entries = paths.map((path) => ({ wanted: { path } }));
+    const run = { request: null, updates, deps, signal: options.signal };
     void nextTurn()
-        .then(() => measureRows({ request: null, entries, updates, deps, signal: options.signal }))
+        .then(async () => {
+            const walked = await measureRows({ ...run, entries });
+            const rows = entries.map(({ wanted }) => ({ wanted, bytes: () => walked.get(wanted) }));
+            await freeableRows({ ...run, rows });
+        })
         .catch((error: unknown) => logger.warn({ error }, "rm: measuring the sizes for the approval window failed"))
         .finally(() => updates.close());
     return updates;
+}
+
+function sentence(note: string | null): string | null {
+    return note ? `${note.charAt(0).toUpperCase()}${note.slice(1)}.` : null;
 }
 
 /**
@@ -433,6 +504,7 @@ export function approvalRows(
     const measuring: ApproveEntry[] = [];
     // A folder's stats walk up to 2000 entries: unless the saved measurement holds them, they follow the window too.
     const statsLater: ApproveEntry[] = [];
+    const freeableLater: ApproveEntry[] = [];
     const items = entries.map((entry): ApprovalItem => {
         const { wanted, target } = entry;
         const isDelete = request.kind === "delete" && target.kind !== "missing";
@@ -440,14 +512,22 @@ export function approvalRows(
         const fresh = isDelete ? freshMeasurement(saved, wanted, deps.mtimeOf) : null;
         // An aside copy from before the measurement pass carries the size its move measured.
         const known = fresh !== null || wanted.bytes !== undefined;
+        const reason = cameBack(wanted) ? CAME_BACK_REASON : approvalItemReason(wanted.rule, wanted.reason);
+        // An app without `freeable` shows only the reason, so the number is in it; a newer one shows `plainReason`.
+        const note = sentence(freesNote([{ bytes: fresh?.bytes, freeable: fresh?.freeable }]));
         const base = {
             path: wanted.path,
             kind: target.kind,
             storedAt: wanted.stored,
-            reason: cameBack(wanted) ? CAME_BACK_REASON : approvalItemReason(wanted.rule, wanted.reason),
+            ...(note ? { reason: `${note} ${reason}`, plainReason: reason } : { reason }),
+            ...(fresh?.freeable === undefined ? {} : { freeable: fresh.freeable }),
             rule: wanted.rule,
             alsoIn: wanted.stored ? undefined : alsoIn.get(wanted.path),
         };
+
+        if (isDelete && fresh?.freeable === undefined) {
+            freeableLater.push(entry);
+        }
 
         if (isDelete && !known) {
             measuring.push(entry);
@@ -471,6 +551,7 @@ export function approvalRows(
         entries,
         measuring,
         statsLater,
+        freeableLater,
         updates,
         deps,
         signal: options.signal,

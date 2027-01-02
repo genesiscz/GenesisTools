@@ -35,6 +35,8 @@ import { sessionScratchPath } from "../../../plugins/genesis-tools/hooks/session
 import {
     type AppApproval,
     type ApprovalDeps,
+    type ApprovalItem,
+    type ApprovalPrompt,
     ApprovalUpdates,
     acquireDrainerLock,
     adminTakeoverCommand,
@@ -150,6 +152,7 @@ import {
     userTempDir,
     vmDataReason,
     wantedDiskReserveMB,
+    windowPrompt,
 } from "./index";
 
 const AGENT: RmCaller = { agent: "claude-code", sessionId: "sess-1111", isInAgent: true };
@@ -2879,6 +2882,48 @@ describe("measureBytesAsync", () => {
         expect(measured.turned).toBe(true);
         expect(measured.bytes).toBe(measureBytes(root));
         expect(measured.bytes).toBeGreaterThan(0);
+    });
+});
+
+describe("windowPrompt", () => {
+    const wide = Array.from(
+        { length: 2000 },
+        (_, index): ApprovalItem => ({
+            path: `/work/shop/${index}`,
+            kind: "file",
+            reason: "Outside the trusted folders",
+            measuring: true,
+        })
+    );
+    const promptOf = (items: ApprovalItem[], updates: ApprovalUpdates): ApprovalPrompt => ({
+        title: "Delete?",
+        lines: [],
+        code: "delete",
+        caller: AGENT,
+        request: { id: null, kind: "delete", why: null, cwd: "/work", items },
+        updates,
+    });
+
+    test("thousands of rows leave no stdin for live updates, so the updates are in the rows before it opens", async () => {
+        const updates = new ApprovalUpdates();
+        const copy: ApprovalItem = { path: "/work/shop/0", storedAt: "/aside/0", kind: "file", reason: "A copy" };
+        updates.push({ path: "/work/shop/0", bytes: 4096, measuring: false });
+        updates.push({ path: "/work/shop/0", git: { state: "clean" } });
+        updates.push({ path: "/work/shop/0", storedAt: "/aside/0", bytes: 1 });
+        // Nothing closes the updates: a walk that never ends does not hold the window back.
+        const shown = await windowPrompt(promptOf([...wide, copy], updates), 30);
+
+        expect(shown.updates).toBeUndefined();
+        expect(appApproveParams(shown).live).toBeUndefined();
+        expect(shown.request?.items[0]).toMatchObject({ bytes: 4096, git: { state: "clean" } });
+        expect(shown.request?.items.at(-1)?.bytes).toBe(1);
+        expect(shown.request?.items.some((item) => item.measuring)).toBe(false);
+    });
+
+    test("a request of normal size opens at once and keeps its live updates", async () => {
+        const prompt = promptOf(wide.slice(0, 3), new ApprovalUpdates());
+
+        expect(await windowPrompt(prompt, 60_000)).toBe(prompt);
     });
 });
 

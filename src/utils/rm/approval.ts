@@ -9,10 +9,16 @@ import {
     showSystemDialog,
 } from "@genesiscz/utils/genesis-tools/areas/person/system-dialog";
 import { logger, out } from "@genesiscz/utils/logger";
-import { appCannotAnswer, type GenesisAppRpcOutcome, genesisAppRpc } from "@genesiscz/utils/macos/genesis-app-rpc";
+import {
+    appCannotAnswer,
+    type GenesisAppRpcOutcome,
+    genesisAppRpc,
+    requestTakesStdin,
+} from "@genesiscz/utils/macos/genesis-app-rpc";
 import * as p from "@genesiscz/utils/prompts/p";
 import { type RmApproval, rmConfigPath } from "./config";
 import type { FolderStats, ItemGit } from "./item-facts";
+import { freesNote } from "./measure";
 import type { RmDisposal, RmRememberChoice } from "./requests";
 import type { RmCaller, RmTargetKind } from "./rules";
 
@@ -71,6 +77,10 @@ export interface ApprovalItem {
     kind: RmTargetKind;
     /** Its allocated size; absent when not measured (a missing path, a root request). */
     bytes?: number;
+    /** What deleting it frees, when known; the window shows it beside a size that is clearly larger. */
+    freeable?: number;
+    /** `reason` without the "Frees ..." sentence, for a window that shows `freeable` itself. Set only with it. */
+    plainReason?: string;
     /** A folder with nothing in it. */
     empty?: boolean;
     /** Where an aside move put it while it waits; the window reveals this copy. */
@@ -96,6 +106,7 @@ export interface ApprovalItemUpdate {
     /** The aside copy the update is for, so it reaches that row and not another row of the same path. */
     storedAt?: string;
     bytes?: number;
+    freeable?: number;
     empty?: boolean;
     folderStats?: FolderStats;
     git?: ItemGit;
@@ -145,6 +156,25 @@ export class ApprovalUpdates {
 
             await new Promise<void>((resolve) => this.waiting.push(resolve));
         }
+    }
+
+    /** What is in once the updates close, or after `timeoutMs` when they do not. */
+    async settled(timeoutMs: number): Promise<readonly ApprovalItemUpdate[]> {
+        let late = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+                late = true;
+                resolve();
+            }, timeoutMs);
+        });
+
+        while (!this.closed && !late) {
+            await Promise.race([new Promise<void>((resolve) => this.waiting.push(resolve)), expired]);
+        }
+
+        clearTimeout(timer);
+        return [...this.seen];
     }
 
     private wakeReaders(): void {
@@ -255,6 +285,9 @@ export async function printApprovalUpdates(
         timer = setTimeout(() => resolve("timeout"), timeoutMs);
     });
 
+    // A later update of a row prints only when its line changes (the freeable number follows the size).
+    const printed = new Map<string, string>();
+
     try {
         while (true) {
             const next = await Promise.race([reader.next(), expired]);
@@ -271,8 +304,19 @@ export async function printApprovalUpdates(
                 return "complete";
             }
 
-            if (next.value.bytes !== undefined) {
-                out.println(`  ${next.value.path}  ${formatBytes(next.value.bytes)}`);
+            const { path, storedAt, bytes, freeable } = next.value;
+
+            if (bytes === undefined) {
+                continue;
+            }
+
+            const frees = freesNote([{ bytes, freeable }]);
+            const line = `  ${path}  ${formatBytes(bytes)}${frees ? `, ${frees}` : ""}`;
+            const row = storedAt ?? path;
+
+            if (printed.get(row) !== line) {
+                printed.set(row, line);
+                out.println(line);
             }
         }
     } finally {
@@ -558,7 +602,47 @@ export function appApprovalFromReply(outcome: GenesisAppRpcOutcome<RmApproveRepl
     return { kind: "answered", outcome: { approved: true, via, detail, choices } };
 }
 
-async function askApp(prompt: ApprovalPrompt): Promise<AppApproval> {
+/** How long a window too large for live updates waits for them before it opens: 8,159 rows took 4 s (2027-01-02). */
+const SETTLE_MS = 15_000;
+
+/** The request with its row updates in the rows. A row still without a size shows none, never "Measuring…" for good. */
+export function withRowUpdates(
+    request: ApprovalRequestInfo,
+    updates: readonly ApprovalItemUpdate[]
+): ApprovalRequestInfo {
+    const byRow = new Map<string, Partial<ApprovalItem>>();
+
+    for (const { path, storedAt, ...facts } of updates) {
+        const row = storedAt ?? path;
+        byRow.set(row, { ...byRow.get(row), ...facts });
+    }
+
+    return {
+        ...request,
+        items: request.items.map((item) => ({
+            ...item,
+            ...byRow.get(item.storedAt ?? item.path),
+            measuring: undefined,
+        })),
+    };
+}
+
+/**
+ * The prompt as the window can take it. A request for thousands of rows fills the app's stdin, where the row updates
+ * would follow, so those go into the rows first and the window opens with them.
+ */
+export async function windowPrompt(prompt: ApprovalPrompt, settleMs = SETTLE_MS): Promise<ApprovalPrompt> {
+    const { updates, request, ...rest } = prompt;
+
+    if (!updates || !request || !requestTakesStdin("rm.approve", appApproveParams(prompt))) {
+        return prompt;
+    }
+
+    return { ...rest, request: withRowUpdates(request, await updates.settled(settleMs)) };
+}
+
+async function askApp(asked: ApprovalPrompt): Promise<AppApproval> {
+    const prompt = await windowPrompt(asked);
     const outcome = await genesisAppRpc<RmApproveReply>("rm.approve", appApproveParams(prompt), {
         timeoutMs: APP_TIMEOUT_MS,
         isResult: isRmApproveReply,
