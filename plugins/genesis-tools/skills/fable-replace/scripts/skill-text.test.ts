@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { output } from "../evals/fixtures";
+import { output, TASKS } from "../evals/fixtures";
 import { importsOf, withoutImports } from "../evals/kit";
 
 const SKILL = join(import.meta.dir, "..");
@@ -36,6 +37,32 @@ test("the judge reads an import in either quote, with or without its semicolon",
     expect(importsOf(text, "./b")).toEqual(["import { b } from './b'"]);
 });
 
+test("the judge wants a deleted file gone, and reads a return type without spaces as the same type", () => {
+    const task = (id: string) => {
+        const found = TASKS.find((one) => one.id === id);
+        if (found === undefined) {
+            throw new Error(`no task ${id}`);
+        }
+
+        return found;
+    };
+    const root = mkdtempSync(join(tmpdir(), "fr-eval-judge-"));
+    const emptied = join(root, "split");
+    mkdirSync(join(emptied, "src"), { recursive: true });
+    writeFileSync(join(emptied, "src", "util.ts"), "");
+    expect(task("split-file").faults(emptied)).toContain("src/util.ts is still there");
+
+    const narrow = join(root, "ambiguous");
+    mkdirSync(narrow);
+    const ambiguous = task("ambiguous");
+    ambiguous.setup(narrow);
+    ambiguous.solve(narrow);
+    const find = join(narrow, "src", "find.ts");
+    writeFileSync(find, readFileSync(find, "utf8").replaceAll("Entry | null", "Entry|null"));
+    expect(ambiguous.faults(narrow)).toEqual([]);
+    rmSync(root, { recursive: true, force: true });
+});
+
 test("the evaluation names every task it does not know and wants whole numbers, before it runs anything", () => {
     const run = join(SKILL, "evals", "run.ts");
     for (const args of [
@@ -43,7 +70,7 @@ test("the evaluation names every task it does not know and wants whole numbers, 
         ["--runs", "Infinity"],
         ["--jobs", "1.5"],
     ]) {
-        const child = Bun.spawnSync([process.execPath, run, "--check", ...args], { timeout: 20_000 });
+        const child = Bun.spawnSync([process.execPath, run, "--check", ...args], { env: process.env, timeout: 20_000 });
         expect([child.exitCode, child.stderr.toString()]).toEqual([2, expect.stringContaining("Nothing was run.")]);
     }
 });

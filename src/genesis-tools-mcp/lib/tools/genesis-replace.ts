@@ -671,6 +671,15 @@ function failureSummary(report: Record<string, unknown>, stderr: string[], inlin
             lines.push("In a REPL: change that op in the variable that holds your edits, and pass the same variable.");
         }
 
+        if (report.retry.door === "edits") {
+            const place = objects(report.files)
+                .flatMap((entry) => objects(entry.ops))
+                .find((op) => op.status === "MISS" && typeof op.place === "string")?.place;
+            lines.push(
+                `Or send only the changed keys: { cwd, retry: "${file}", fix: { "${String(place ?? "[0]")}": { … } } }, with the options of this call.`
+            );
+        }
+
         if (inlineInput && door !== undefined) {
             // The retry keeps every other argument: dropping dryRun would turn a preview into a real write.
             lines.push(

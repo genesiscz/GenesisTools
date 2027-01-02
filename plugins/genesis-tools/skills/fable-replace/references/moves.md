@@ -25,9 +25,10 @@ await replace({ edits: [
 - **Imports follow by default** (TS/JS, Swift, PHP): `imports: "none"` turns that off, and the answer then warns with the
   files that need a change. In a large repository the search for importers takes seconds.
 - `visibility: "widen"` exports what the moved code still needs from the source, or drops its `private` in Swift. Without
-  it such a move is refused and the refusal names each one.
+  it such a move is refused and the refusal names each one. A Swift name that is private only through
+  `private extension` is refused also with widen: drop `private` from that extension first, or move both.
 - **A member of a Swift type** goes into the `extension` of that type at the end of the target, else into a new one with
-  the same `where` and access. A stored property, a case, an `override`, `deinit` and an initializer of a class that is not
+  the same `where`, access and attributes (`@MainActor`). A stored property, a case, an `override`, `deinit` and an initializer of a class that is not
   `convenience` cannot leave their type, so they are refused. The text form pastes the member as it is and warns.
 
 From the CLI, a move is one marker:

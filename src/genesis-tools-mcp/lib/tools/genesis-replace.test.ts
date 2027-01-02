@@ -445,6 +445,14 @@ describe("genesis_replace with a fake spawner", () => {
         expect(String(red.summary)).toContain('{ cwd, undo: "cli-1-abc" }');
         expect(String(red.summary)).toContain("Never send the same edits again");
 
+        // With report: "full" the CLI sends the files and retry as an object, and the fix form stands there too.
+        const full = await failed({
+            exitCode: 1,
+            files: [{ file: "a.ts", ops: [{ status: "MISS", desc: "x", reason: "needle", place: "[2].ops[1]" }] }],
+            retry: { file: "/tmp/retry/edits.json", door: "edits", next: "x" },
+        });
+        expect(String(full.summary)).toContain('fix: { "[2].ops[1]": {');
+
         const refused = await failed({ exitCode: 2, error: "bad edits" });
         expect(refused).toMatchObject({ error: "bad edits", summary: "genesis_replace: FAILED, exit 2." });
     });
