@@ -43,8 +43,30 @@ async function speakLearned(text: string, learned: SayVoice, how: How, onAudio: 
     }
 }
 
+/** False when the voice made no sound, so the message still needs a speaker. */
+async function triedLearned(text: string, learned: SayVoice, how: How, app: string | undefined): Promise<boolean> {
+    let isHeard = false;
+
+    try {
+        await speakLearned(text, learned, how, () => {
+            isHeard = true;
+        });
+        return true;
+    } catch (error) {
+        // Its beginning was heard, and nobody wants to hear that twice.
+        if (isHeard) {
+            throw error;
+        }
+
+        // As in `tools say`: the message is heard anyway, with the voice of this Mac.
+        logger.warn({ error, app, provider: learned.provider }, "[say] the learned voice did not speak");
+        process.stderr.write(`[say] ${learned.name} did not speak, falling back to macos\n`);
+        return false;
+    }
+}
+
 /** A copy on a rented GPU never wakes it here: asleep, the voice of this Mac that it came from speaks. */
-async function speakCopy(text: string, copy: SayVoice, how: How): Promise<void> {
+async function speakCopy(text: string, copy: SayVoice, how: How, app: string | undefined): Promise<void> {
     const rented = await speakRented({ voice: copy, text, wake: false, mayStandIn: true, app: how.app });
 
     if (rented.kind === "spoken") {
@@ -55,8 +77,7 @@ async function speakCopy(text: string, copy: SayVoice, how: How): Promise<void> 
     process.stderr.write(`${rented.line}\n`);
     const standIn = rented.kind === "stand-in" ? rented.standIn : null;
 
-    if (standIn) {
-        await speakLearned(text, standIn, how, () => {});
+    if (standIn && (await triedLearned(text, standIn, how, app))) {
         return;
     }
 
@@ -86,26 +107,11 @@ export async function speakWithProfile(options: SpeakWithProfileOptions): Promis
     const how: How = { app: "say", rate: profile.rate ?? undefined, volume, wait };
 
     if (learned?.provider === "gpu") {
-        return speakCopy(text, learned, how);
+        return speakCopy(text, learned, how, app);
     }
 
-    if (learned) {
-        let isHeard = false;
-
-        try {
-            return await speakLearned(text, learned, how, () => {
-                isHeard = true;
-            });
-        } catch (error) {
-            // Its beginning was heard, and nobody wants to hear that twice.
-            if (isHeard) {
-                throw error;
-            }
-
-            // As in `tools say`: the message is heard anyway, with the voice of this Mac.
-            logger.warn({ error, app, provider: learned.provider }, "[say] the learned voice did not speak");
-            process.stderr.write(`[say] ${learned.name} did not speak, falling back to macos\n`);
-        }
+    if (learned && (await triedLearned(text, learned, how, app))) {
+        return;
     }
 
     // `provider` stays "local", NOT "macos": it is a KIND, meaning "the first
