@@ -682,3 +682,18 @@ Keep measured findings separate from hypotheses; faster CPU numbers alone do not
   appears while the value is already set. A follower also places itself in `onAppear`, on the next main-queue turn.
 - **A lazy stack places a far row by an estimate.** One `scrollTo` for a row far below lands near it; ask again on
   the next main-queue turn, when the rows around it are laid out.
+
+## A sheet that changes while it slides in — 2027-01-02 03:45
+
+- **A sheet that opens empty and fills itself can hang the whole window when an accessibility client is attached.** The
+  Voices window showed its sheet with "Looking at the voice…" and replaced the content 20 to 300 ms later, while the
+  sheet still slid in. With a reader attached the main thread never came back (an AttributeGraph cycle between the
+  sheet's size, the new content and the reader's question). Without a reader it worked every time, so a test that only
+  presses the button proves nothing. Fix: get the facts first, show a line beside the button while they are read, and
+  present the sheet when its content is complete. An error belongs on the page under the button and not in the sheet.
+- **Prove it from outside.** A small program that presses the button through accessibility and then asks the app for its
+  tree without a pause for 8 s shows it in one run: before, no answer after 7 s; after, 1,500 to 5,000 questions per run
+  with none late, in six runs. Press the path that opens the sheet, not only the one that ends in an error.
+- **A grouped form puts the second line of a footer at the right edge.** `.frame(maxWidth: .infinity, alignment:
+  .leading)` places the block and not its lines. Add `.multilineTextAlignment(.leading)`. One line hides the fault, so
+  look at each footer at the narrowest width of the window.
