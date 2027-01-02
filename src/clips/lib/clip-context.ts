@@ -14,6 +14,7 @@ import { readPair } from "./pair";
 import { readProfile } from "./profiles";
 import { readTold } from "./reader/told";
 import { cleanChat, profilesDir } from "./settings";
+import { spokenLanguage } from "./spoken-language";
 import { readStreamerMemory } from "./streamer-memory";
 import { foldChat } from "./words";
 
@@ -64,12 +65,6 @@ export function viewersOf(chat: string | null): Set<string> {
     return viewers;
 }
 
-/** A clip without captions does not know what is spoken in it. His other clips do. */
-function languageOf(streamer: string | null): string | null {
-    const known = streamer ? listClips().filter((clip) => clip.streamer === streamer && clip.language) : [];
-    return known[0]?.language ?? null;
-}
-
 /** The name of the streamer's programme for clips. It is the only yes that the tool can read by itself. */
 async function permissionOf(clip: Clip | null): Promise<string | null> {
     const dir = clip?.streamer ? await profilesDir() : null;
@@ -90,7 +85,7 @@ export async function contextOf(movie: string, clip: Clip | null, edit: EditProj
     return {
         clip,
         streamer: clip?.streamer ? readStreamerMemory(clip.streamer) : null,
-        language: clip ? (clip.language ?? languageOf(clip.streamer)) : null,
+        language: clip ? spokenLanguage(movie, clip) : null,
         source: { width: edit.source.width, height: edit.source.height },
         canvas: clipFormat(edit).full,
         format: clipFormat(edit).id,

@@ -27,10 +27,10 @@ const TELLS: Record<NumberLanguage, ReadonlySet<string>> = {
 };
 
 /**
- * The language of a passage; English when nothing tells, because most pages are. `likely` is the one of the video, and it
- * decides between two that fit the same.
+ * The language of a passage, or null when nothing tells. `likely` is the one of the video, and it decides between two
+ * that fit the same.
  */
-export function languageOf(text: string, likely: NumberLanguage | null = null): NumberLanguage {
+export function toldLanguage(text: string, likely: NumberLanguage | null = null): NumberLanguage | null {
     const words = wordsIn(text);
     const isAccented = /[áéíóúýčďňšťž]/iu.test(text) ? 1 : 0;
     const letters = {
@@ -41,7 +41,12 @@ export function languageOf(text: string, likely: NumberLanguage | null = null): 
     const scoreOf = (language: NumberLanguage) =>
         letters[language] + words.filter((word) => TELLS[language].has(word)).length + (language === likely ? 0.5 : 0);
     const [best = "en"] = (["en", "cs", "sk"] as const).toSorted((a, b) => scoreOf(b) - scoreOf(a));
-    return scoreOf(best) < 1 ? "en" : best;
+    return scoreOf(best) < 1 ? null : best;
+}
+
+/** The language of a passage; English when nothing tells, because most pages are. */
+export function languageOf(text: string, likely: NumberLanguage | null = null): NumberLanguage {
+    return toldLanguage(text, likely) ?? "en";
 }
 
 /** They have a word that denies in them and deny nothing: "no doubt", "bez pochyby", "not only". */
