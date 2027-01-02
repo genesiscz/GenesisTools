@@ -7,13 +7,19 @@ public enum SwiftTypecheck {
         public let description: String
     }
 
+    private static func holdsModules(_ folder: URL) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.contains { $0.hasSuffix(".swiftmodule") }
+    }
+
     /// The errors of `source`, one line each. Empty means that it compiles.
     public static func errors(in source: String, testBundle: Bundle) throws -> [String] {
         let products = testBundle.bundleURL.deletingLastPathComponent()
-        let modules = products.appendingPathComponent("Modules")
+        // One build system puts the modules into a folder of their own, the other one beside the test bundle.
+        let places = [products.appendingPathComponent("Modules"), products]
 
-        guard FileManager.default.fileExists(atPath: modules.path) else {
-            throw Failure(description: "There is no Modules folder beside the test bundle (\(modules.path)), so no text can be checked.")
+        guard let modules = places.first(where: holdsModules) else {
+            throw Failure(description: "There is no module beside the test bundle (\(products.path)), so no text can be checked.")
         }
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("typecheck-\(UUID().uuidString)")
