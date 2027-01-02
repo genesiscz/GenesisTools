@@ -216,6 +216,25 @@ describe("metrics keep pass", () => {
         }
     });
 
+    test("an event of 0 that joins a totalled day is counted, and an older --before keeps no more than the rule", async () => {
+        const store = seeded();
+        await store.prune({ now: NOW });
+        const yesterday = TODAY - DAY;
+        const before = count(store);
+        store.insert([
+            { project: "shop", metric: "burst.ms", at: yesterday + 5_000, value: 0, dims: { kind: "a" }, context: {} },
+        ]);
+        const again = await store.prune({ now: NOW });
+        expect(again.metrics.flatMap((metric) => metric.days)).toEqual([
+            { day: new Date(yesterday).toISOString().slice(0, 10), events: expect.any(Number), action: "total" },
+        ]);
+        expect(count(store)).toBe(before + 1);
+
+        const ruled = await seeded().prune({ now: NOW });
+        const older = await seeded().prune({ now: NOW, before: TODAY - 30 * DAY });
+        expect(older.moved).toBe(ruled.moved);
+    });
+
     test("a late event joins its removed day and a second pass changes nothing", async () => {
         const store = seeded();
         const all = run(store).rows[0]?.values ?? {};

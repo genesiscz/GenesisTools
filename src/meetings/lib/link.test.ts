@@ -59,6 +59,7 @@ import {
     discoverSourceAudio,
     type LocalSourceAudio,
     planSourceAudio,
+    sourceAudioRecords,
 } from "./source-audio-discovery";
 import { readSourceCopy } from "./source-copy";
 import * as sources from "./sources";
@@ -1882,6 +1883,25 @@ describe("local source audio reconciliation", () => {
         expect(load).toHaveBeenCalledTimes(reads);
         expect(meetingsConfigSchema.parse({}).sources.wisprflow.preserveAudio).toBe(true);
         load.mockRestore();
+    });
+
+    test("two records of one source meeting come newest first, as the store lists them", async () => {
+        const f = await fixture(1);
+        for (const day of ["01", "02"]) {
+            await f.store.create(
+                {
+                    title: "Planning",
+                    start: `2026-11-${day}T10:00:00.000Z`,
+                    createdBy: "new",
+                    sources: { wisprflow: { meetingId: "source-0" } },
+                },
+                { command: "test", change: "two records" }
+            );
+        }
+
+        const found = await sourceAudioRecords({ store: f.store, source: f.source, sourceMeetingId: "source-0" });
+        expect(found.map(({ start }) => start.slice(0, 10))).toEqual(["2026-11-02", "2026-11-01"]);
+        expect(found.map(({ id }) => id)).toEqual(f.store.list().map(({ id }) => id));
     });
 
     test("a discovery pass reads only records that changed, and asks the provider only about a file with no record", async () => {
