@@ -8,7 +8,6 @@ const OVERLAP_ERROR = "two voices at once: the level cannot part them, and the s
 
 export const gap = detector({
     id: "gap",
-    title: "Time before an answer",
     version: 4,
     group: "voice",
     about: "speaker",

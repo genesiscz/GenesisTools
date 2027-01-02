@@ -4,7 +4,7 @@ import { type Channel, type ChannelName, realRate, type Span, type Subject } fro
 import { gateOfPicture, type PictureLeast } from "./gate";
 import type { Length } from "./length";
 import type { Draft, Rule } from "./reading";
-import type { ScienceId } from "./science";
+import { type ScienceId, scienceOf } from "./science";
 
 export interface SaidWord extends Span {
     text: string;
@@ -56,6 +56,7 @@ export interface Found {
 
 export interface Detector {
     id: string;
+    /** The name of its clue, so that a list before a run and the values after it say the same. */
     title: string;
     version: number;
     group: "voice" | "words" | "face" | "thing" | "heard";
@@ -78,7 +79,6 @@ export interface Tools {
 /** The body sees only what it declared, so a need that is not written down does not compile. */
 export function detector<const N extends Record<string, Need>, const P extends Record<string, number>>(row: {
     id: string;
-    title: string;
     version: number;
     group: Detector["group"];
     about: About;
@@ -91,6 +91,7 @@ export function detector<const N extends Record<string, Need>, const P extends R
     const { read, say, params, ...rest } = row;
     return {
         ...rest,
+        title: scienceOf(row.science).title,
         rule: { say: say(params), params },
         run(evidence, of) {
             const given: Record<string, unknown> = {};

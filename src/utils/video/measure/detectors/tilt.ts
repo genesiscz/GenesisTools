@@ -10,7 +10,6 @@ const EYES_DEG = 0.85;
 
 export const tilt = detector({
     id: "tilt",
-    title: "Head tilt",
     version: 2,
     group: "face",
     about: "face",

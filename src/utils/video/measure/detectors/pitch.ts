@@ -104,7 +104,6 @@ const SOFT_ENDS_SHARE = 0.05;
 
 export const pitch = detector({
     id: "pitch",
-    title: "Pitch",
     version: 3,
     group: "voice",
     about: "speaker",
@@ -205,7 +204,6 @@ function topsOf({ clock, values }: Channel, { holeSec, holdSec }: { holeSec: num
 
 export const pitchPeak = detector({
     id: "pitch-peak",
-    title: "Pitch peaks",
     version: 4,
     group: "voice",
     about: "speaker",

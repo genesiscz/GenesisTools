@@ -6,7 +6,6 @@ import { againstOthers, assumesNoCut, edgeSec, spanOf, timeOutcome } from "./sha
 
 export const pause = detector({
     id: "pause",
-    title: "Pauses",
     version: 4,
     group: "voice",
     about: "speaker",
