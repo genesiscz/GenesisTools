@@ -21,7 +21,7 @@ import { SEVERITY_WORDINGS } from "@app/work/ui/lib/vocab";
 import { PATH_OPENER_IDS, type PathKind } from "@genesiscz/utils/app-links/path-links";
 import { SafeJSON } from "@genesiscz/utils/json";
 import type { Reply } from "@genesiscz/utils/output/reply";
-import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
+import { createContext, createElement, type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
 import { z } from "zod/mini";
 
 export const WORK_LOOKS = ["native", "vitrinka"] as const;
@@ -1252,6 +1252,12 @@ export function useWorkSettings(project?: string): WorkSettingsHandle {
     }, [state, project, store]);
 }
 
+/**
+ * The project whose settings the page shows, for a part that is drawn on every page and gets no project, such as a
+ * label: the open project, or the scope of the all-projects page. Undefined on a page with neither.
+ */
+export const SettingsProjectContext = createContext<string | undefined>(undefined);
+
 /** Starts the settings store and keeps the page's look and density on the open project's settings. */
 export function WorkSettingsProvider({ children, project }: { children: ReactNode; project?: string }) {
     const { settings } = useWorkSettings(project);
@@ -1263,5 +1269,5 @@ export function WorkSettingsProvider({ children, project }: { children: ReactNod
         }
     }, [settings.look, settings.density]);
 
-    return children;
+    return createElement(SettingsProjectContext.Provider, { value: project }, children);
 }

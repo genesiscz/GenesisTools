@@ -39,6 +39,9 @@ export function clampWidth(value: number, bounds: { min: number; max: number }):
     return Math.round(Math.max(bounds.min, Math.min(Math.max(bounds.min, bounds.max), value)));
 }
 
+/** The line of a grip at rest: a hairline that widens under the pointer, or a bar as wide as under the pointer. */
+export type GripLine = "hairline" | "bar";
+
 export interface ResizeGripProps {
     /** The grip's accessible name, such as "Reading width". */
     label: string;
@@ -55,6 +58,7 @@ export interface ResizeGripProps {
     /** A double-click or Enter: the default size back. */
     onReset: () => void;
     title?: string;
+    line?: GripLine;
     className?: string;
     style?: CSSProperties;
 }
@@ -69,6 +73,7 @@ export function ResizeGrip({
     onResize,
     onReset,
     title = "Drag to resize, double-click for the default width",
+    line = "hairline",
     className,
     style,
 }: ResizeGripProps) {
@@ -146,7 +151,7 @@ export function ResizeGrip({
             aria-valuetext={`${value} pixels`}
             tabIndex={0}
             title={title}
-            className={cn(styles.grip, active && styles.active, className)}
+            className={cn(styles.grip, line === "bar" && styles.bar, active && styles.active, className)}
             style={style}
             data-reading-grip=""
             onPointerDown={onPointerDown}
@@ -180,6 +185,7 @@ export interface ReadingColumnProps {
     maxWidth?: (column: HTMLElement) => number;
     /** The grips' accessible name. */
     label?: string;
+    gripLine?: GripLine;
 }
 
 export function ReadingColumn({
@@ -192,6 +198,7 @@ export function ReadingColumn({
     minWidth = 420,
     maxWidth,
     label = "Reading width",
+    gripLine,
 }: ReadingColumnProps) {
     const column = useRef<HTMLDivElement>(null);
     const widest = useRef(maxWidth);
@@ -246,6 +253,7 @@ export function ReadingColumn({
                         ? "Drag to resize, double-click for the full width"
                         : "Drag to resize, double-click for the default width"
                 }
+                line={gripLine}
                 className={side === "left" ? styles.left : styles.right}
                 onDrag={(next) => {
                     setDrag(next);

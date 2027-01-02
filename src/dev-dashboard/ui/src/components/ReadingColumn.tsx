@@ -25,6 +25,7 @@ export function ReadingColumn({ children, className }: Props) {
             className={`dd-reading-column${className ? ` ${className}` : ""}`}
             width={saved}
             minWidth={MIN_WIDTH}
+            gripLine="bar"
             onWidthChange={(width) => {
                 if (width === null) {
                     resetSaved();

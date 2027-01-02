@@ -87,15 +87,18 @@
     display: flex;
 }
 .lanes :global(.kit-lane-head .kit-section-fold > span.truncate > span:first-child) {
-    flex: none;
-    max-width: 80%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.lanes :global(.kit-lane-head .kit-section-fold > span.truncate > .kit-count) {
     min-width: 0;
     flex: 0 1 auto;
     overflow: hidden;
+    text-overflow: ellipsis;
+}
+/* The count gives way first, down to a fifth of the head; a count that is shorter keeps its words and no more. The
+   automatic minimum is the smaller of `width` and the words, and only `clip` leaves it on. */
+.lanes :global(.kit-lane-head .kit-section-fold > span.truncate > .kit-count) {
+    width: 20%;
+    min-width: auto;
+    flex: 0 9999 max-content;
+    overflow: clip;
     text-overflow: ellipsis;
 }
 

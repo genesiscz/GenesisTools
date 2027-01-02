@@ -72,6 +72,14 @@
     clip-path: inset(40% 5%);
 }
 
+/* Forced colours paint every ground alike, the mark too: a system colour stays. */
+@media (forced-colors: active) {
+    .grid :global(.work-row-pick input:is(:checked, :indeterminate))::before,
+    .grid :global(.work-head-pick:is(:checked, :indeterminate))::before {
+        background: CanvasText;
+    }
+}
+
 .grid :global(.work-row-pick input) {
     opacity: 0;
 }

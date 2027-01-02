@@ -1,5 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { LabelIcon } from "@app/work/ui/components/LabelChip";
 import { numberPickIndex } from "@app/work/ui/components/pickers/number-pick";
+import { SeverityDot } from "@app/work/ui/components/SeverityDot";
 import { listTabPatch } from "@app/work/ui/features/filters/filters";
 import { ListTabs } from "@app/work/ui/features/filters/ListTabs";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
@@ -96,6 +98,7 @@ import {
     settingsFor,
     type WebSettings,
     WORK_SETTINGS_DEFAULTS,
+    WorkSettingsProvider,
     workSettingsStore,
 } from "@app/work/ui/lib/settings";
 import { TIME_DEFAULTS, type TimeKind, timeMark, timeText, timeTip, timeVerdict } from "@app/work/ui/lib/time-tone";
@@ -108,7 +111,7 @@ import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import { NOT_SIGNED_IN, WorkCallError } from "@genesiscz/utils/work/remote/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 describe("escape layers", () => {
@@ -750,6 +753,26 @@ describe("the counts of the list tabs", () => {
         );
 
         expect(html).toMatch(/Active<span class="work-count">1<\/span>/);
+    });
+});
+
+describe("the colours of a severity on a project's page", () => {
+    afterAll(() => resetWorkSettings());
+
+    test("the dot and the icon follow the settings of the project that the page shows", () => {
+        resetWorkSettings();
+        const calm = { ...WORK_SETTINGS_DEFAULTS.labels, severityColors: "calm" as const };
+        workSettingsStore().adopt({ v: 2, global: WORK_SETTINGS_DEFAULTS, projects: { demo: { labels: calm } } });
+        const page = (project: string | undefined, part: ReactElement) =>
+            renderToStaticMarkup(createElement(() => WorkSettingsProvider({ project, children: part })));
+        const dot = createElement(SeverityDot, { severity: "high" });
+        const icon = createElement(LabelIcon, { kind: "severity", value: "high" });
+
+        expect(page("demo", dot)).toBe("");
+        expect(page("other", dot)).toContain("background-color");
+        expect(page(undefined, dot)).toBe(page("other", dot));
+        expect(page("demo", icon)).not.toBe(page("other", icon));
+        expect(page(undefined, icon)).toBe(page("other", icon));
     });
 });
 

@@ -28,11 +28,11 @@ import {
     subscribeKnownProjects,
     WEB_LABELS_KEY,
 } from "@app/work/ui/lib/labels";
-import { useWorkSettings } from "@app/work/ui/lib/settings";
+import { SettingsProjectContext, useWorkSettings, type WebSettings } from "@app/work/ui/lib/settings";
 import { Link } from "@tanstack/react-router";
 import { cn } from "@ui/vitrinka/core/cn";
 import { Palette } from "lucide-react";
-import { type ReactNode, useSyncExternalStore } from "react";
+import { type ReactNode, useContext, useSyncExternalStore } from "react";
 
 /** This browser's copy, for the first paint and a store without uiGet. */
 const LOCAL_LABELS_KEY = "gt-work-web-labels";
@@ -55,17 +55,22 @@ export function useLabelsDoc(): LabelsDoc {
     return useUiDoc(labelsStore()).value;
 }
 
+/** The Labels group of the settings as the page has it: with the overrides of the project it shows. */
+function useLabelSettings(): WebSettings["labels"] {
+    return useWorkSettings(useContext(SettingsProjectContext)).settings.labels;
+}
+
 /** How severities are coloured, as the Labels group of the settings sets it. */
 export function useSeverityColors(): SeverityColors {
-    return useWorkSettings().settings.labels.severityColors;
+    return useLabelSettings().severityColors;
 }
 
 /** The look a value shows now: its saved look over the generated one, with the fill the settings give a new label. */
 export function useLabelStyle(kind: LabelKind, value: string): LabelStyle {
     const doc = useLabelsDoc();
-    const { settings } = useWorkSettings();
+    const { fill } = useLabelSettings();
     useKnownProjects();
-    return resolveLabelStyle(doc, kind, value, settings.labels.fill);
+    return resolveLabelStyle(doc, kind, value, fill);
 }
 
 /**

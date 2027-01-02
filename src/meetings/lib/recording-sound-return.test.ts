@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { withTimeout } from "@genesiscz/utils/async";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { meetingsConfigSchema } from "@genesiscz/utils/meetings/config";
@@ -19,7 +20,7 @@ describe("the continuous sound comes back after the screen pieces took it over",
     async function recordReturn(options: {
         fixture: string;
         preferTap?: boolean;
-        during?: (id: string, recorder: { sessionStarts: number }) => Promise<void>;
+        during?: (id: string, recorder: { started(count: number): Promise<void> }) => Promise<void>;
         returns?: boolean;
     }) {
         const store = new MeetingStore(
@@ -32,10 +33,29 @@ describe("the continuous sound comes back after the screen pieces took it over",
         const folder = store.folder(meeting.id);
         class ReturningRecorder extends NativeFrameRecorder {
             sessionStarts = 0;
+            #waits: Array<{ count: number; begun: () => void }> = [];
 
             override startAudioSession(request: Parameters<NativeFrameRecorder["startAudioSession"]>[0]) {
                 this.sessionStarts += 1;
+
+                for (const wait of this.#waits) {
+                    if (this.sessionStarts >= wait.count) {
+                        wait.begun();
+                    }
+                }
+
                 return super.startAudioSession({ ...request, preferTap: options.preferTap });
+            }
+
+            /** Ends when the continuous sound starts for the `count`th time. */
+            async started(count: number) {
+                if (this.sessionStarts >= count) {
+                    return;
+                }
+
+                const { promise, resolve } = Promise.withResolvers<void>();
+                this.#waits.push({ count, begun: resolve });
+                await withTimeout(promise, SOUND_STEP_MS, new Error(`the sound did not start ${count} times`));
             }
         }
         const recorder = new ReturningRecorder({
@@ -88,10 +108,7 @@ describe("the continuous sound comes back after the screen pieces took it over",
             await pathIs("pieces", true);
             await options.during?.(id, recorder);
             if (options.returns === false) {
-                const deadline = Date.now() + SOUND_STEP_MS;
-                while (recorder.sessionStarts < 3 && Date.now() < deadline) {
-                    await Bun.sleep(100);
-                }
+                await recorder.started(3);
             } else {
                 await pathIs("session");
                 await Bun.sleep(400);
@@ -163,10 +180,7 @@ describe("the continuous sound comes back after the screen pieces took it over",
         const { changes, files } = await recordReturn({
             fixture: "--fixture-sound-returns",
             during: async (id, recorder) => {
-                const deadline = Date.now() + SOUND_STEP_MS;
-                while (recorder.sessionStarts < 2 && Date.now() < deadline) {
-                    await Bun.sleep(10);
-                }
+                await recorder.started(2);
                 await callRecorder({ id, method: "audio.mute", params: { source: "mic", muted: true } });
                 await callRecorder({ id, method: "pause" });
                 await Bun.sleep(300);

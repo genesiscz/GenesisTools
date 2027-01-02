@@ -31,6 +31,12 @@
     background: var(--reading-grip-line, var(--border));
 }
 
+/* The line "bar": at rest as wide as under the pointer. */
+.bar::after {
+    left: 4px;
+    width: 3px;
+}
+
 .left {
     left: calc(-1 * var(--reading-grip-reach, 14px));
 }
