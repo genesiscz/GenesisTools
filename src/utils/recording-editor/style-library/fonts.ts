@@ -69,7 +69,7 @@ function measured(path: string): { bytes: Buffer; font: MeasuredFont } {
 }
 
 /** Read, change and write as one step. A table that cannot be read stays as it is and the change is refused. */
-function changeTable<T>(change: (table: OwnFontTable) => T): T {
+function changeTable<T>(change: (table: OwnFontTable) => T, written?: (result: T) => void): T {
     const path = ownFontsTablePath();
     mkdirSync(ownFontsFolder(), { recursive: true });
 
@@ -87,6 +87,8 @@ function changeTable<T>(change: (table: OwnFontTable) => T): T {
 
         const result = change(table);
         atomicWriteFileSync(path, `${SafeJSON.stringify(table, null, 2)}\n`);
+        // Still under the lock: another program could give a new file the name of one that is taken away here.
+        written?.(result);
         return result;
     });
 }
@@ -138,7 +140,7 @@ export function addFont({ path, licence, title }: { path: string; licence: strin
         addedAt: new Date().toISOString(),
     };
 
-    const replaced = changeTable((table) => {
+    changeTable((table) => {
         atomicWriteFileSync(join(ownFontsFolder(), file), bytes);
         const sameFace = (other: OwnFontRow) =>
             other.family === family && other.weight === row.weight && other.italic === row.italic;
@@ -146,8 +148,7 @@ export function addFont({ path, licence, title }: { path: string; licence: strin
         table.fonts = [...table.fonts.filter((other) => !sameFace(other)), row];
         delete table.names?.[family];
         return gone.filter((old) => !table.fonts.some((other) => other.file === old));
-    });
-    trash(replaced);
+    }, trash);
 
     const warnings = font.missing.length
         ? [`"${name}" has no ${font.missing.join(" ")}. Those letters are drawn from another font.`]
@@ -174,8 +175,7 @@ export function removeFont(family: string): boolean {
         }
 
         return gone.map((row) => row.file);
-    });
-    trash(files);
+    }, trash);
     return files.length > 0;
 }
 

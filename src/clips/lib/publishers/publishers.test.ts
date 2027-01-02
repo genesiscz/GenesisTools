@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
 import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { Command } from "commander";
+import { registerExportCommand } from "../../commands/export";
 import { registerPostCommands } from "../../commands/post";
 import { pickMethod } from "../../commands/publishers";
 import { registerPublishingCommands } from "../../commands/publishing";
@@ -12,6 +14,8 @@ import { setPaused } from "../auto";
 import { readChannels, saveChannels } from "../channels";
 import { readClip, saveClip } from "../clip";
 import { newCompilation } from "../compilation/store";
+import { startClipsService } from "../service/service";
+import { QUIET_MAC, quietClock } from "../service/test-service";
 import { profilesDir, setProfilesDir } from "../settings";
 import { connectAccount, disconnectAccount, listPublishers } from "./accounts";
 import { hashtagsOf, mentionsOf } from "./caption-parts";
@@ -565,6 +569,57 @@ describe("publications", () => {
         expect(counts?.map(({ count }) => count)).toEqual([70, 70]);
     });
 
+    test("a number is not written to a link that was given while the site was asked", async () => {
+        saveTestClip(10);
+        recordPublished({ ...where, url });
+        const read = async () => {
+            recordPublished({ ...where, url: `${url}9` });
+            return 70;
+        };
+
+        const at = Date.parse("2026-02-01T00:00:00.000Z");
+        expect(await countDueViews({ read, now: () => at })).toEqual({ asked: 1, counted: 0 });
+        expect(listPublications().flatMap((row) => row.views)).toEqual([]);
+    });
+
+    test("the service looks at the network when the views are due, also when no job made it look", async () => {
+        saveTestClip(10);
+        recordPublished({ ...where, url });
+        let isOffline = true;
+        const mac = {
+            read: async () => ({ ...QUIET_MAC, at: Date.now(), offline: isOffline }),
+            forget: () => undefined,
+        };
+        const asked = Promise.withResolvers<string>();
+        const start = await startClipsService({
+            dir: join(home, "svc"),
+            idleMs: 0,
+            mac,
+            viewsAfterMs: 500,
+            viewsEveryMs: 100,
+            deps: {
+                clock: quietClock,
+                posting: posting.deps,
+                readViews: async (link) => {
+                    asked.resolve(link);
+                    return 5;
+                },
+            },
+        });
+
+        if (start.status !== "started") {
+            throw new Error("another service answered");
+        }
+
+        try {
+            isOffline = false;
+            expect(await asked.promise).toBe(url);
+        } finally {
+            start.service.stop("test");
+            await start.service.stopped;
+        }
+    });
+
     test("that two programs record at once are all there", async () => {
         saveTestClip(10);
         const ids = Array.from({ length: 40 }, (_, at) => `clip-${at}`);
@@ -608,6 +663,23 @@ describe("clips posts", () => {
             from: "user",
         });
         await expect(run).rejects.toThrow("Give one of them");
+    });
+});
+
+describe("clips export", () => {
+    test.each(["--platform", "--level", "--loudness"])("%s without a value names the choices", async (flag) => {
+        const said = spyOn(out, "printlnErr").mockImplementation(() => {});
+        const program = new Command().exitOverride();
+        registerExportCommand(program);
+
+        try {
+            await program.parseAsync(["export", "no-such-clip", flag], { from: "user" });
+            expect(said.mock.calls.flat().join("\n")).toContain(flag);
+            expect(process.exitCode).toBe(1);
+        } finally {
+            process.exitCode = 0;
+            said.mockRestore();
+        }
     });
 });
 

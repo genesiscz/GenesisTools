@@ -32,6 +32,22 @@ final class ClockTaskTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testAStoppedWatchLetsItsClosuresGo() {
+        final class Owner {}
+        let watch = ClockWatch<Int>()
+        weak var held: Owner?
+        do {
+            let owner = Owner()
+            held = owner
+            watch.took = { _ in _ = owner }
+            watch.follow { _ = owner; return 1 }
+        }
+        XCTAssertNotNil(held)
+        watch.stop()
+        XCTAssertNil(held)
+    }
+
     /// Thirty steps inside one second draw nothing, and the next second is drawn.
     @MainActor
     func testAReaderDrawsOnlyWhenItsValueDiffers() async throws {

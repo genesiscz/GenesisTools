@@ -74,7 +74,10 @@ extension ClipsWindowModel {
     /// The wide source with a question on it stands on the pages of the clip and of its layout. Any other page would hide it.
     private func askOnStream() {
         if tool != .layout {
+            // This switch brings the question forward, so toolChanged() must not take it for a person who leaves it.
+            (isAskingOnStream, isPointing) = (true, false)
             tool = .clip
+            isAskingOnStream = false
             if chosen != nil { letGo() }
         }
         preview.picture = .source

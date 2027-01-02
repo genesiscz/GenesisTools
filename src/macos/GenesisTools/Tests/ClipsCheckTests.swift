@@ -190,6 +190,14 @@ final class ClipsCheckTests: ClipsWindowCase {
         try await until("the picture") { seen.picture == .shown(path: "/dev/null/still.jpg", atSec: 4.5) }
         try await until("the number") { seen.fit != nil }
         XCTAssertEqual(seen.fit.map(EffectSeen.says), "Fits 2 of your 3 clips. 1 is not read yet.")
+        let other = try XCTUnwrap(shell.order.first { $0.id != card.id }), added = backend.calls.count { $0 == "effect.add" }
+        seen.look(at: all[0], on: other)
+        XCTAssertNil(seen.second, "the second of the clip before is not the one of this clip")
+        shell.put(effect: "behind", into: other.id)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(backend.calls.count { $0 == "effect.add" }, added, "nothing goes in before its picture is there")
+        seen.look(at: all[0], on: card)
+        try await until("the picture again") { seen.second == 4.5 }
         XCTAssertEqual(shell.player.second, 0)
         shell.put(effect: "behind", into: card.id)
         try await until("the effect") { backend.asked["effect.add"] != nil }

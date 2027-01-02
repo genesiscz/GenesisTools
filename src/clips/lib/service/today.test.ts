@@ -535,6 +535,21 @@ test("clips that were made one by one are asked about together, and a yes counts
     }
 });
 
+test("more clips without words than one yes can take become two questions", () => {
+    for (let number = 1; number <= 202; number++) {
+        const id = `file-${number}`;
+        writeFileSync(clip(id).movie, "movie");
+        drafted(id);
+        prepared({ kind: "clip", id: `clip-${id}`, title: id, from: `clip:${id}` }, [madeUpTo(id, 6)]);
+    }
+
+    const sizes = workAsks(parts().jobs).map(({ answers }) => {
+        const also = answers[0]?.params.also;
+        return 1 + (Array.isArray(also) ? also.length : 0);
+    });
+    expect(sizes.toSorted((a, b) => b - a)).toEqual([201, 1]);
+});
+
 /** A recording with its chat, its viewers' clips and six moments, and four clips of it in every state. */
 async function invented(): Promise<void> {
     const url = "https://www.twitch.tv/videos/1000001";

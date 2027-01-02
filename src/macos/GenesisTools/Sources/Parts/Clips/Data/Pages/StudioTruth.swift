@@ -178,6 +178,8 @@ struct StudioRow: Equatable, Identifiable {
     let picture: String
     /// A shot names a photo of an archive, and nobody took that photo in.
     let lacksPhoto: Bool
+    /// The first shot that has no photo.
+    let lackingShot: String?
     let price: Price
     let proofs: [Proof]
     let fixes: [Fix]
@@ -257,6 +259,7 @@ extension StudioRow {
         let shots = scene.shots, seconds = needs.first(where: \.isMotion)?.seconds ?? Self.seconds(of: scene)
         let kinds = shots.map { Self.kind(of: $0, seconds: seconds, found: video.found) }
         lacksPhoto = kinds.contains(Self.noPhoto)
+        lackingShot = zip(scene.shotIds, kinds).first { $0.1 == Self.noPhoto }?.0
         picture = lacksPhoto ? Self.noPhoto : kinds.count > 1 && Set(kinds).count > 1 ? "\(kinds.count) pictures" : kinds.first ?? "No picture"
         trouble = Self.trouble(needs)
         needsWords = needs.contains { $0.state == "write-as-spoken" }

@@ -85,6 +85,7 @@ describe("a sentence of a macOS voice with the times of its words", () => {
         expect(await ask("Ahoj", face(SafeJSON.stringify({ error: "no voice" }), 1))).toBeNull();
         expect(await ask("Ahoj", face("not json"))).toBeNull();
         expect(await ask("Ahoj", null)).toBeNull();
+        expect(await ask("Ahoj", ["/nonexistent/launcher", "--speak-file"])).toBeNull();
         expect(await ask("Ahoj [[slnc 300]] ty", face(good))).toBeNull();
     });
 });
