@@ -94,7 +94,7 @@ export function aiUsageText({
             "By account",
             [...byAccount.values()].filter(({ sum }) => sum.calls > 0)
         ),
-        `Runs: ${runs.length} of ${matching}`,
+        `Log: ${runs.length} of ${matching} ${matching === 1 ? "row" : "rows"}`,
         ...runs.flatMap((run) => runText(run, titles, names)),
         ...(next === null ? [] : [`More: --before '${next}'`]),
         ...notes.map((note) => `Note: ${note}`),

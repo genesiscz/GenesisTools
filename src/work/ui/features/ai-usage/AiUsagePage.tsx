@@ -336,7 +336,8 @@ function Body({
                         <div className="flex items-baseline gap-2 pb-1">
                             <h2 className="m-0 text-sm font-medium">Log</h2>
                             <span className="text-xs text-muted-foreground" aria-live="polite">
-                                {runs.length} of {data.matching} runs
+                                {/* Rows, not runs: a time in which an integration stood still has a row, and it is no run. */}
+                                {runs.length} of {data.matching} {data.matching === 1 ? "row" : "rows"}
                             </span>
                         </div>
                         {data.matching === 0 && hasFilters(search) ? (
