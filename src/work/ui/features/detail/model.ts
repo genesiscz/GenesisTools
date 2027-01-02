@@ -339,11 +339,11 @@ export function describeChange(change: { kind: string; payload: unknown }, conte
             };
         case "pointed": {
             const pointer = record(p.pointer);
-            return { title: `added a ${text(pointer.kind) ?? ""} pointer`, meta: text(pointer.target) };
+            return { title: `added ${pointerWords(text(pointer.kind))}`, meta: pointerPlace(text(pointer.target)) };
         }
         case "unpointed": {
             const pointer = record(p.pointer);
-            return { title: `removed a ${text(pointer.kind) ?? ""} pointer`, meta: text(pointer.target) };
+            return { title: `removed ${pointerWords(text(pointer.kind))}`, meta: pointerPlace(text(pointer.target)) };
         }
         case "logged": {
             const result = text(p.result) ?? "?";
@@ -581,6 +581,17 @@ const POINTER_LABEL: Record<string, string> = {
     todo: "Todo",
     "session-todo": "Session todo",
 };
+
+/** "a pull request", "an attachment", "a file": what a line of the history says was added or removed. */
+function pointerWords(kind: string | undefined): string {
+    const word = (POINTER_LABEL[kind ?? ""] ?? kind ?? "reference").toLowerCase();
+    return `${/^[aeiou]/.test(word) ? "an" : "a"} ${word}`;
+}
+
+/** A file outside a repository by its name: its folder on this Mac says nothing, and the attachment row holds it. */
+function pointerPlace(target: string | undefined): string | undefined {
+    return target?.startsWith("/") ? (target.split("/").at(-1) ?? target) : target;
+}
 
 export interface PointerView {
     kind: string;

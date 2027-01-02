@@ -224,6 +224,17 @@ final class WorkFindTests: XCTestCase {
         XCTAssertEqual(detail.log[1].ts.timeIntervalSince(finished.ts), -60, accuracy: 0.001)
     }
 
+    func testOnlyAProofIsReadAsMarkdown() throws {
+        let merged = WorkFindFixture.detailJSON.replacingOccurrences(
+            of: "The export check passed.", with: "auto: [acme/web#12 was merged](https://example.com/12)")
+        let history = try JSONDecoder().decode(WorkItemDetail.self, from: Data(merged.utf8)).history
+        XCTAssertEqual(history.filter(\.summaryIsProof).map(\.seq), [7])
+        let proof = try XCTUnwrap(history.first { $0.seq == 7 }?.summary)
+        let shown = MarkdownContentView.inline(proof, codeBackground: .clear)
+        XCTAssertEqual(String(shown.characters), "auto: acme/web#12 was merged")
+        XCTAssertEqual(shown.runs.compactMap(\.link), [URL(string: "https://example.com/12")])
+    }
+
     func testAnOlderReplyWithoutDetailCollectionsStillDecodes() throws {
         let bytes = Data(#"{"item":{"id":"t_fixture01","title":"Review a question","type":"task","state":"open"}}"#.utf8)
         let detail = try JSONDecoder().decode(WorkItemDetail.self, from: bytes)

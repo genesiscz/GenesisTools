@@ -195,6 +195,8 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
         /// Who did it, whole: the session face reads it.
         public var byActor: WorkDetailActor?
         public var summary: String?
+        /// The summary is a proof, and a proof is markdown ("[acme/web#12 was merged](https://…)"); the rest is plain words.
+        public var summaryIsProof = false
         /// The event's verb and subject, derived from its payload before the view reads it.
         public var action: String
         /// The other item a link names (`linked`, `unlinked`): the history writes its title after the action, so the
@@ -226,10 +228,11 @@ public struct WorkItemDetail: Decodable, Equatable, Sendable {
             actor = who.label
             byActor = who
             let payload = try box.decodeIfPresent([String: GenesisToolsJSON].self, forKey: .payload) ?? [:]
-            summary = try box.decodeIfPresent(String.self, forKey: .summary)
+            let said = try box.decodeIfPresent(String.self, forKey: .summary)
                 ?? payload["text"]?.workDetailString ?? payload["why"]?.workDetailString
-                ?? payload["proof"]?.workDetailObject?["text"]?.workDetailString
-                ?? payload["note"]?.workDetailString
+            let proof = payload["proof"]?.workDetailObject?["text"]?.workDetailString
+            summary = said ?? proof ?? payload["note"]?.workDetailString
+            summaryIsProof = said == nil && proof != nil
             if let measured = payload["measured"]?.workDetailString {
                 summary = [summary, measured].compactMap { $0 }.joined(separator: "\n")
             }

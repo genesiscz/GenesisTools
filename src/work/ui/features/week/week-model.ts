@@ -1,4 +1,5 @@
 /** Where each proposal stands after the moves of a person, and what a day still has room for. Pure. */
+import { formatDate } from "@app/work/ui/lib/dates";
 import type { WeekProposal, WeekResult } from "@genesiscz/utils/work/week/shapes";
 
 export const LEFT_OUT = "out";
@@ -89,11 +90,16 @@ export function showDay(row: Pick<HTMLElement, "querySelector" | "getBoundingCli
     }
 }
 
-const WEEKDAY = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "numeric" });
+const WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "short" });
 
-/** "Tue 5/1", read at noon so that no clock change moves the day. */
+/** "Tue, Jan 5" in the date words of every other page, read at noon so that no clock change moves the day. */
 export function dayTitle(day: string): string {
-    return WEEKDAY.format(new Date(`${day}T12:00:00`));
+    return `${WEEKDAY.format(new Date(`${day}T12:00:00`))}, ${formatDate(day, "day")}`;
+}
+
+/** The reason of the plan names its days as the store writes them (2027-01-11); the page writes them as its columns do. */
+export function reasonWords(why: string): string {
+    return why.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (day) => formatDate(day, "day"));
 }
 
 /** The Monday one week before or after. */

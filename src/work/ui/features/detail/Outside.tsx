@@ -156,10 +156,14 @@ export function ProofBlock({ data }: { data: ShowResult }) {
                 </span>
                 <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-1">
                     {proof.state === "fixed" ? "Fixed" : "Done"} by{" "}
-                    {/* The comma holds on to the name: a flex gap before it read "Owner · web , Dec 15" (X-17). */}
-                    <span className="inline-flex min-w-0 items-baseline">
-                        <WorkerName who={proof.actor} link copy />,
-                    </span>
+                    {proof.byEvent ? (
+                        "its event,"
+                    ) : (
+                        // The comma holds on to the name: a flex gap before it read "Owner · web , Dec 15" (X-17).
+                        <span className="inline-flex min-w-0 items-baseline">
+                            <WorkerName who={proof.actor} link copy />,
+                        </span>
+                    )}
                     <When ts={proof.ts} />
                 </span>
                 {edited !== undefined && (
