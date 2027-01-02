@@ -10,6 +10,7 @@ const ATTR_BIT_MAP_COUNT = 5;
 const ATTR_CMNEXT_PRIVATESIZE = 0x00000008;
 // apple/darwin-xnu bsd/sys/attr.h:537  #define ATTR_CMNEXT_CLONEID     0x00000100
 const ATTR_CMNEXT_CLONEID = 0x00000100;
+const ATTR_CMNEXT_CLONE_REFCNT = 0x00001000;
 // apple/darwin-xnu bsd/sys/attr.h:538  #define ATTR_CMNEXT_EXT_FLAGS   0x00000200
 const ATTR_CMNEXT_EXT_FLAGS = 0x00000200;
 // apple/darwin-xnu bsd/sys/attr.h:54   #define FSOPT_ATTR_CMN_EXTENDED 0x00000020
@@ -173,6 +174,13 @@ export function getCloneId(path: string): bigint | null {
     }
 
     return dv.getBigUint64(4, true);
+}
+
+/** How many files on the volume hold the data stream of `path` (its clone family, itself included). Never throws;
+ *  null off-darwin or on error. */
+export function getCloneRefCount(path: string): number | null {
+    const dv = queryForkAttr(path, ATTR_CMNEXT_CLONE_REFCNT);
+    return dv ? dv.getUint32(4, true) : null;
 }
 
 /** APFS extent-sharing flags for `path`. Null off-darwin / on error.
