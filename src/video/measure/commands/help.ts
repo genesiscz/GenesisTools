@@ -38,6 +38,11 @@ const PLACES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
         sense: "run only some passes over a video and save them",
         serve: "the service of the window, which starts it by itself",
     },
+    "Test the clues:": {
+        prove: "how often the clues are right where the answer is known",
+        "prove-meter": "how often the lie meter is right where the lies are known",
+        answers: "film 24 answers of your own, 12 of them lies",
+    },
 };
 
 const order = Object.values(PLACES).flatMap((commands) => Object.keys(commands));

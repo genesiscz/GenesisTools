@@ -1,0 +1,126 @@
+:root {
+    color-scheme: light dark;
+    --true: light-dark(#0a6b3d, #5fd49a);
+    --lie: light-dark(#a3350c, #ff9a6b);
+    font: 17px / 1.5 system-ui;
+}
+
+body {
+    margin: 0;
+    background: Canvas;
+    color: CanvasText;
+}
+
+/* The question stands near the camera, so that the speaker looks there. */
+main {
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: 1.5rem;
+}
+
+h1 {
+    font-size: 1.8rem;
+    margin: 0 0 1rem;
+}
+
+video {
+    width: 100%;
+    /* The button to start stands below it, in a low window too. */
+    max-height: 28vh;
+    border-radius: 10px;
+    background: #000;
+    transform: scaleX(-1);
+}
+
+label {
+    display: grid;
+    /* The name of a camera can be longer than the page is wide. */
+    grid-template-columns: 11rem minmax(0, 1fr);
+    align-items: center;
+    margin: 0.5rem 0;
+}
+
+select,
+button {
+    font: inherit;
+    padding: 0.45rem 0.8rem;
+}
+
+select {
+    width: 100%;
+    text-overflow: ellipsis;
+}
+
+button {
+    border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
+    border-radius: 8px;
+    background: color-mix(in srgb, CanvasText 7%, Canvas);
+    color: inherit;
+    cursor: pointer;
+}
+
+button:hover:enabled {
+    background: color-mix(in srgb, CanvasText 15%, Canvas);
+}
+
+button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+button.main {
+    font-size: 1.15rem;
+    padding: 0.7rem 1.4rem;
+    margin-top: 1.2rem;
+}
+
+kbd {
+    font: inherit;
+    opacity: 0.6;
+    margin-left: 0.6rem;
+}
+
+meter,
+progress {
+    width: 100%;
+    height: 0.8rem;
+}
+
+.count,
+.quiet {
+    opacity: 0.7;
+}
+
+.truth {
+    font-size: 2.6rem;
+    font-weight: 700;
+    margin: 0.6rem 0 0;
+}
+
+.truth.true {
+    color: var(--true);
+}
+
+.truth.lie {
+    color: var(--lie);
+}
+
+.asks {
+    font-size: 1.9rem;
+    line-height: 1.3;
+    margin: 1.2rem 0;
+    min-height: 5rem;
+}
+
+.now {
+    font-size: 1.3rem;
+    margin: 0 0 0.4rem;
+}
+
+.wrong {
+    margin-top: 2.5rem;
+}
+
+code {
+    overflow-wrap: anywhere;
+}
