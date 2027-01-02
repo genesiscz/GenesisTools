@@ -55,7 +55,8 @@ struct AiRunsState: Equatable {
     private(set) var readFilter = AiUsageFilter()
     private var readRange: UsageRange?
     private var older: [AiRun] = []
-    private var olderNext: String?
+    /// Where the log goes on after the pages shown; nil when no older page was read, and `.some(nil)` at its end.
+    private var olderNext: String??
     private(set) var summary: AiUsageSummary?
     private(set) var bars: [AiRunBar] = []
     private(set) var bucketDates: [String: Date] = [:]
@@ -68,13 +69,20 @@ struct AiRunsState: Equatable {
     var reading: Set<String> = []
     var readErrors: [String: String] = [:]
 
-    var next: String? { older.isEmpty ? data?.next : olderNext }
+    var next: String? {
+        if let olderNext { return olderNext }
+        return data?.next
+    }
     var shownRuns: Int { (data?.runs.count ?? 0) + older.count }
     /// The log on screen was read under another filter.
     var isStale: Bool { data != nil && readFilter != filter }
 
     mutating func setFilter(_ value: AiUsageFilter) {
         guard value != filter else { return }
+        // A source that he picks himself wins over one that a link still waits to set.
+        if value.source != filter.source {
+            pendingTool = nil
+        }
         filter = value
         moreError = nil
         summarize()
@@ -110,18 +118,20 @@ struct AiRunsState: Equatable {
         return chose
     }
 
-    mutating func appendPage(_ page: AiUsageData, filter read: AiUsageFilter, range: UsageRange) {
-        guard read == readFilter, range == readRange, let data else { return }
+    /// `before` is the cursor the page was asked with. A first page read in the meantime can move it, and then the page
+    /// would leave a gap.
+    mutating func appendPage(_ page: AiUsageData, before: String, filter read: AiUsageFilter, range: UsageRange) {
+        guard read == readFilter, range == readRange, before == next, let data else { return }
         let known = Set(data.runs.map(\.id) + older.map(\.id))
         older += page.runs.filter { !known.contains($0.id) }
-        olderNext = page.next
+        olderNext = .some(page.next)
         buildDays()
     }
 
     /// A read of the first page keeps the pages already shown, unless so many new runs came that a gap would open.
     private mutating func keepOlderPages(of value: AiUsageData, filter read: AiUsageFilter, range: UsageRange) {
         let fresh = Set(value.runs.map(\.id))
-        guard !older.isEmpty, read == readFilter, range == readRange, let data,
+        guard olderNext != nil, read == readFilter, range == readRange, let data,
               data.runs.contains(where: { fresh.contains($0.id) }) else {
             older = []
             olderNext = nil

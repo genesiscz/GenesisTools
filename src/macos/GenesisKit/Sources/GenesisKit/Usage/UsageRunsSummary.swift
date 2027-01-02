@@ -97,12 +97,19 @@ public struct AiUsagePart: Equatable, Sendable, Identifiable {
 public struct AiUsageChart: Equatable, Sendable {
     /// At most this many names keep their own colour; the rest stack as `other`.
     public static let keep = 7
-    public static let other = "Other"
+    /// The key of the rest. No account, model or source has it, so one that is named "Other" keeps its own series.
+    public static let other = "\u{0}Other"
+
+    /// The words of a series on screen.
+    public static func title(_ series: String) -> String { series == other ? "Other" : series }
 
     public let parts: [AiUsagePart]
     /// The shown names, the largest first, `other` last.
     public let series: [String]
     public let colorSlots: [String: Int]
+    /// The parts of a bar of runs can add up to more than the runs of that time: a run with two accounts or models
+    /// stands under each of them.
+    public let overlaps: Bool
 
     /// The parts of one bucket, the largest first.
     public func parts(in bucket: String) -> [AiUsagePart] {
@@ -156,17 +163,21 @@ public struct AiUsageSummary: Equatable, Sendable {
         self.totals = totals
 
         // A ranked list keeps every row of its own dimension, so a second click can pick another one.
-        // Each row counts what a pick of it would show.
+        // A row and a bar part count what a pick of it would show.
+        func picking(_ dimension: Dimension, of cell: AiCell) -> AiUsageFilter {
+            var picked = filter
+            switch dimension {
+            case .account: picked.account = cell.account
+            case .model: picked.model = cell.model
+            case .source: break
+            }
+            return picked
+        }
+
         func ranked(_ dimension: Dimension, id: (AiCell) -> String, name: (String) -> String) -> [AiUsageRank] {
             var byId: [String: AiUsageTotals] = [:]
             for cell in data.cells where passes(cell, ignoring: dimension) {
-                var picked = filter
-                switch dimension {
-                case .account: picked.account = cell.account
-                case .model: picked.model = cell.model
-                case .source: break
-                }
-                byId[id(cell), default: AiUsageTotals()].add(cell, under: picked)
+                byId[id(cell), default: AiUsageTotals()].add(cell, under: picking(dimension, of: cell))
             }
             return byId.map { AiUsageRank(id: $0.key, name: name($0.key), totals: $0.value) }.sorted {
                 let left = measure.value($0.totals)
@@ -179,14 +190,17 @@ public struct AiUsageSummary: Equatable, Sendable {
         self.sources = ranked(.source, id: \.source, name: names.source)
 
         var bySeries: [String: [String: AiUsageTotals]] = [:]
+        var whole: [String: AiUsageTotals] = [:]
         for cell in shown {
             let series: String
+            let dimension: Dimension
             switch split {
-            case .account: series = names.account(cell.account)
-            case .model: series = names.model(cell.model)
-            case .source: series = names.source(cell.source)
+            case .account: (series, dimension) = (names.account(cell.account), .account)
+            case .model: (series, dimension) = (names.model(cell.model), .model)
+            case .source: (series, dimension) = (names.source(cell.source), .source)
             }
-            bySeries[series, default: [:]][cell.t, default: AiUsageTotals()].add(cell, under: filter)
+            bySeries[series, default: [:]][cell.t, default: AiUsageTotals()].add(cell, under: picking(dimension, of: cell))
+            whole[cell.t, default: AiUsageTotals()].add(cell, under: filter)
         }
         let weights = bySeries.mapValues { buckets in buckets.values.reduce(0) { $0 + measure.value($1) } }
         let order = weights.filter { $0.value > 0 }
@@ -203,8 +217,10 @@ public struct AiUsageSummary: Equatable, Sendable {
             }
         }
         let shownSeries = order.count > kept.count ? kept + [AiUsageChart.other] : kept
+        let stacked = Dictionary(values.values.map { ($0.bucket, $0.value) }, uniquingKeysWith: +)
+        let overlaps = measure == .runs && whole.contains { stacked[$0.key, default: 0] != measure.value($0.value) }
         chart = AiUsageChart(parts: values.values.sorted { $0.id < $1.id }, series: shownSeries,
-                             colorSlots: AiUsageChart.colorSlots(shownSeries))
+                             colorSlots: AiUsageChart.colorSlots(shownSeries), overlaps: overlaps)
     }
 }
 

@@ -27,8 +27,13 @@ struct UsageCallsSection: View {
         AiRunsPauses(usage: usage, data: data)
         AiRunsFilters(usage: usage)
         if let summary = usage.runs.summary {
-            if data.cells.isEmpty {
+            // A time in which an integration only stood still has no call and so no cell; its row still says why.
+            if data.cells.isEmpty, data.sources.isEmpty {
                 UsageEmpty(loading: usage.loading.contains(.calls), symbol: "list.bullet.rectangle", text: Self.emptyText)
+            } else if data.cells.isEmpty {
+                Text("No model was called in this time, so there is nothing to sum or to draw.")
+                    .font(.system(size: 11.5)).foregroundColor(ReviewPalette.dim)
+                AiRunsLog(usage: usage, openItem: openItem)
             } else {
                 AiRunsFigures(totals: summary.totals, windowLabel: data.window.label,
                               outcomeFiltered: usage.runs.filter.outcome != nil)
@@ -128,8 +133,10 @@ private struct AiRunsPauses: View {
                     .padding(.top, 4)
                 }
                 if let error = usage.runs.readErrors[pause.integration] {
-                    Text(verbatim: "The read did not work: \(error)")
-                        .font(.system(size: 11)).foregroundColor(ReviewPalette.removed)
+                    FailureInline(message: error, outcome: "\(pause.label) was not read", action: "Read \(pause.label) now",
+                                  area: "hub", identifier: "usage.calls.read.failure.\(pause.integration)") {
+                        usage.readNow(pause.integration)
+                    }
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
