@@ -26,7 +26,7 @@ extension ClipsLevelName {
 }
 
 /// How good the moment in front is: four keys with the letters 1 to 4. The guess of this Mac is an outline with its
-/// sentence under the row, and what a person chose is filled. Its height is the same in every state.
+/// sentence over the row, and what a person chose is filled. Its height is the same in every state.
 struct LevelKeys: View {
     static let height: CGFloat = 52
 
@@ -37,22 +37,31 @@ struct LevelKeys: View {
     var body: some View {
         let _ = RenderProbe.hit("clips.levelKeys")
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                ForEach(ClipsLevelName.allCases, id: \.self) { name in key(name) }
-            }
+            // Above the keys, because the hill of the stage reaches up behind them.
             Text(verbatim: level?.line ?? " ").font(ClipsFont.read(12)).foregroundStyle(skin(.second)).lineLimit(1)
                 .modifier(TooltipWhen(text: level?.line))
+            ViewThatFits(in: .horizontal) {
+                row(letters: true)
+                row(letters: false)
+            }
         }
         .frame(height: Self.height, alignment: .top)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("How good it is")
     }
 
-    private func key(_ name: ClipsLevelName) -> some View {
+    /// Every word stays whole: a narrow stage takes the letters away, and a longer word gets the wider key.
+    private func row(letters: Bool) -> some View {
+        HStack(spacing: 6) {
+            ForEach(ClipsLevelName.allCases, id: \.self) { name in key(name, letter: letters ? "\(name.digit)" : nil) }
+        }
+    }
+
+    private func key(_ name: ClipsLevelName, letter: String?) -> some View {
         let isChosen = level?.level == name && level?.by == .person, isGuess = level?.level == name && level?.by == .finder
         // lint-rules-ignore: short list (four keys)
         return Button { shell.rate(name, goesOn: NSEvent.modifierFlags.contains(.shift)) } label: {
-            KeyLabel(title: name.title, symbol: name.symbol(filled: isChosen), letter: "\(name.digit)")
+            KeyLabel(title: name.title, symbol: name.symbol(filled: isChosen), letter: letter).fixedSize()
         }
         .buttonStyle(.clipsKey(isChosen ? .main : .room, .small, fills: true))
         .overlay {

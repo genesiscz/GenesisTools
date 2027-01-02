@@ -80,7 +80,7 @@ final class ClipsRecordingTests: ClipsWindowCase {
 
     static func candidate(_ id: String, _ level: String?, by: String = "person", state: String = "kept") -> [String: Any] {
         var candidate: [String: Any] = ["id": id, "fromSec": 600, "toSec": 640, "state": state]
-        if let level { candidate["level"] = ["is": level, "by": by, "say": "you said \(level)"] }
+        if let level { candidate["level"] = ["is": level, "by": by, "say": by == "person" ? "you said \(level)" : "the chat laughed"] }
         return candidate
     }
 
