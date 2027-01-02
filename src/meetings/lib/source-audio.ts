@@ -28,6 +28,11 @@ function fingerprint(value: Awaited<ReturnType<typeof stat>>): string {
     return [value.dev, value.ino, value.size, value.mtimeMs, value.ctimeMs].join(":");
 }
 
+/** The digest of the source file a kept file was made from: a repaired file (`placed`) has other bytes than its source. */
+function sourceDigestOf(audio: PreservedSourceAudio): string {
+    return audio.placed?.fromSha256 ?? audio.sha256;
+}
+
 function sourceStillLinked(record: MeetingRecord, ref: SourceRef): boolean {
     return heldSourceMeetings(record).some(
         (held) => held.sourceId === ref.sourceId && held.sourceMeetingId === ref.sourceMeetingId
@@ -61,17 +66,21 @@ export function preservedSourceAudio(
     record: MeetingRecord,
     ref = sourceRefOf(record)
 ): PreservedSourceAudio | undefined {
-    if (!ref) {
-        return undefined;
-    }
+    return ref ? present(savedSourceAudio(record, ref)) : undefined;
+}
+
+/** What the record says it saved for one source meeting, without a look at the file (`present` does that). */
+export function savedSourceAudio(
+    record: MeetingRecord,
+    ref: { sourceId: string; sourceMeetingId: string }
+): PreservedSourceAudio | undefined {
     const slot = record.audio?.sources[ref.sourceId];
-    return present(
-        slot?.pieces
-            ? slot.pieces.find((piece) => piece.sourceMeetingId === ref.sourceMeetingId)
-            : slot?.sourceMeetingId === ref.sourceMeetingId
-              ? slot
-              : undefined
-    );
+
+    if (slot?.pieces) {
+        return slot.pieces.find((piece) => piece.sourceMeetingId === ref.sourceMeetingId);
+    }
+
+    return slot?.sourceMeetingId === ref.sourceMeetingId ? slot : undefined;
 }
 
 /**
@@ -123,7 +132,7 @@ export async function preserveSourceAudio(options: {
         old &&
         (!expected || expected.sha256 === old.sha256) &&
         cached?.source === fingerprint(before) &&
-        cached.sha256 === old.sha256
+        cached.sha256 === sourceDigestOf(old)
     ) {
         const saved = await stat(old.path);
         if (cached.saved === fingerprint(saved)) {

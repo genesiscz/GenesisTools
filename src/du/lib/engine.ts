@@ -16,6 +16,7 @@ import { basename, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { profiler } from "@genesiscz/utils/profile";
+import { type PerformanceMode, performanceCode } from "./performance";
 import type {
     ClonesizeResult,
     CloudBackedResult,
@@ -156,7 +157,7 @@ function openLib() {
         //                          const char* cache_dir, int cache_read, int include_cloud)
         //
         // Sentinels the C side expects, none of which are valid values:
-        //   threads       0  => auto (ncpu)
+        //   threads       0  => what clonesize_set_performance decides
         //   min_bytes     0  => keep every file
         //   depth        -1  => no per-directory tree
         //   changed_since 0  => mtime filter OFF (g_mtime_min in clonesize.c). NOT
@@ -180,6 +181,8 @@ function openLib() {
             ],
             returns: FFIType.ptr,
         },
+        // void clonesize_set_performance(int mode): 0 auto, 1 low, 2 balanced, 3 fast; holds until the next call
+        clonesize_set_performance: { args: [FFIType.i32], returns: FFIType.void },
         // char* clonesize_volume_json(const char* mount)
         clonesize_volume_json: { args: [FFIType.ptr], returns: FFIType.ptr },
         // char* clonesize_partners_json(const char* target, const char* root, int threads, int topn)
@@ -211,6 +214,7 @@ function getLib(): ClonesizeLib {
  */
 export function scanWithCFfi(opts: ScanOptions): ClonesizeResult {
     const { symbols } = getLib();
+    symbols.clonesize_set_performance(performanceCode(opts.performance));
 
     // Build a char*[] for --exclude (kept referenced until after the call so the
     // GC can't move/free the underlying buffers mid-FFI).
@@ -276,6 +280,7 @@ export function listCloudFiles(opts: {
     includeCloud?: boolean;
 }): CloudFilesResult {
     const { symbols } = getLib();
+    symbols.clonesize_set_performance(performanceCode());
     const rootBuf = Buffer.from(`${opts.root}\0`, "utf8");
     const end = prof.start("c-ffi.cloudfiles");
     const resPtr = symbols.clonesize_cloudfiles_json(
@@ -373,8 +378,15 @@ export function readVolumeInfo(mount: string): VolumeInfo {
  * Two-phase clone-partner query: scan `target` for the blocks it shares, then
  * scan `root` for every other file holding those same blocks.
  */
-export function scanPartners(opts: { target: string; root: string; threads?: number; top?: number }): PartnersResult {
+export function scanPartners(opts: {
+    target: string;
+    root: string;
+    threads?: number;
+    performance?: PerformanceMode;
+    top?: number;
+}): PartnersResult {
     const { symbols } = getLib();
+    symbols.clonesize_set_performance(performanceCode(opts.performance));
     const targetBuf = Buffer.from(`${opts.target}\0`, "utf8");
     const rootBuf = Buffer.from(`${opts.root}\0`, "utf8");
 
@@ -399,7 +411,7 @@ export function scanPartners(opts: { target: string; root: string; threads?: num
 /** Run the C engine as a subprocess and return the parsed result. */
 export function scanWithC(opts: ScanOptions): ClonesizeResult {
     const bin = ensureBinary();
-    const args = ["--format", "json"];
+    const args = ["--format", "json", "--performance", opts.performance ?? "auto"];
     if (opts.threads && opts.threads > 0) {
         args.push("--threads", String(opts.threads));
     }
@@ -464,6 +476,10 @@ export interface BigFilesResult {
     /** Directory listings that failed part way. Non-zero also makes the C
      *  binary exit non-zero, so this never arrives here on its own. */
     readErrors: number;
+    /** Folders taken from `dirStates` instead of a listing; 0 without them. */
+    dirsReused: number;
+    /** What became of each `dirStates` file: `used`, or why it could not serve (`missing`, `other-options`, …). */
+    dirStates: string[];
     files: BigFileEntry[];
 }
 
@@ -475,6 +491,8 @@ interface BigFilesJson {
     threads: number;
     denied_dirs: number;
     read_errors?: number;
+    dirs_reused?: number;
+    dir_states?: string[];
     files: {
         path: string;
         size: number;
@@ -504,6 +522,11 @@ export interface ListBigFilesOptions {
     keepPrefixes?: string[];
     /** List only UF_COMPRESSED (decmpfs) files. */
     compressedOnly?: boolean;
+    /**
+     * State files of an `--index` walk (`dirStatesCovering()`). A folder they prove unchanged and without a file of
+     * `minBytes` is not listed. Not with `keepPrefixes`, which asks for files below `minBytes`.
+     */
+    dirStates?: string[];
     threads?: number;
     /** Kills the subprocess; the returned promise then rejects with `signal.reason`. */
     signal?: AbortSignal;
@@ -537,6 +560,9 @@ export async function listBigFiles(opts: ListBigFilesOptions): Promise<BigFilesR
     }
     if (opts.compressedOnly) {
         args.push("--compressed-only");
+    }
+    for (const state of opts.dirStates ?? []) {
+        args.push("--dir-state", state);
     }
     args.push(...opts.roots);
 
@@ -596,6 +622,8 @@ export async function listBigFiles(opts: ListBigFilesOptions): Promise<BigFilesR
             deniedDirs: raw.denied_dirs,
             roots: rootsWalked,
             readErrors: raw.read_errors ?? 0,
+            dirsReused: raw.dirs_reused ?? 0,
+            dirStates: raw.dir_states ?? [],
             files: raw.files.map((f) => ({
                 path: f.path,
                 size: f.size,

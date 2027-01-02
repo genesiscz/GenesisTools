@@ -3,6 +3,7 @@ import { logger } from "@genesiscz/utils/logger";
 import { type PowerSignalName, type PowerSnapshot, readPowerSignals } from "@genesiscz/utils/macos/power";
 import { dispatchNotification } from "@genesiscz/utils/notifications";
 import {
+    assumeNobodyThere,
     createPowerStore,
     decide,
     decisionEnv,
@@ -38,6 +39,8 @@ export const EXIT_OWNERSHIP_LOST = 87;
 export const HARD_EXIT_GRACE_MS = 20_000;
 /** A run held back by the power rules is tried again after this long. */
 export const POWER_RECHECK_MS = 15 * 60_000;
+/** A run held only because somebody uses the Mac starts anyway after this long, so a daily job never misses a day. */
+export const IN_USE_HOLD_LIMIT_MS = 20 * 3_600_000;
 /** Bound on one tick's power read (every signal the due tasks' rules need, read once). */
 export const POWER_CHECK_TIMEOUT_MS = 10_000;
 /** Watchdog sampling interval. */
@@ -433,7 +436,10 @@ function holdRun(input: {
     state.slotAt = state.slotAt ?? state.nextRunAt;
     state.reason = input.reason === "scheduled" ? undefined : input.reason;
 
-    state.nextRunAt = new Date(now.getTime() + POWER_RECHECK_MS);
+    // Not later than the moment from which the use of the Mac holds it no more.
+    const limit = state.slotAt.getTime() + IN_USE_HOLD_LIMIT_MS;
+    const recheck = now.getTime() + POWER_RECHECK_MS;
+    state.nextRunAt = new Date(limit > now.getTime() ? Math.min(limit, recheck) : recheck);
     state.powerHeld = true;
     input.onHold(verdict, {
         where: `daemon task ${task.name}`,
@@ -531,7 +537,7 @@ export function dispatchDueTasks(options: {
             continue;
         }
 
-        const verdict = power === null ? null : decideTask({ task, power, now });
+        const verdict = power === null ? null : decideTask({ task, state, power, now });
 
         if (verdict !== null && !verdict.run) {
             holdRun({ task, state, verdict, reason: plan.reason, now, onHold });
@@ -593,13 +599,19 @@ export function dispatchDueTasks(options: {
     }
 }
 
-/** The task's gate `daemon.<name>`: its rule (an unmigrated battery minimum included), else the tooling default. */
-function decideTask(input: { task: DaemonTask; power: TickPower; now: Date }): GateVerdict {
+/**
+ * The task's gate `daemon.<name>`: its rule (an unmigrated battery minimum included), else the tooling default. A run
+ * that waited IN_USE_HOLD_LIMIT_MS is decided as if nobody used the Mac; its battery conditions still hold it.
+ */
+function decideTask(input: { task: DaemonTask; state: TaskState; power: TickPower; now: Date }): GateVerdict {
+    const { state, power } = input;
+    // From the slot at every decision, the first one too: a run whose slot is that old has missed its day already.
+    const waitedMs = state.slotAt ? input.now.getTime() - state.slotAt.getTime() : 0;
     const verdict = decide({
         gate: daemonGateId(input.task.name),
-        inputs: input.power.inputs,
-        snapshot: input.power.snapshot,
-        overrides: input.power.overrides,
+        inputs: power.inputs,
+        snapshot: waitedMs >= IN_USE_HOLD_LIMIT_MS ? assumeNobodyThere(power.snapshot) : power.snapshot,
+        overrides: power.overrides,
         now: input.now.getTime(),
     });
     if (verdict.run && verdict.why.kind === "power-unknown") {

@@ -1,3 +1,5 @@
+import type { PerformanceMode } from "./performance";
+
 // Shared result shape for both the C engine and the Bun engine. The C binary
 // emits this exact structure as JSON (see native/clonesize.c); the Bun scanner
 // reproduces it byte-for-byte so `bench` can cross-check the two.
@@ -193,8 +195,10 @@ export type Engine = "c" | "c-ffi" | "bun";
 export interface ScanOptions {
     /** Absolute path to scan. */
     path: string;
-    /** Worker/thread count. 0 => auto (ncpu). */
+    /** A fixed worker count. Unset or 0: what `performance` decides. */
     threads?: number;
+    /** How much of the Mac to use (default `auto`). */
+    performance?: PerformanceMode;
     /** Also compute Σ per-file ATTR_CMNEXT_PRIVATESIZE. */
     freeable?: boolean;
     /** Skip files whose allocated size < this many bytes. */

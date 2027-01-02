@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { isSameOrInside, realOrSelf } from "./paths";
+import { join, resolve } from "node:path";
+import { isSameOrInside, realAncestor } from "./paths";
 import { listRmRequests, type RmRequest, readRmRequestFile, rmRequestsDir } from "./requests";
 
 /**
@@ -41,13 +41,21 @@ export interface PendingAside {
     requestId: string;
 }
 
+/**
+ * The realpath of the aside folder, or of its deepest ancestor that still exists with the rest appended: a folder that
+ * a reclaim moved away must still compare as `/private/tmp/…` with the entry that held it, never as `/tmp/…`.
+ */
+function canonicalAside(dir: string): string {
+    return realAncestor(resolve(dir));
+}
+
 /** Aside folders whose request still waits for the user, or whose run moves (or died moving) paths into them. */
 export function pendingAsideDirs(requestsDir = rmRequestsDir()): PendingAside[] {
     const requests = listRmRequests({ dir: requestsDir })
         .filter((request) => request.asideDir)
-        .map((request) => ({ dir: realOrSelf(request.asideDir ?? ""), requestId: request.id }));
+        .map((request) => ({ dir: canonicalAside(request.asideDir ?? ""), requestId: request.id }));
     const journals = asideJournals(requestsDir).flatMap((journal) =>
-        journal.draft?.asideDir ? [{ dir: realOrSelf(journal.draft.asideDir), requestId: journal.id }] : []
+        journal.draft?.asideDir ? [{ dir: canonicalAside(journal.draft.asideDir), requestId: journal.id }] : []
     );
     return [...requests, ...journals];
 }

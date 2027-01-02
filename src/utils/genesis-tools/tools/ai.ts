@@ -166,3 +166,8 @@ export function jevLoginCommand(provider?: string): string {
 export function aiSpendCommand(verb?: string): string {
     return verb === undefined ? toolCommand("ai-spend") : toolCommand(`ai-spend ${verb}`);
 }
+
+/** The standing orders, or one action on them (`end`, an order id). */
+export function claudeOrdersCommand(...args: string[]): string {
+    return toolCommand("claude orders", ...args);
+}

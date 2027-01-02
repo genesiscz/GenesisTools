@@ -6,9 +6,12 @@ import SwiftUI
 /// A SwiftUI `rotationEffect` driven by `.repeatForever` is animated in the app: every display frame
 /// re-evaluates the view graph and lays out the whole window. One working ring in the agent widget
 /// kept GenesisTools Preview at 23% CPU (2026-10-08). Here the turn is a layer animation, which the
-/// render server runs, so the app does no work between frames.
+/// render server runs, so the app does no work between frames. WindowServer does: it draws the window again for every
+/// new position, so the turn has only the positions that an eye can tell apart (`WorkingMotion`), fewer while nobody uses
+/// the Mac, and none while nobody can see it.
 public struct SpinningArc: NSViewRepresentable {
     @GenReduceMotion private var reduceMotion
+    @Environment(\.workingMotion) private var motion
     public var color: Color
     public var lineWidth: CGFloat
     /// The visible part of the circle, as `Circle().trim(from:to:)` takes it.
@@ -31,13 +34,15 @@ public struct SpinningArc: NSViewRepresentable {
     }
 
     public func updateNSView(_ view: ArcView, context: Context) {
-        view.configure(color: NSColor(color).cgColor, lineWidth: lineWidth, trim: trim, period: period, spinning: spinning && !reduceMotion)
+        view.configure(color: NSColor(color).cgColor, lineWidth: lineWidth, trim: trim, period: period, spinning: spinning && !reduceMotion,
+                       motion: motion)
     }
 
-    public final class ArcView: NSView {
+    public final class ArcView: LoopingLayerView {
         private let arc = CAShapeLayer()
         private var period = 0.0
         private var spinning = false
+        private var motion = WorkingMotion.smooth
         private static let spinKey = "genesis.spin"
 
         override init(frame: NSRect) {
@@ -53,7 +58,8 @@ public struct SpinningArc: NSViewRepresentable {
             fatalError("init(coder:) is not used")
         }
 
-        func configure(color: CGColor, lineWidth: CGFloat, trim: ClosedRange<CGFloat>, period: Double, spinning: Bool) {
+        func configure(color: CGColor, lineWidth: CGFloat, trim: ClosedRange<CGFloat>, period: Double, spinning: Bool,
+                       motion: WorkingMotion = .smooth) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             arc.strokeColor = color
@@ -61,10 +67,11 @@ public struct SpinningArc: NSViewRepresentable {
             arc.strokeStart = trim.lowerBound
             arc.strokeEnd = trim.upperBound
             CATransaction.commit()
-            if period != self.period || spinning != self.spinning {
+            if period != self.period || spinning != self.spinning || motion != self.motion {
                 self.period = period
                 self.spinning = spinning
-                restartSpin()
+                self.motion = motion
+                restartLoop()
             }
         }
 
@@ -82,22 +89,14 @@ public struct SpinningArc: NSViewRepresentable {
             CATransaction.commit()
         }
 
-        override public func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // A layer drops its animations when its view leaves the window; one that comes back spins again.
-            restartSpin()
-        }
-
-        private func restartSpin() {
+        override func restartLoop() {
             arc.removeAnimation(forKey: Self.spinKey)
-            guard spinning, period > 0, window != nil else { return }
-            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-            spin.fromValue = 0
-            spin.toValue = -2 * Double.pi
-            spin.duration = period
-            spin.repeatCount = .infinity
-            spin.isRemovedOnCompletion = false
-            arc.add(spin, forKey: Self.spinKey)
+            guard spinning, motion != .still, period > 0, seen else { return MotionPace.shared.forget(self) }
+            let perSecond = motion.positionsPerSecond
+            let count = LayerSteps.count(period: period, perSecond: perSecond)
+            let turn = (0..<count).map { -2 * Double.pi * Double($0) / Double(count) }
+            arc.add(LayerSteps.animation(keyPath: "transform.rotation.z", values: turn, perSecond: perSecond), forKey: Self.spinKey)
+            if motion == .smooth { MotionPace.shared.follow(self) }
         }
     }
 }

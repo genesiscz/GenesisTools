@@ -8,10 +8,17 @@ import {
 } from "@genesiscz/utils/agents/objects/maintain";
 import { formatLocalDate } from "@genesiscz/utils/date";
 import { carrySavedEntries } from "@genesiscz/utils/fs/identity-cache";
+import { isInTemporaryFolder } from "@genesiscz/utils/fs/temp-folder";
 import { logger } from "@genesiscz/utils/logger";
 import { dayLogDigestsDir, dayOfPlainDayLog } from "@genesiscz/utils/logger/day-logs";
+import type { MetricsParams } from "@genesiscz/utils/metrics/protocol";
+import { openMetricsService } from "@genesiscz/utils/metrics/service-client";
+import { metricsDbPath } from "@genesiscz/utils/metrics/spool";
+import { MetricsStore } from "@genesiscz/utils/metrics/store";
+import type { MetricPruneResult } from "@genesiscz/utils/metrics/types";
 import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { genesisToolsDir } from "@genesiscz/utils/storage/root";
+import { isTestProcess } from "@genesiscz/utils/test-process";
 import { PRESETS } from "./presets";
 import {
     applyOldFileCompression,
@@ -153,6 +160,68 @@ export interface DailyPassReport {
     compression: DailyPassReports;
     /** The `agents-objects` step; null when it failed (the error is in the day log). */
     objectStore: MaintenanceReport | null;
+    /** The `metrics-keep` step; null when no metric has a keep rule or in a test home. */
+    metricsKeep?: MetricKeepStep;
+}
+
+/** `failed`: a rule is there and the pass did not run (the reason is in the day log). */
+export type MetricKeepStep = MetricPruneResult | "failed" | null;
+
+/** A first pass over a large store takes minutes; the usual two minutes of a call would give up on it. */
+const KEEP_TIMEOUT_MS = 60 * 60_000;
+
+/** `tools metrics prune` through the service, started when none runs. */
+async function pruneThroughService(params: MetricsParams<"prune">): Promise<MetricPruneResult | null> {
+    const opened = await openMetricsService({ start: true });
+
+    if (opened.status !== "connected") {
+        logger.warn({ reason: opened.reason }, "[compress] daily pass, metrics-keep did not start");
+        return null;
+    }
+
+    try {
+        return await opened.client.call("prune", params, { timeoutMs: KEEP_TIMEOUT_MS });
+    } finally {
+        opened.client.close();
+    }
+}
+
+/**
+ * The daily pass's `metrics-keep` step: `tools metrics prune` without `--before` and `--compact`, when a metric has a
+ * keep rule. The store file at `path` is read first, so a machine without a rule starts no service. Never throws. The
+ * caller keeps it out of a test and of a temporary home.
+ */
+export async function runMetricsKeepStep({
+    path,
+    prune = pruneThroughService,
+}: {
+    path: string;
+    prune?: (params: MetricsParams<"prune">) => Promise<MetricPruneResult | null>;
+}): Promise<MetricKeepStep> {
+    try {
+        const store = MetricsStore.openReadOnly(path);
+        const ruled = store?.keepRules().some((rule) => rule.keep !== undefined) ?? false;
+        store?.close();
+
+        if (!ruled) {
+            return null;
+        }
+
+        const result = await prune({});
+
+        if (!result) {
+            return "failed";
+        }
+
+        logger.info(
+            { moved: result.moved, failed: result.failed },
+            "[compress] daily pass, metrics-keep: old single events moved into daily totals"
+        );
+        return result;
+    } catch (err) {
+        logger.error({ err }, "[compress] daily pass, metrics-keep failed; it removes nothing before it is totalled");
+        return "failed";
+    }
 }
 
 /**
@@ -176,7 +245,7 @@ export async function runObjectStoreStep(options: MaintainOptions = {}): Promise
 
 /**
  * The daily pass: compresses every old file of every target, recording each one in the ledger, then runs the
- * `agents-objects` step. Only one pass runs per logs folder: `tools compress daily` opens the logger, which may start
+ * `agents-objects` and `metrics-keep` steps. Only one pass runs per logs folder: `tools compress daily` opens the logger, which may start
  * the detached pass of the day beside it, and two passes over one file once deleted its only copy (each retired what
  * the other had compressed). The second caller returns `null` at once and leaves the work to the pass that holds the
  * lock; a lock whose holder died is taken over.
@@ -247,5 +316,9 @@ async function compressDailyTargets(options: {
         "[compress] daily pass finished"
     );
     const objectStore = await runObjectStoreStep({ now, ...options.objects });
-    return { compression: reports, objectStore };
+    const path = metricsDbPath();
+    // A test and a temporary home are sandboxes: a service started there outlives its own program files.
+    const sandbox = isTestProcess() || isInTemporaryFolder(path);
+    const metricsKeep = sandbox ? null : await runMetricsKeepStep({ path });
+    return { compression: reports, objectStore, metricsKeep };
 }

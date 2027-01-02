@@ -45,12 +45,18 @@ export function callTimeText(at: number, options: { ago: boolean; now?: number }
  */
 const startsRead = new Map<string, number>();
 const STARTS_KEPT = 4_000;
+/**
+ * Rows of finished calls with no noted start (a session resumed from before the mod): none is ever noted for them, and
+ * each draw of each such group asked the session state for every call again.
+ */
+const withoutStart = new Set<string>();
 
 /** The time line of a row: its first call with a noted start; undefined while the mod is off or none is noted. */
 export async function callTimeOf(
     $: EngineInterface,
     host: Host,
-    ids: readonly (string | undefined)[]
+    ids: readonly (string | undefined)[],
+    options: { isRunning?: boolean } = {}
 ): Promise<string | undefined> {
     const settings = (await settingsOf(host)).toolTime;
 
@@ -66,6 +72,12 @@ export async function callTimeOf(
 
     if (known !== undefined) {
         return callTimeText(known, { ago: settings.ago, now: toolTimeClock.now() });
+    }
+
+    const row = `${first} ${ids.length}`;
+
+    if (withoutStart.has(row)) {
+        return undefined;
     }
 
     const held = await Promise.all(
@@ -84,6 +96,15 @@ export async function callTimeOf(
 
         if (startsRead.size > STARTS_KEPT) {
             startsRead.delete(startsRead.keys().next().value ?? id);
+        }
+    }
+
+    // A running call's start may be noted a moment after its row's first draw, and a read that failed is no answer.
+    if (typeof at !== "number" && !options.isRunning && held.every((entry) => entry !== undefined)) {
+        withoutStart.add(row);
+
+        if (withoutStart.size > STARTS_KEPT) {
+            withoutStart.delete(withoutStart.values().next().value ?? row);
         }
     }
 

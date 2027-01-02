@@ -73,11 +73,12 @@ const REPLACE_TOOL_MATCHER = "mcp__genesis-tools__genesis_replace";
  * kinds it needs (`HookConfigSection.entries`); a kind several features need (the Stop entry) is written once.
  */
 const HOOK_ENTRIES: { readonly [Kind in HookEntryKind]: (script: Script) => { event: string; entry: HookEntry }[] } = {
-    // The Stop entry serves three features, the decision hub, the unpushed reminder and the question nudge.
+    // The Stop entry serves every end-of-turn feature: the decision hub, the question nudge, the unpushed reminder and
+    // the worktree clean-up note.
     stop: (script) => [
         { event: "Stop", entry: { hooks: [{ type: "command", command: script("hook-stop.ts"), timeout: 15 }] } },
     ],
-    // UserPromptSubmit belongs to the decision hub alone.
+    // UserPromptSubmit serves the decision hub and the standing orders.
     prompt: (script) => [
         {
             event: "UserPromptSubmit",
@@ -138,6 +139,21 @@ const HOOK_ENTRIES: { readonly [Kind in HookEntryKind]: (script: Script) => { ev
             { event: "SessionEnd", entry: { hooks } },
         ];
     },
+    // The edit nudge (`replaceNudge`) and the standing orders (`orders.deliver`) for a new subagent. The harness waits
+    // for it, hence the short timeout.
+    "subagent-start": (script) => [
+        {
+            event: "SubagentStart",
+            entry: { hooks: [{ type: "command", command: script("hook-subagent-start.ts"), timeout: 5 }] },
+        },
+    ],
+    // The standing orders (`orders.deliver`) for a new, resumed or compacted session. The harness waits for it.
+    "session-start": (script) => [
+        {
+            event: "SessionStart",
+            entry: { hooks: [{ type: "command", command: script("hook-session-start.ts"), timeout: 5 }] },
+        },
+    ],
 };
 
 /** The entries of `kinds`, in the installer's order. */

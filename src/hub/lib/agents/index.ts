@@ -9,14 +9,14 @@ import { toSessionMetadataRecord } from "@genesiscz/utils/agent-sessions/cache-r
 import type { SessionMetadataRecord } from "@genesiscz/utils/agent-sessions/cache-types";
 import { catalogHistory } from "@genesiscz/utils/agent-sessions/open-service";
 import { claudeSubagentLead } from "@genesiscz/utils/agent-sessions/readers/claude-paths";
-import { resolveTranscripts } from "@genesiscz/utils/ai/transcripts/resolve";
+import { type ResolvedTranscript, resolveTranscripts } from "@genesiscz/utils/ai/transcripts/resolve";
 import { isFunctionPart, toolParts } from "@genesiscz/utils/harness/tool-parts";
 import { logger } from "@genesiscz/utils/logger";
 import { cpuMeta, profiler } from "@genesiscz/utils/profile";
 import { openAgentSessionIds } from "../procs/sources";
 import { attachCodexAgents, type CodexAgentRecord, recentCodexAgentRecords } from "./codex-agents";
 import type { ParentBuilder, ParentContext } from "./parent";
-import { type ParentRow, sortNodes, sortParents, withoutFullPrompts } from "./tree";
+import { buildParent, type ParentRow, sortNodes, sortParents, withoutFullPrompts } from "./tree";
 import {
     AGENT_HARNESSES,
     type AgentHarness,
@@ -58,6 +58,12 @@ export interface HubAgentsOptions {
     limit?: number;
     /** One parent session (id or id prefix), whatever its age. */
     session?: string;
+    /**
+     * With `session`: that session with its codex and grok workers only. No transcript is scanned and no index is read,
+     * so a timer may ask for it: the mods' agents band asked for the whole tree to see one session's workers, and on a
+     * session of 2.86 GB with 1,010 sub-agents each ask scanned 5.3 GB, about 290 times a day (2026-12-30).
+     */
+    workersOnly?: boolean;
     now?: number;
     /** Override the teams root (tests). */
     teamsRoot?: string;
@@ -204,6 +210,21 @@ function parentRow(row: AgentSessionRow): ParentRow {
 const PARENT_MISS_REUSE_MS = 10 * 60_000;
 const parentMisses = new Map<string, number>();
 
+/** The session's row from its file alone: title, project and account are what the session index would add. */
+function rowOfTranscript(transcript: ResolvedTranscript): ParentRow {
+    return {
+        provider: transcript.provider,
+        sessionId: transcript.sessionId,
+        filePath: transcript.filePath,
+        title: null,
+        project: null,
+        cwd: "",
+        model: null,
+        account: null,
+        mtime: Bun.file(transcript.filePath).lastModified,
+    };
+}
+
 /** Missing parents share folder reads and one metadata listing, bounded to their transcript paths. */
 async function parentsByIds({
     ids,
@@ -256,17 +277,7 @@ async function parentsByIds({
             }
 
             unstable.delete(id);
-            resolved.set(id, {
-                provider,
-                sessionId: transcript.sessionId,
-                filePath: transcript.filePath,
-                title: null,
-                project: null,
-                cwd: "",
-                model: null,
-                account: null,
-                mtime: Bun.file(transcript.filePath).lastModified,
-            });
+            resolved.set(id, rowOfTranscript(transcript));
             missing.delete(id);
         }
     }
@@ -592,7 +603,39 @@ export function rankedParents(parents: AgentParent[], limit: number): AgentParen
  * agent with its whole prompt.
  */
 export async function hubAgents(options: HubAgentsOptions = {}, listing?: TreeListing): Promise<AgentsTree> {
-    return listTree(await buildTree(options, listing));
+    return listTree(
+        options.workersOnly && options.session
+            ? await workersTree({ ...options, session: options.session })
+            : await buildTree(options, listing)
+    );
+}
+
+/** `workersOnly`: the session is found by its file name, and only the logs of its own workers are read. */
+async function workersTree(options: HubAgentsOptions & { session: string }): Promise<AgentsTree> {
+    const now = options.now ?? Date.now();
+    const generatedAt = new Date(now).toISOString();
+
+    for (const provider of AGENT_HARNESSES) {
+        const found = (await resolveTranscripts([options.session], {}, provider)).get(options.session);
+        if (!found || found instanceof Error) {
+            continue;
+        }
+
+        const workers = await listWorkers({
+            now,
+            since: now - (options.hours ?? DEFAULT_AGENTS_SINCE_HOURS) * 3_600_000,
+            promptChars: options.promptChars,
+            session: found.sessionId,
+        });
+        const row = rowOfTranscript(found);
+        const parent = buildParent(
+            { row, startedAt: null, subagents: [], notifications: new Map(), team: null, unread: new Map(), workers },
+            now
+        );
+        return { generatedAt, parents: [parent], orphans: [] };
+    }
+
+    return { generatedAt, parents: [], orphans: [] };
 }
 
 function listTree(tree: AgentsTree): AgentsTree {

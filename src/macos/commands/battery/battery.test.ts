@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { existsSync, rmSync } from "node:fs";
 import type { PowerSnapshot } from "@genesiscz/utils/macos/power";
 import { createPowerStore } from "@genesiscz/utils/power";
 import { createPowerMethods } from "@genesiscz/utils/power/api";
@@ -6,6 +7,7 @@ import { setBackend } from "@genesiscz/utils/prompts/p";
 import { makeTestBackend } from "@genesiscz/utils/prompts/p/__tests__/test-backend";
 import { getBackend } from "@genesiscz/utils/prompts/p/backend";
 import { Storage } from "@genesiscz/utils/storage";
+import { toolDataDir } from "@genesiscz/utils/storage/root";
 import { Command } from "commander";
 import { parseDurationFlag, presetOp, ruleSetOp } from "./args";
 import * as context from "./context";
@@ -221,4 +223,12 @@ describe("tools macos battery pause and resume", () => {
         const said = written.filter((text) => text.includes("Current power status unavailable (pmset timed out)"));
         expect(said).toHaveLength(3);
     });
+});
+
+test.skipIf(process.platform !== "darwin")("a command that shows the power writes no last input", async () => {
+    const lastInput = toolDataDir("power", "last-input.json");
+    rmSync(lastInput, { force: true });
+    const { signals } = await context.readSignals(["presence"]);
+    expect(signals.presence?.ok).toBe(true);
+    expect(existsSync(lastInput)).toBe(false);
 });

@@ -168,6 +168,7 @@ tools hub board send <key> <text...> [--timing now|next-turn|later] [--idempoten
 tools hub board esc <key>
 tools hub board stop <key> --pid <pid> [--yes]   # end the session's process tree (SIGTERM, then SIGKILL)
 tools hub agents [--since 24h] [--limit 50] [--session <id>] [--agent <id>] [--json]
+tools hub agents --session <id> --workers [--json]          # its codex and grok workers only: reads no transcript
 tools hub agents mail --session <id> --agent <id>          # one teammate's mail: received, sent, not delivered yet
 tools hub agents counts --session <id> --ids <a,b>         # tool calls, last activity and size of a few agents
 tools hub procs [--orphans] [--energy] [--json]  # agent CLIs with their process trees: CPU, memory, age, orphans

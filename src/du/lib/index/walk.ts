@@ -65,6 +65,12 @@ export interface WalkEnd {
     blocked: number;
     root_errno: number;
     fsid: string;
+    /** Directories taken from the state file because their change time had not moved. */
+    reused: number;
+    /** What became of `stateIn`: `used`, `off`, or why the walk listed everything (`missing`, `other-options`, …). */
+    state: string;
+    /** 1 when `stateOut` was written in full. */
+    state_saved: number;
 }
 
 export interface WalkProgress {
@@ -93,6 +99,10 @@ export interface WalkOptions {
     keepFile?: string;
     /** Give up a folder whose listing makes no progress for this long (C default 10; 0 = never). */
     stallSeconds?: number;
+    /** Take unchanged directories from this state file; a missing or unfitting one makes a full walk. */
+    stateIn?: string;
+    /** Write the state for the next walk here. */
+    stateOut?: string;
     /** Extra environment for the walker (tests use CLONESIZE_TEST_BLOCK_DIR). */
     env?: Record<string, string>;
     /** One call per folder the watchdog gave up, while the walk goes on. */
@@ -144,6 +154,14 @@ export function walkArgs(opts: WalkOptions): string[] {
 
     if (opts.stallSeconds !== undefined) {
         args.push("--stall-seconds", String(opts.stallSeconds));
+    }
+
+    if (opts.stateIn) {
+        args.push("--state-in", opts.stateIn);
+    }
+
+    if (opts.stateOut) {
+        args.push("--state-out", opts.stateOut);
     }
 
     args.push(opts.root);

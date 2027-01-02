@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
+import { FileIdentityCache, fileIdentity } from "@genesiscz/utils/fs/identity-cache";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { appleCalendarEntries } from "@genesiscz/utils/meetings/calendar";
@@ -1102,6 +1103,13 @@ export interface SweepResult {
 }
 
 /**
+ * The form of each record whose project question still waits, while the record's file is the one it was read from. A
+ * sweep then asks only the inbox. Eleven questions open for weeks cost 0.3 s of CPU on every look, because each record
+ * was parsed twice (2026-12-30).
+ */
+const waitingForms = new FileIdentityCache<string>({ limit: 10_000 });
+
+/**
  * One pass of "ask each time": read back every open question and folder step, then ask about each recent meeting
  * that ended with no project after the first sweep ran (`markAssignStart`). Runs on each watcher look and as `tools meetings assign sweep`. Never throws for one
  * meeting: a failure is logged and the next look tries again.
@@ -1110,13 +1118,29 @@ export async function assignSweep(store: MeetingStore, deps: AssignDeps = defaul
     const result: SweepResult = { asked: [], advanced: [] };
 
     for (const [meetingId, step] of Object.entries(readState(store).open)) {
-        if (isDuplicate(store.read(meetingId))) {
-            setOpen(store, meetingId, undefined);
-            continue;
-        }
+        const path = store.path(meetingId);
+        // Before the read, so a write during it leaves a newer identity and the next sweep reads the record again.
+        const identity = fileIdentity(path);
+        const asked = step === "ask" ? waitingForms.get(path, identity) : undefined;
 
         try {
+            if (asked !== undefined && (await deps.inbox.read(asked))?.status === "pending") {
+                continue;
+            }
+
+            const record = store.read(meetingId);
+
+            if (isDuplicate(record)) {
+                setOpen(store, meetingId, undefined);
+                continue;
+            }
+
             const outcome = await advance(store, meetingId, step, deps);
+            const formId = record?.assign?.ask?.formId;
+
+            if (step === "ask" && outcome === "pending" && identity && formId) {
+                waitingForms.set(path, identity, formId);
+            }
 
             if (outcome !== "pending" && outcome !== "waiting") {
                 result.advanced.push({ meeting: meetingId, outcome });

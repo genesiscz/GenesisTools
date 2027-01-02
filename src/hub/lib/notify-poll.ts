@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { windowsOpenCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { type ProjectRef, projectRefFromRemote } from "@genesiscz/utils/git";
@@ -10,22 +10,40 @@ import { logger } from "@genesiscz/utils/logger";
 import { dispatchNotification, type NotificationEvent } from "@genesiscz/utils/notifications";
 import { LockTimeoutError, withFileLock } from "@genesiscz/utils/storage";
 import { atomicWriteFileSync } from "@genesiscz/utils/storage/storage";
-import { diffPr, type NotifyItem, type PrMemory, pruneMemory } from "./notify";
+import { diffPr, type NotifyItem, pruneMemory } from "./notify";
 import {
     type NotifyConfig,
     type NotifyEvent,
-    notifyDir,
     readNotifyConfig,
     repoEvents,
     repoIntervalMinutes,
     watchedRepoPaths,
 } from "./notify-config";
+import {
+    DUE_SLACK_MS,
+    NOT_DUE,
+    type NotifyState,
+    notDueYet,
+    notifyStatePath,
+    pathDue,
+    type RepoStatus,
+    readNotifyState,
+} from "./notify-due";
 import { fetchGithubRepo, fetchGitlabRepo, HostError, type RepoFetch } from "./notify-fetch";
 
 // One poll of every watched repo: fetch, compare with the last poll, post what changed, save.
 // Runs from the daemon (`tools hub notify install` registers it) or by hand (`tools hub notify poll`).
 // A poll that is not due, or that finds another poll running, returns at once: the daemon may start
 // it every minute while the configured interval is longer.
+
+export {
+    emptyNotifyState,
+    NOT_DUE,
+    type NotifyState,
+    notifyStatePath,
+    type RepoStatus,
+    readNotifyState,
+} from "./notify-due";
 
 const log = logger.child({ component: "hub/notify-poll" });
 
@@ -36,33 +54,6 @@ const MAX_BACKOFF_MINUTES = 60;
 const MAX_BANNERS = 4;
 const RECENT_EVENTS = 50;
 const REQUEST_LOG = 200;
-/** A poll started a little early (the daemon's minute tick) still counts as due. */
-const DUE_SLACK_MS = 20_000;
-
-export interface RepoStatus {
-    /** The watched checkout this repo was polled through. */
-    path?: string;
-    failures: number;
-    nextAt: string | null;
-    lastOkAt: string | null;
-    lastError: string | null;
-    lastMs: number | null;
-    viewer?: string | null;
-    /** The last poll of this repo, successful or not; its cadence counts from here. */
-    lastAttemptAt?: string;
-}
-
-export interface NotifyState {
-    lastPollAt: string | null;
-    prs: Record<string, PrMemory>;
-    repos: Record<string, RepoStatus>;
-    hosts: Record<string, { remaining: number; resetAt: string }>;
-    recent: Array<NotifyItem & { at: string; posted: boolean }>;
-    /** Host calls per poll, for the request-rate figure in `status`. */
-    requests: Array<{ at: string; count: number }>;
-    /** Watched checkout path to its project key, so a tick reads git facts only for the paths that are due. */
-    pathKeys?: Record<string, string>;
-}
 
 export interface RepoPollResult {
     key: string;
@@ -84,28 +75,6 @@ export interface PollReport {
     posted: number;
     requests: number;
     elapsedMs: number;
-}
-
-export function emptyNotifyState(): NotifyState {
-    return { lastPollAt: null, prs: {}, repos: {}, hosts: {}, recent: [], requests: [], pathKeys: {} };
-}
-
-export function notifyStatePath(dir = notifyDir()): string {
-    return join(dir, "notify-state.json");
-}
-
-export function readNotifyState(path = notifyStatePath()): NotifyState {
-    if (!existsSync(path)) {
-        return emptyNotifyState();
-    }
-
-    try {
-        const raw = SafeJSON.parse(readFileSync(path, "utf8"));
-        return typeof raw === "object" && raw !== null ? { ...emptyNotifyState(), ...raw } : emptyNotifyState();
-    } catch (err) {
-        log.warn({ err, path }, "notify state unreadable; starting from a fresh baseline");
-        return emptyNotifyState();
-    }
 }
 
 function writeNotifyState(state: NotifyState, path: string): void {
@@ -231,25 +200,9 @@ export function watchedProjects(facts: RepoFacts[]): { projects: WatchedProject[
     return { projects: [...projects.values()], skipped };
 }
 
-/** The start of `PollReport.skipped` when no watched repo's cadence has come this tick. */
-export const NOT_DUE = "not due";
-
 function factKey(fact: RepoFacts): string | null {
     const project = fact.origin ? projectRefFromRemote(fact.origin.url) : null;
     return project ? `${project.host}/${project.path}` : null;
-}
-
-/** A watched path is due when its project is unknown yet, or that project's cadence has come. */
-function pathDue(input: { config: NotifyConfig; state: NotifyState; path: string; now: Date }): boolean {
-    const key = input.state.pathKeys?.[input.path];
-    const status = key ? input.state.repos[key] : undefined;
-
-    if (!key || !status?.lastAttemptAt) {
-        return true;
-    }
-
-    const cadenceMs = repoIntervalMinutes(input.config, status.path ?? input.path) * 60_000;
-    return input.now.getTime() - Date.parse(status.lastAttemptAt) >= cadenceMs - DUE_SLACK_MS;
 }
 
 /** A repo's cadence has come: its last poll attempt (or never) is a cadence ago, less the tick slack. */
@@ -507,7 +460,7 @@ async function pollLocked({
     const factPaths = force ? paths : paths.filter((path) => pathDue({ config, state, path, now }));
 
     if (factPaths.length === 0) {
-        report.skipped = `${NOT_DUE}: no watched repo's cadence has come (${paths.length} watched)`;
+        report.skipped = notDueYet({ config, state, now });
         return finish();
     }
 

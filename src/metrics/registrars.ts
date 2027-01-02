@@ -6,9 +6,10 @@ export const METRICS_REGISTRARS: LazyRegistrar[] = [
     { names: ["query", "events"], load: async () => (await import("./commands/query")).registerQueryCommands },
     { names: ["tail"], load: async () => (await import("./commands/tail")).registerTailCommand },
     {
-        names: ["define", "list", "status", "prune"],
+        names: ["define", "list", "status"],
         load: async () => (await import("./commands/catalog")).registerCatalogCommands,
     },
+    { names: ["prune", "keep"], load: async () => (await import("./commands/keep")).registerKeepCommands },
     { names: ["checkpoint"], load: async () => (await import("./commands/checkpoint")).registerCheckpointCommand },
     { names: ["connect"], load: async () => (await import("./commands/connect")).registerConnectCommand },
     { names: ["import"], load: async () => (await import("./commands/import")).registerImportCommand },

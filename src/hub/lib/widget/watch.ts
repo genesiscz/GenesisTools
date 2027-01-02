@@ -4,6 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { decisionFiles } from "@app/question/lib/decisions/read";
 import { logDir } from "@app/question/lib/log-store";
 import { sessionMessageQueueRoot } from "@genesiscz/utils/agent-sessions/message-queue";
+import { databaseStamp } from "@genesiscz/utils/database/read-snapshot";
 import {
     createWatcher,
     DEFAULT_IGNORE_PATTERNS,
@@ -22,6 +23,7 @@ import { prepareWidgetAsset } from "../composer/assets";
 import { widgetDispatcher } from "../composer/dispatch";
 import { type OutboxDispatcher, processWidgetOutbox } from "../composer/engine";
 import { recoverWidgetOutbox } from "../composer/outbox";
+import { rememberedWidgetSources } from "./remembered-sources";
 import {
     readWarmStartRoster,
     WIDGET_ROSTER_CACHE_HEARTBEAT_MS,
@@ -35,17 +37,21 @@ import {
     widgetSessionRoots,
 } from "./roster-index";
 import { WidgetRosterReader } from "./roster-reader";
-import { realWidgetSources, widgetSnapshot } from "./snapshot";
+import { widgetSnapshot } from "./snapshot";
 import { readWidgetState, widgetRoot } from "./storage";
 
 const prof = profiler.scope("widget");
 
 /** The safety refresh: a roster read and a snapshot, for changes no file event reported. */
 const SAFETY_MS = 30_000;
+/** The safety refresh while nobody can see the widget; below the maximum age of the roster cache. */
+const AWAY_SAFETY_MS = 60_000;
 /** With an inbox source unwatched, the safety refresh is what notices its changes. */
 const DEGRADED_SAFETY_MS = 5000;
 /** Every this many safety ticks the whole catalog is refreshed, for changes outside the watched session roots. */
-const FULL_REFRESH_TICKS = 4;
+const FULL_REFRESH_TICKS = 20;
+/** Every this many safety ticks a snapshot is built with no event; a roster run that found a change builds its own. */
+const SAFETY_SNAPSHOT_TICKS = 4;
 /** Inbox sessions whose cards every snapshot carries beside the selected one's (`widgetSnapshot({ warm })`). */
 export const WARM_SESSIONS = 16;
 
@@ -81,6 +87,7 @@ export async function watchWidget({
     signal,
     emit,
     selections,
+    attention,
     dependencies = {},
 }: {
     root?: string;
@@ -92,6 +99,8 @@ export async function watchWidget({
      * once, without waiting for the `selection` action to reach `state.json` (a process and a debounce, about 0.5 s).
      */
     selections?: (listener: (key: string, decision?: { id: string; token: string }) => void) => () => void;
+    /** Whether nobody can see the widget (`{"away":true}` lines on stdin): the roster and the safety refresh slow down. */
+    attention?: (listener: (away: boolean) => void) => () => void;
     dependencies?: {
         prepare?: typeof prepareWidgetAsset;
         snapshot?: typeof widgetSnapshot;
@@ -117,13 +126,14 @@ export async function watchWidget({
             const dispatcher = dependencies.dispatcher ?? widgetDispatcher({ signal });
             const prepare = dependencies.prepare ?? prepareWidgetAsset;
             let roster: WidgetRosterReader | undefined;
+            const sources = rememberedWidgetSources();
             const readSnapshot: typeof widgetSnapshot =
                 dependencies.snapshot ??
                 ((options) =>
                     widgetSnapshot({
                         ...options,
                         sources: {
-                            ...realWidgetSources,
+                            ...sources,
                             sessions: async () => roster?.rows ?? [],
                             agents: async () => roster?.agents ?? { generatedAt: "", parents: [], orphans: [] },
                             rosterStatus: () => ({
@@ -175,7 +185,11 @@ export async function watchWidget({
                 last = SafeJSON.stringify(lastSnapshot, { strict: true });
                 await emit(lastSnapshot, last);
             };
+            /** The stores as they were when the last snapshot began to read them. */
+            let storesRead: string | undefined;
+            let storesNow: () => string | undefined = () => "";
             const refresh = async () => {
+                storesRead = storesNow();
                 const state = await readWidgetState(directory);
                 if (picked && state.selectedKey === picked) {
                     picked = undefined;
@@ -405,6 +419,7 @@ export async function watchWidget({
             let inboxDegraded = false;
             let sessionsDegraded = false;
             let safetyTicks = 0;
+            let away = false;
             let cancelSafety: (() => void) | undefined;
             const scheduleSafety = () => {
                 if (signal.aborted) {
@@ -417,13 +432,31 @@ export async function watchWidget({
                         if (sessionsDegraded || safetyTicks % FULL_REFRESH_TICKS === 0) {
                             roster?.request(["all"]);
                         }
-                        void requestRefresh();
+                        if (inboxDegraded || safetyTicks % SAFETY_SNAPSHOT_TICKS === 0) {
+                            void requestRefresh();
+                        }
                         scheduleSafety();
                     },
-                    inboxDegraded ? DEGRADED_SAFETY_MS : SAFETY_MS
+                    inboxDegraded ? DEGRADED_SAFETY_MS : away ? AWAY_SAFETY_MS : SAFETY_MS
                 );
                 cancelSafety = () => clearTimeout(timer);
             };
+            const stopAttention = attention?.((next) => {
+                if (next === away) {
+                    return;
+                }
+
+                away = next;
+                roster?.setAway(next);
+                if (cancelSafety) {
+                    cancelSafety();
+                    scheduleSafety();
+                }
+
+                if (!next) {
+                    void requestRefresh();
+                }
+            });
             try {
                 const queueDirectory = sessionMessageQueueRoot();
                 try {
@@ -470,6 +503,30 @@ export async function watchWidget({
                                 directory.startsWith(parent.endsWith(sep) ? parent : parent + sep)
                         )
                 );
+                const stores = [paths.database, ...(paths.work !== null ? [paths.work] : [])];
+                const walFiles = new Set(stores.map((path) => `${path}-wal`));
+                // A store that cannot be stamped is not "unchanged": the snapshot is built and names what it cannot read.
+                storesNow = () => {
+                    try {
+                        return stores.map(databaseStamp).join("|");
+                    } catch (error) {
+                        logger.debug({ error }, "Widget stores cannot be stamped");
+                        return undefined;
+                    }
+                };
+                // Every process that opens and closes a store makes and removes its WAL, also with nothing to write. The
+                // inbox polls of the open sessions do that about seven times a minute, and each one built a snapshot.
+                const inboxChanged = (events: { path: string }[]) => {
+                    if (events.every((event) => walFiles.has(event.path))) {
+                        const stamp = storesNow();
+
+                        if (stamp !== undefined && stamp === storesRead) {
+                            return;
+                        }
+                    }
+
+                    return requestRefresh();
+                };
                 const watchInbox = dependencies.watchInbox ?? createWatcher;
                 for (const sourceDirectory of roots) {
                     if (signal.aborted) {
@@ -478,16 +535,15 @@ export async function watchWidget({
                     try {
                         await mkdir(sourceDirectory, { recursive: true });
                         inboxSubscriptions.push(
-                            await watchInbox(sourceDirectory, requestRefresh, {
+                            await watchInbox(sourceDirectory, inboxChanged, {
                                 debounceMs: 100,
                                 // This process opens qa.db and work.db: the watch must never open and close their
                                 // lock-bearing files, so it ignores them and reads a write from the -wal file.
                                 ignorePatterns: [...DEFAULT_IGNORE_PATTERNS, ...SQLITE_LOCK_FILE_IGNORE_GLOBS],
                                 filter: (event) =>
                                     event.path === paths.config ||
-                                    event.path === `${paths.database}-wal` ||
+                                    walFiles.has(event.path) ||
                                     event.path === paths.decisions ||
-                                    (paths.work !== null && event.path === `${paths.work}-wal`) ||
                                     (dirname(event.path) === paths.answerLog && event.path.endsWith(".jsonl")),
                             })
                         );
@@ -523,6 +579,7 @@ export async function watchWidget({
                 });
             } finally {
                 stopSelections?.();
+                stopAttention?.();
                 cancelSafety?.();
                 roster?.stop();
                 await subscription.unsubscribe();

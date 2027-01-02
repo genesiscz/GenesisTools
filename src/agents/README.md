@@ -435,18 +435,21 @@ every session to another checkout is one repoint of the symlink (`install --targ
 | Event | Script | Wired while |
 |---|---|---|
 | PreToolUse (Bash) | `hook-pre.ts`: the guard, then the diff capture, in one process | always |
-| PostToolUse (Bash, Edit, MultiEdit, Write) | `hook-diff-post.ts`: the diff and the change log | always |
+| PostToolUse (Bash, Edit, MultiEdit, Write) | `hook-diff-post.ts`: the diff, the change log and [the pull request opener](#the-pull-request-opener) | always |
 | PostToolUseFailure (Bash) | `hook-diff-post.ts` | always |
 | SessionEnd | `hook-session-end.ts`: sweep this session's captures | always |
-| Stop | `hook-stop.ts`: decisions, question nudge, chat answers, unpushed | one of those is on (unpushed is on by default) |
-| UserPromptSubmit | `hook-prompt.ts`: hand answered decisions to the next prompt | `decisions.stopHook`, `harvest` or `injectAnswers` |
+| Stop | `hook-stop.ts`: decisions, question nudge, chat answers, unpushed, [worktree clean-up](#the-worktree-clean-up-note) | one of those is on (unpushed is on by default) |
+| UserPromptSubmit | `hook-prompt.ts`: hand answered decisions to the next prompt, and [the standing orders](#standing-orders) | `decisions.stopHook`, `harvest` or `injectAnswers`, or `orders.deliver` or `orders.detect` |
+| SessionStart | `hook-session-start.ts`: [the standing orders](#standing-orders) in force | `orders.deliver` is on (off by default) |
 | Question events | `hook-question.ts` | `questions.claude` or `questions.grok` is on |
+| SubagentStart | `hook-subagent-start.ts`: [the subagent edit nudge](#the-subagent-edit-nudge) and [the standing orders](#standing-orders) | `replaceNudge.harnesses.claude.subagentStart` or `orders.deliver` is on (both off by default) |
 
 A failed Bash call gets no PostToolUse, so its edits were never shown: 98 failed calls in a day, 48 of them editing
 files (2026-10-14). That is why PostToolUseFailure has its own entry.
 
 The Bash entries are written whatever the config says; `guard.enabled` and `diff.enabled` switch the work off inside
-them. `doctor` lists what is wired. Every entry has a 15 s timeout (10 s for `hook-question.ts`).
+them. `doctor` lists what is wired. Every entry has a 15 s timeout (10 s for `hook-question.ts`, 5 s for
+`hook-subagent-start.ts`).
 
 ### Harnesses
 
@@ -965,10 +968,89 @@ more than `unpushed.maxCommits` (3) commits are unpushed, or when the oldest unp
 `unpushed.remindEveryMinutes` (30), across every session on the machine. It never pushes. It is **on** by default
 (`unpushed.enabled`), so `install` wires the Stop entry even with every decision check off.
 
+### The worktree clean-up note
+
+At Stop, the hook names the linked worktrees of this session that git calls finished, and sends the agent back once to
+remove the ones it will not use again. It is **off** by default, because it costs an extra turn.
+
+```bash
+tools agents hooks config set worktreeCleanup.enabled on --write
+tools agents hooks install --write      # wires Stop when nothing else did
+```
+
+A worktree is named when it is clean and its commits are on a remote branch or in the main checkout (as themselves, or
+picked onto it: `git cherry`). It must belong to the session: its path has the session id in it, or the session's
+calls worked in it (the lock records of the genesis-tools plugin say which worktrees a session holds). Each worktree is
+named once per commit. So one that waits for a review stays, and it is named again after the review fixes are pushed.
+The note removes nothing, and it asks for no review and no push.
+
+### The pull request opener
+
+When an agent's shell call creates a pull or merge request (`gh pr create`, `glab mr create`), the hook opens its URL
+with `open -g`: in the background, once per URL and session. Only a create command that runs counts, not the same words
+in an argument or a heredoc. It is **off** by default, and it works on macOS only.
+
+```bash
+tools agents hooks config set openPrs.enabled on --write
+tools agents hooks config set openPrs.app "Brave Browser" --write   # empty: the default browser
+```
+
 ### The agents-talk hint
 
 `agentsTalk.hint` (on) lets the genesis-tools plugin's SessionStart hook remind the session about the `agents-talk`
 skill. The plugin hook reads the key itself, so these hooks wire nothing for it.
+
+### The subagent edit nudge
+
+A subagent whose brief does not name `genesis_replace` mostly never uses it: in one large build, 57 of 78 agents that
+were told used it, and 5 of 86 that were not. With this on, Claude Code adds one line to each new subagent's context,
+starting with `[genesis_replace]`, that names `mcp__genesis-tools__genesis_replace`. It is **off** by default.
+
+```bash
+tools agents hooks config set replaceNudge.harnesses.claude.subagentStart on --write
+tools agents hooks install --write      # wires SubagentStart; with the setting off, install removes it again
+```
+
+Only a harness whose driver has a `subagentStart` fact can have it, today Claude Code: `set` answers "not supported"
+for another one. The hook says nothing for a subagent
+that cannot edit (`Explore`, `Plan`, `claude-code-guide`, `statusline-setup`, and a custom agent in
+`~/.claude/agents/` or `<cwd>/.claude/agents/` whose `tools:` list has no `genesis_replace`), and
+when the session has no `genesis-tools` MCP server (absent, disabled for the project, or a config that cannot be
+read). It never fails a subagent's start; errors go to the hooks' diagnostic log.
+
+To measure it, run the `edit-habits.ts` script of the `session-analyzer` skill on a session
+(`bun scripts/edit-habits.ts <session-id> [--since <time>] [--until <time>]`, from the skill folder). It splits the
+agents into told by the brief, nudged by the hook only, and neither, and prints for each how many used the tool and
+what share of their changed files went through it. Compare a session from before the setting went on with one after.
+
+### Standing orders
+
+An order that the user gives in passing ("no eve without my yes") is lost in a compaction, and a subagent never sees
+it. `tools claude orders` keeps such orders, and these hooks deliver them. Both switches are **off** by default.
+
+```bash
+tools agents hooks config set orders.deliver on --write   # give sessions and subagents the orders in force
+tools agents hooks config set orders.detect on --write    # tell the agent about a sentence that may be an order
+tools agents hooks install --write
+```
+
+- **Pulled, never pushed.** No hook sends a message to a running agent. A session gets every order in force when it
+  starts, resumes or was compacted, and a new one once at its next prompt. A subagent gets them when it starts (only
+  where the harness has a `subagentStart` fact, today Claude Code). The session an order came from is not told again.
+  A session that holds an order also hears at its next prompt that its end changed, or that it is no longer in force.
+- **The user's own words are the proof.** An agent's `add --quote` is looked up in the messages the user wrote in that
+  session (`src/utils/agents/orders/words.ts`), never in a tool result or a peer's message. Without a quote it is a
+  proposal, which reaches nobody. An order for a project or for every session also needs words that name other agents.
+  Words without a readable time prove nothing.
+- **Old words change nothing.** To renew an order, or to give one again after it ended or ran out, the words must be
+  newer than that. Without such words an order in force stays as it is, and the new end waits beside it as a proposal.
+  A yes counts only when it is newer than the current terms of the proposal, and before the proposal runs out.
+- **Every order ends**, after 7 days when no end is given and after 90 at the latest.
+- `orders.detect` finds sentences such as "from now on", "never …" and "tell all agents" (1.4% of 2,861 prompts,
+  2026-12-31). It stores nothing: the agent judges the sentence, and most are about the task at hand.
+
+Orders live in `~/.genesis-tools/agents/orders.json`; one that ended stays there for 60 days. Each delivery and hint is
+a line with `phase: "orders"` in the hooks log. Codex sessions run no such hook, so they do not get orders.
 
 ### Area rules
 
@@ -1454,6 +1536,10 @@ the config in effect. `doctor` reports a value that does not parse, and the defa
 | `questions`, `questions.<harness>` | off | See [Structural questions](#structural-questions-questions). |
 | `questions.notify` | `true` | Banner for a new open question. |
 | `agentsTalk.hint` | `true` | The agents-talk SessionStart reminder. |
+| `replaceNudge.harnesses.claude.subagentStart` | `false` | See [The subagent edit nudge](#the-subagent-edit-nudge). |
+| `worktreeCleanup.enabled` | `false` | See [The worktree clean-up note](#the-worktree-clean-up-note). |
+| `openPrs.enabled` / `.app` | `false` / empty | See [The pull request opener](#the-pull-request-opener). |
+| `orders.deliver` / `.detect` | `false` / `false` | See [Standing orders](#standing-orders). |
 | `areaRules.write` / `.agents` | `full` / `same` | See [Area rules](#area-rules). |
 | `areaRules.harnesses.<harness>.<field>` | none | Per-harness area-rules levels. |
 | `mods.*` | see above | See [The Claude Code mods](#the-claude-code-mods). |

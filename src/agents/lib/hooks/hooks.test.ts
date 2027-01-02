@@ -89,6 +89,8 @@ import {
     withModsWatch,
 } from "./mods";
 import { nativeDiffState } from "./native-diff";
+import { createdRequestUrls, openArgs, openCreatedRequests } from "./open-prs";
+import { allOrders, hintText, promptOrders, type SeenOrders } from "./orders";
 import { resolveOutcome } from "./outcome";
 import { callDir, hookDataRoot, safeSegment, sessionDir, unpushedRoot } from "./paths";
 import {
@@ -102,6 +104,13 @@ import {
     parseHookPayload,
 } from "./payload";
 import { rmRequestNotice } from "./rm-requests";
+import {
+    decideReplaceNudge,
+    REPLACE_NUDGE_HOOK_SECTION,
+    REPLACE_NUDGE_TEXT,
+    type ReplaceNudgeFacts,
+    toolsOfDefinition,
+} from "./sections/replace-nudge";
 import { applySetting, describeSetting, SETTABLE_KEYS, setHooksConfig } from "./set-config";
 import {
     bumpContextCounts,
@@ -112,6 +121,7 @@ import {
     readHookState,
 } from "./state";
 import { reminderLine, unpushedReminders, unpushedState } from "./unpushed";
+import { cleanupNote, doneWorktrees } from "./worktree-cleanup";
 import { writeJsonFile } from "./write-json";
 
 describe("DEFAULT_HOOKS_CONFIG", () => {
@@ -684,9 +694,15 @@ describe("the hook sections", () => {
             "questions per harness",
             "agentsTalk.hint",
             "areaRules",
+            "replaceNudge.harnesses.claude.subagentStart",
+            "replaceNudge.harnesses.codex.subagentStart",
+            "replaceNudge.harnesses.grok.subagentStart",
             "decisions.stopHook",
             "decisions.questionNudge",
             "decisions.chatAnswers",
+            "worktreeCleanup.enabled",
+            "openPrs",
+            "orders",
             "Stop hook",
             "shadow",
             "log",
@@ -2326,6 +2342,9 @@ describe("hook state across processes", () => {
                 nudge: { blocks: 2, lastTurn: 77 },
                 chat: { checkedAt: 1000, offsets: { "0123456789abcdef": 512 }, sentBack: ["d_3_sess-old"] },
             },
+            worktreeCleanup: { told: {} },
+            openPrs: { opened: [] },
+            orders: { told: [], ends: {} },
         };
 
         await env.testing.withOverrides({ GENESIS_TOOLS_HOME: home }, async () => {
@@ -3270,6 +3289,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             rendersAnsiDiffs: true,
             turnIsPromptId: true,
             runsClaudeSettingsHooks: true,
+            subagentStart: { readOnlyTypes: expect.arrayContaining(["Explore", "Plan"]) },
             agentsTalkHint: expect.any(Function),
             promisesFileTracking: true,
             compactBoundaryRows: true,
@@ -3293,6 +3313,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             rendersAnsiDiffs: false,
             turnIsPromptId: false,
             runsClaudeSettingsHooks: true,
+            subagentStart: null,
             agentsTalkHint: expect.any(Function),
             promisesFileTracking: false,
             compactBoundaryRows: false,
@@ -3316,6 +3337,7 @@ describe("HARNESS_HOOK_FACTS", () => {
             rendersAnsiDiffs: true,
             turnIsPromptId: false,
             runsClaudeSettingsHooks: false,
+            subagentStart: null,
             agentsTalkHint: expect.any(Function),
             promisesFileTracking: false,
             compactBoundaryRows: false,
@@ -3560,4 +3582,522 @@ describe("the genesis_replace MCP tool reaches the diff hooks as a fable-replace
 
         expect(payload?.command).toBe("'fable-replace' '--cwd' '/work/repo' 'src/a.ts' 'src/b.ts'");
     });
+});
+
+describe("the subagent edit nudge", () => {
+    const OFF = { subagentStart: false };
+    const ON = { harnesses: { claude: { subagentStart: true }, codex: OFF, grok: OFF } };
+    const speaking: ReplaceNudgeFacts = {
+        caller: "claude",
+        settings: ON,
+        agentType: "general-purpose",
+        agentTools: null,
+        server: "configured",
+    };
+
+    it("is off by default, turns on per harness, and drops a broken value", () => {
+        const key = "replaceNudge.harnesses.claude.subagentStart";
+
+        expect(DEFAULT_HOOKS_CONFIG.replaceNudge.harnesses.claude.subagentStart).toBe(false);
+        expect(applySetting(DEFAULT_HOOKS_CONFIG, key, "on").replaceNudge).toEqual(ON);
+        expect(() => applySetting(DEFAULT_HOOKS_CONFIG, "replaceNudge.harnesses.codex.subagentStart", "on")).toThrow(
+            "not supported"
+        );
+
+        const problems: string[] = [];
+        const merged = REPLACE_NUDGE_HOOK_SECTION.merge(
+            { harnesses: { claude: { subagentStart: "yes" }, grok: { subagentStart: true } } },
+            problems
+        );
+
+        expect(merged.harnesses.claude.subagentStart).toBe(false);
+        expect(problems).toHaveLength(2);
+    });
+
+    it("a switch that is stored as anything but true or false is named, in each section", () => {
+        const problems: string[] = [];
+
+        HOOK_CONFIG_SECTIONS.orders.merge({ deliver: "on", detect: 1 }, problems);
+        HOOK_CONFIG_SECTIONS.worktreeCleanup.merge({ enabled: "true" }, problems);
+        HOOK_CONFIG_SECTIONS.openPrs.merge({ enabled: "true" }, problems);
+
+        expect(problems.map((problem) => problem.split(" ")[0])).toEqual([
+            "orders.deliver",
+            "orders.detect",
+            "worktreeCleanup.enabled",
+            "openPrs.enabled",
+        ]);
+    });
+
+    it("wires SubagentStart only while on", () => {
+        const events = (config: typeof DEFAULT_HOOKS_CONFIG) =>
+            entriesFor("/dist", wantedEntryKinds(config, {})).map((item) => item.event);
+
+        expect(events(DEFAULT_HOOKS_CONFIG)).not.toContain("SubagentStart");
+        expect(events({ ...DEFAULT_HOOKS_CONFIG, replaceNudge: ON })).toContain("SubagentStart");
+    });
+
+    it("speaks with one marked line that names the tool and asks for no checks", () => {
+        const verdict = decideReplaceNudge(speaking);
+
+        expect(verdict).toEqual({ speak: true, text: REPLACE_NUDGE_TEXT });
+        expect(REPLACE_NUDGE_TEXT.startsWith("[genesis_replace] ")).toBe(true);
+        expect(REPLACE_NUDGE_TEXT).toContain("mcp__genesis-tools__genesis_replace");
+        expect(REPLACE_NUDGE_TEXT).not.toMatch(/\n|check|test/i);
+    });
+
+    it.each<[string, Partial<ReplaceNudgeFacts>]>([
+        ["another harness", { caller: "grok" }],
+        ["the setting off", { settings: DEFAULT_HOOKS_CONFIG.replaceNudge }],
+        ["a read-only built-in type", { agentType: "Explore" }],
+        ["a tool list without the tool", { agentTools: ["Read", "Edit", "Bash"] }],
+        ["the tool of another server", { agentTools: ["Read", "mcp__other__genesis_replace"] }],
+        ["no server", { server: "absent" }],
+        ["an unreadable MCP config", { server: "unreadable" }],
+    ])("stays silent for %s", (_name, facts) => {
+        expect(decideReplaceNudge({ ...speaking, ...facts }).speak).toBe(false);
+    });
+
+    it("reads a tool list inline or as a block, and none when the definition names none", () => {
+        expect(toolsOfDefinition("---\nname: a\ntools: Read, Edit\n---\nbody")).toEqual(["Read", "Edit"]);
+        expect(toolsOfDefinition('---\ntools:\n  - Read\n  - "Grep"\nmodel: sonnet\n---')).toEqual(["Read", "Grep"]);
+        expect(toolsOfDefinition("---\nname: a\n---\ntools: Read")).toBeNull();
+    });
+
+    it("the hook script reads the config and the MCP registration, and prints the line only then", async () => {
+        const home = mkdtempSync(join(tmpdir(), "gt-nudge-"));
+        const claude = join(home, "claude");
+        const project = join(home, "shop");
+
+        mkdirSync(join(home, ".genesis-tools", "agents"), { recursive: true });
+        mkdirSync(claude, { recursive: true });
+        mkdirSync(join(project, ".claude", "agents"), { recursive: true });
+        writeFileSync(
+            join(home, ".genesis-tools", "agents", "hooks.json"),
+            SafeJSON.stringify({ shadow: false, replaceNudge: ON })
+        );
+        writeFileSync(join(project, ".claude", "agents", "reader.md"), "---\ntools: Read, Grep\n---\n");
+
+        const run = async (registration: unknown, agentType: string): Promise<string> => {
+            writeFileSync(join(claude, ".claude.json"), SafeJSON.stringify(registration));
+            const proc = Bun.spawn(["bun", join(import.meta.dir, "..", "..", "bin", "hook-subagent-start.ts")], {
+                env: { ...process.env, GENESIS_TOOLS_HOME: home, CLAUDE_CONFIG_DIR: claude, AGENTS_HOOKS_DISABLE: "" },
+                stdin: new Blob([
+                    SafeJSON.stringify({
+                        hook_event_name: "SubagentStart",
+                        session_id: "s1",
+                        agent_id: "a1",
+                        agent_type: agentType,
+                        cwd: project,
+                    }),
+                ]),
+                stdout: "pipe",
+            });
+
+            const printed = await new Response(proc.stdout).text();
+            expect(await proc.exited).toBe(0);
+            return printed;
+        };
+        const registered = { mcpServers: { "genesis-tools": { command: "tools" } } };
+
+        expect(SafeJSON.parse(await run(registered, "general-purpose"))).toEqual({
+            hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: REPLACE_NUDGE_TEXT },
+        });
+        expect(await run(registered, "reader")).toBe("");
+
+        // A definition that cannot be read costs the nudge, never the orders.
+        const hooksJson = join(home, ".genesis-tools", "agents", "hooks.json");
+        const order = {
+            id: "o_1",
+            text: "Use staging.",
+            scope: { kind: "everywhere" },
+            state: "active",
+            createdAt: new Date().toISOString(),
+            until: new Date(Date.now() + 86_400_000).toISOString(),
+        };
+
+        mkdirSync(join(project, ".claude", "agents", "broken.md"));
+        writeFileSync(
+            join(home, ".genesis-tools", "agents", "orders.json"),
+            SafeJSON.stringify({ version: 1, orders: [order] })
+        );
+        writeFileSync(hooksJson, SafeJSON.stringify({ shadow: false, replaceNudge: ON, orders: { deliver: true } }));
+        expect(await run(registered, "broken")).toContain(order.text);
+        writeFileSync(hooksJson, SafeJSON.stringify({ shadow: false, replaceNudge: ON }));
+        expect(
+            await run(
+                { ...registered, projects: { [home]: { disabledMcpServers: ["genesis-tools"] } } },
+                "general-purpose"
+            )
+        ).toBe("");
+        expect(await run({ mcpServers: {} }, "general-purpose")).toBe("");
+    });
+});
+
+describe("the pull request opener", () => {
+    const url = "https://github.com/acme/shop/pull/12";
+    const call = { command: "gh pr create --fill", toolResponse: { stdout: `${url}\n` }, sessionId: "s1" };
+
+    it("is off by default and wires the PostToolUse entry while on", () => {
+        const on = applySetting(DEFAULT_HOOKS_CONFIG, "openPrs.enabled", "on");
+
+        expect(DEFAULT_HOOKS_CONFIG.openPrs).toEqual({ enabled: false, app: "" });
+        expect(applySetting(on, "openPrs.app", "Brave Browser").openPrs).toEqual({
+            enabled: true,
+            app: "Brave Browser",
+        });
+        expect(HOOK_CONFIG_SECTIONS.openPrs.entries(on.openPrs, {})).toEqual(["diff-post"]);
+        expect(HOOK_CONFIG_SECTIONS.openPrs.entries(DEFAULT_HOOKS_CONFIG.openPrs, {})).toEqual([]);
+    });
+
+    it.each([
+        ["gh pr create --fill", `Creating pull request\n${url}\n`, [url]],
+        [
+            "git push && glab mr create -y",
+            "https://git.acme.test/a/b/-/merge_requests/7",
+            ["https://git.acme.test/a/b/-/merge_requests/7"],
+        ],
+        ["gh pr create", `a pull request for branch "x" already exists:\n${url}`, []],
+        ["gh pr view 12", url, []],
+        ["gh pr create --help", "see https://cli.github.com/manual", []],
+        ["gh pr create", `${url}/files`, []],
+        [`echo gh pr create ${url}`, url, []],
+        ['rg "gh pr create" docs', url, []],
+        ["cat <<'EOF'\ngh pr create\nEOF", url, []],
+        ["ls # then gh pr create", url, []],
+        ["(cd shop && GH_PAGER= gh pr create)", url, [url]],
+        ['url=$(gh pr create --fill); echo "$url"', url, [url]],
+        [
+            "gh pr create -H a; gh pr create -H b",
+            `a pull request for branch "a" already exists:\n${url}\nhttps://github.com/acme/shop/pull/13\n`,
+            ["https://github.com/acme/shop/pull/13"],
+        ],
+    ])("%s creates what its output names", (command, output, urls) => {
+        expect(createdRequestUrls(command, output)).toEqual(urls);
+    });
+
+    it("opens a new request once, without focus, and nothing while off or on another system", async () => {
+        const opened = new Set<string>();
+        const ran: string[][] = [];
+        const deps = {
+            platform: "darwin" as NodeJS.Platform,
+            claim: async (_session: string, urls: string[]) => {
+                const fresh = urls.filter((one) => !opened.has(one));
+                for (const one of fresh) {
+                    opened.add(one);
+                }
+
+                return fresh;
+            },
+            run: (args: string[]) => {
+                ran.push(args);
+            },
+        };
+
+        expect(await openCreatedRequests(call, { enabled: false, app: "" }, deps)).toEqual([]);
+        expect(await openCreatedRequests(call, { enabled: true, app: "" }, { ...deps, platform: "linux" })).toEqual([]);
+        expect(await openCreatedRequests(call, { enabled: true, app: "Brave Browser" }, deps)).toEqual([url]);
+        expect(await openCreatedRequests(call, { enabled: true, app: "Brave Browser" }, deps)).toEqual([]);
+        expect(ran).toEqual([["open", "-g", "-a", "Brave Browser", url]]);
+        expect(openArgs(url, "")).toEqual(["open", "-g", url]);
+    });
+});
+
+describe("the worktree clean-up note", () => {
+    const git = (cwd: string, ...args: string[]): string => {
+        const run = Bun.spawnSync(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+            env: process.env,
+        });
+        expect({ args, code: run.exitCode, stderr: run.exitCode === 0 ? "" : run.stderr.toString() }).toEqual({
+            args,
+            code: 0,
+            stderr: "",
+        });
+        return run.stdout.toString().trim();
+    };
+    const commit = (cwd: string, name: string): void => {
+        writeFileSync(join(cwd, name), name);
+        git(cwd, "add", name);
+        git(cwd, "commit", "-qm", name);
+    };
+
+    it("is off by default and wires the Stop entry while on", () => {
+        const on = applySetting(DEFAULT_HOOKS_CONFIG, "worktreeCleanup.enabled", "on");
+
+        expect(DEFAULT_HOOKS_CONFIG.worktreeCleanup).toEqual({ enabled: false });
+        expect(HOOK_CONFIG_SECTIONS.worktreeCleanup.entries(on.worktreeCleanup, {})).toEqual(["stop"]);
+        expect(HOOK_CONFIG_SECTIONS.worktreeCleanup.entries(DEFAULT_HOOKS_CONFIG.worktreeCleanup, {})).toEqual([]);
+    });
+
+    it("names a worktree that is clean and landed, and not a dirty, unlanded, told or foreign one", () => {
+        const home = realpathSync(mkdtempSync(join(tmpdir(), "gt-cleanup-")));
+        const main = join(home, "shop");
+        const scratch = join(home, "sess-1");
+        const wt = (name: string): string => join(scratch, name);
+
+        mkdirSync(main);
+        git(main, "init", "-qb", "main");
+        commit(main, "a");
+        for (const name of ["picked", "ahead", "dirty", "pushed"]) {
+            git(main, "worktree", "add", "-qb", name, wt(name));
+        }
+        git(main, "worktree", "add", "-qb", "foreign", join(home, "foreign"));
+
+        commit(wt("picked"), "b");
+        git(main, "cherry-pick", "picked");
+        commit(wt("ahead"), "c");
+        writeFileSync(join(wt("dirty"), "new"), "x");
+        commit(wt("pushed"), "d");
+        git(main, "update-ref", "refs/remotes/origin/pushed", "pushed");
+
+        const recorded = [...["picked", "ahead", "dirty", "pushed"].map(wt), join(home, "foreign"), main];
+        const done = doneWorktrees({ sessionId: "sess-1", recorded, workedIn: [main], told: {} });
+
+        expect(done.map(({ branch, landedOn }) => [branch, landedOn])).toEqual([
+            ["picked", "main of shop"],
+            ["pushed", "origin/pushed"],
+        ]);
+
+        // Told at this commit: silent, until a new commit lands.
+        const told = Object.fromEntries(done.map(({ root, head }) => [root, head]));
+        expect(doneWorktrees({ sessionId: "sess-1", recorded, workedIn: [], told })).toEqual([]);
+        commit(wt("pushed"), "e");
+        expect(doneWorktrees({ sessionId: "sess-1", recorded, workedIn: [], told })).toEqual([]);
+        git(main, "update-ref", "refs/remotes/origin/pushed", "pushed");
+        expect(doneWorktrees({ sessionId: "sess-1", recorded, workedIn: [], told }).map((one) => one.branch)).toEqual([
+            "pushed",
+        ]);
+
+        // A worktree outside the session's folder counts once its calls worked in it.
+        const foreign = join(home, "foreign");
+        expect(
+            doneWorktrees({ sessionId: "sess-1", recorded: [foreign], workedIn: [foreign], told: {} }).map(
+                (one) => one.branch
+            )
+        ).toEqual(["foreign"]);
+    }, 30_000);
+
+    it("a git that gives no answer never reads as landed or clean", () => {
+        const root = realpathSync(mkdtempSync(join(tmpdir(), "gt-cleanup-")));
+        const silent = {
+            head: () => ({ branch: "x", oid: "1" }),
+            clean: () => true,
+            remoteWith: () => null,
+            landedIn: () => false,
+        };
+        const base = { sessionId: "s", recorded: [root], workedIn: [root], told: {}, mainOf: () => "/main" };
+
+        expect(doneWorktrees({ ...base, git: silent })).toEqual([]);
+        expect(
+            doneWorktrees({ ...base, git: { ...silent, remoteWith: () => "origin/x", clean: () => false } })
+        ).toEqual([]);
+        expect(doneWorktrees({ ...base, git: { ...silent, remoteWith: () => "origin/x" } })).toHaveLength(1);
+        // The real one, on a folder that is no repository.
+        expect(doneWorktrees(base)).toEqual([]);
+    });
+
+    it("the note gives the command, leaves the choice to the agent and asks for no review", () => {
+        const note = cleanupNote([{ root: "/tmp/w x", branch: "feat/a", head: "1", landedOn: "origin/feat/a" }], {
+            release: "/gt/worktree-lock.ts",
+            sessionId: "s1",
+        });
+
+        expect(note).toStartWith("[worktree-cleanup] ");
+        expect(note).toContain("'bun' '/gt/worktree-lock.ts' 'release' '/tmp/w x' '--session' 's1'");
+        expect(note).toContain("keeps its worktree until the review fixes are in");
+        expect(note).toContain("asks for no review");
+    });
+
+    it("the Stop hook sends the agent back once per commit, and never twice in one turn", async () => {
+        const home = realpathSync(mkdtempSync(join(tmpdir(), "gt-cleanup-")));
+        const main = join(home, "shop");
+        const root = join(home, "sess-2", "w");
+        const records = join(home, ".genesis-tools", "claude-code", "worktree-locks", "sess-2.json.d");
+
+        mkdirSync(main);
+        git(main, "init", "-qb", "main");
+        commit(main, "a");
+        git(main, "worktree", "add", "-qb", "w", root);
+        mkdirSync(records, { recursive: true });
+        writeFileSync(join(records, "1.json"), SafeJSON.stringify({ locks: [{ root }] }));
+        mkdirSync(join(home, ".genesis-tools", "agents"), { recursive: true });
+        writeFileSync(
+            join(home, ".genesis-tools", "agents", "hooks.json"),
+            SafeJSON.stringify({
+                shadow: false,
+                worktreeCleanup: { enabled: true },
+                unpushed: { enabled: false },
+                decisions: { stopHook: "off", questionNudge: "off", chatAnswers: "off" },
+            })
+        );
+
+        const stop = async (active: boolean): Promise<string> => {
+            const proc = Bun.spawn(["bun", join(import.meta.dir, "..", "..", "bin", "hook-stop.ts")], {
+                env: { ...process.env, GENESIS_TOOLS_HOME: home, AGENTS_HOOKS_DISABLE: "" },
+                stdin: new Blob([
+                    SafeJSON.stringify({
+                        hook_event_name: "Stop",
+                        session_id: "sess-2",
+                        cwd: main,
+                        stop_hook_active: active,
+                    }),
+                ]),
+                stdout: "pipe",
+            });
+            const printed = await new Response(proc.stdout).text();
+            expect(await proc.exited).toBe(0);
+            return printed;
+        };
+
+        const hooksJson = join(home, ".genesis-tools", "agents", "hooks.json");
+        const live = readFileSync(hooksJson, "utf8");
+
+        expect(await stop(true)).toBe("");
+        // A shadowed turn end sends nothing, so the note is still owed afterwards.
+        writeFileSync(hooksJson, live.replace('"shadow":false', '"shadow":true'));
+        expect(await stop(false)).toBe("");
+        writeFileSync(hooksJson, live);
+        expect(SafeJSON.parse(await stop(false))).toMatchObject({
+            decision: "block",
+            reason: expect.stringContaining(root),
+        });
+        expect(await stop(false)).toBe("");
+    }, 30_000);
+});
+
+describe("the standing orders in the hooks", () => {
+    const now = new Date("2030-01-10T12:00:00Z");
+    const order = {
+        id: "o_1",
+        text: "Use the staging database only.",
+        scope: { kind: "everywhere" as const },
+        state: "active" as const,
+        createdAt: "2030-01-09T12:00:00Z",
+        until: "2030-01-12T12:00:00Z",
+        words: { quote: "all agents use staging only", sessionId: "origin" },
+    };
+    const nothing: SeenOrders = { told: [], ends: {} };
+    const held: SeenOrders = { told: ["o_1"], ends: { o_1: order.until } };
+    const reader = { sessionId: "s1", cwd: "/", now, orders: [order], seen: nothing, prompt: "go on" };
+
+    it("are off by default; deliver wires three entries, detect the prompt alone", () => {
+        const section = HOOK_CONFIG_SECTIONS.orders;
+
+        expect(DEFAULT_HOOKS_CONFIG.orders).toEqual({ deliver: false, detect: false });
+        expect(section.entries({ deliver: false, detect: false }, {})).toEqual([]);
+        expect(section.entries({ deliver: false, detect: true }, {})).toEqual(["prompt"]);
+        expect(
+            entriesFor("/dist", new Set(section.entries({ deliver: true, detect: false }, {}))).map((one) => one.event)
+        ).toEqual(["UserPromptSubmit", "SubagentStart", "SessionStart"]);
+        expect(applySetting(DEFAULT_HOOKS_CONFIG, "orders.detect", "on").orders).toEqual({
+            deliver: false,
+            detect: true,
+        });
+        expect(() => applySetting(DEFAULT_HOOKS_CONFIG, "orders.shout", "on")).toThrow("Settable");
+    });
+
+    it("a prompt brings an order once, and never to the session it came from", () => {
+        const config = { deliver: true, detect: false };
+        const first = promptOrders(config, reader);
+
+        expect(first.text).toContain("Use the staging database only.");
+        expect(first.seen).toEqual(held);
+        expect(promptOrders(config, { ...reader, seen: held })).toEqual({ text: null, seen: null });
+        expect(promptOrders(config, { ...reader, sessionId: "origin" })).toEqual({ text: null, seen: held });
+        expect(promptOrders({ deliver: false, detect: false }, reader)).toEqual({ text: null, seen: null });
+    });
+
+    it("a session hears a changed end of an order that it holds, and that an order is over", () => {
+        const config = { deliver: true, detect: false };
+        const renewed = { ...order, until: "2030-01-20T12:00:00Z" };
+        const changed = promptOrders(config, { ...reader, orders: [renewed], seen: held });
+
+        expect(changed.text).toContain("changed the end of these orders");
+        expect(changed.seen).toEqual({ told: ["o_1"], ends: { o_1: renewed.until } });
+
+        for (const orders of [[{ ...order, state: "ended" as const }], []]) {
+            const over = promptOrders(config, { ...reader, orders, seen: held });
+
+            expect(over.text).toContain("no longer in force");
+            expect(over.seen).toEqual(nothing);
+        }
+
+        // An order of another project is still held while the session works elsewhere.
+        const elsewhere = { ...order, scope: { kind: "project" as const, root: "/code/shop" } };
+
+        expect(promptOrders(config, { ...reader, orders: [elsewhere], seen: held })).toEqual({
+            text: null,
+            seen: null,
+        });
+        expect(allOrders({ ...reader, orders: [], seen: held }).text).toContain("no longer in force");
+    });
+
+    it("the hint quotes the sentence, leaves the judgement to the agent and forbids a broadcast", () => {
+        const { text } = promptOrders(
+            { deliver: false, detect: true },
+            { ...reader, prompt: "fix the header. from now on use the shared client for all calls" }
+        );
+
+        expect(text).toContain('- "from now on use the shared client for all calls"');
+        expect(text).toContain("Then do nothing with this note");
+        expect(text).toContain("Do not message other agents about it");
+        expect(hintText([])).toBeNull();
+    });
+
+    it("the start, prompt and subagent scripts each print one JSON object with the orders", async () => {
+        const home = realpathSync(mkdtempSync(join(tmpdir(), "gt-orders-")));
+        const agents = join(home, ".genesis-tools", "agents");
+        const live = { ...order, until: new Date(Date.now() + 86_400_000).toISOString() };
+
+        mkdirSync(agents, { recursive: true });
+        writeFileSync(join(agents, "orders.json"), SafeJSON.stringify({ version: 1, orders: [live] }));
+        writeFileSync(
+            join(agents, "hooks.json"),
+            SafeJSON.stringify({ shadow: false, orders: { deliver: true, detect: true } })
+        );
+
+        const run = async (script: string, payload: Record<string, unknown>): Promise<string> => {
+            const proc = Bun.spawn(["bun", join(import.meta.dir, "..", "..", "bin", script)], {
+                env: { ...process.env, GENESIS_TOOLS_HOME: home, AGENTS_HOOKS_DISABLE: "" },
+                stdin: new Blob([SafeJSON.stringify({ session_id: "s9", cwd: home, ...payload })]),
+                stdout: "pipe",
+            });
+            const printed = await new Response(proc.stdout).text();
+            expect(await proc.exited).toBe(0);
+            return printed;
+        };
+        const context = (printed: string): string =>
+            SafeJSON.parse(printed, { strict: true }).hookSpecificOutput.additionalContext;
+        const prompt = { hook_event_name: "UserPromptSubmit", prompt: "go on" };
+
+        expect(context(await run("hook-prompt.ts", prompt))).toContain(order.text);
+        // Told once, so the next prompt is silent, and a compaction brings it back.
+        expect(await run("hook-prompt.ts", prompt)).toBe("");
+        expect(
+            context(await run("hook-session-start.ts", { hook_event_name: "SessionStart", source: "compact" }))
+        ).toContain("The user's orders in force");
+        expect(
+            context(
+                await run("hook-subagent-start.ts", {
+                    hook_event_name: "SubagentStart",
+                    agent_id: "a1",
+                    agent_type: "general-purpose",
+                })
+            )
+        ).toContain(order.text);
+
+        // Shadowed: nothing is printed and nothing counts as delivered, so the first prompt after it still brings them.
+        const config = (shadow: boolean) =>
+            writeFileSync(join(agents, "hooks.json"), SafeJSON.stringify({ shadow, orders: { deliver: true } }));
+        const other = { session_id: "s10" };
+
+        config(true);
+        expect(await run("hook-session-start.ts", { ...other, hook_event_name: "SessionStart" })).toBe("");
+        expect(await run("hook-prompt.ts", { ...other, ...prompt })).toBe("");
+        expect(
+            await run("hook-subagent-start.ts", { ...other, hook_event_name: "SubagentStart", agent_id: "a2" })
+        ).toBe("");
+        config(false);
+        expect(context(await run("hook-prompt.ts", { ...other, ...prompt }))).toContain(order.text);
+    }, 30_000);
 });

@@ -1,4 +1,5 @@
 import AVFoundation
+import Carbon.HIToolbox
 import Combine
 import Foundation
 import GenesisKitTestSupport
@@ -160,6 +161,7 @@ final class ClickyTests: XCTestCase {
 
     @MainActor
     func testFunctionKeyFilterAppliesToMonitorEvents() throws {
+        try XCTSkipIf(IsSecureEventInputEnabled(), "a locked screen or a password field keeps every key from Clicky")
         let monitor = InputMonitorStub()
         monitor.granted = true
         let (model, defaults, suite) = monitorFixture(monitor)

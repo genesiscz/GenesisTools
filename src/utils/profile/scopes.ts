@@ -26,6 +26,8 @@ export const PROFILER_SCOPE_NAMES = [
     "video",
     // `tools hub pr *` phases; with spawn, forge-http and cache below, the hub's PR calls end to end.
     "hub-pr",
+    // The scripts of the disk-reclaim skill: each walk, each analyzer and each delete.
+    "disk-reclaim",
     // `tools hub timeline`: the page, each repository's commit read, and the cherry-pick fold with its patch-ids.
     "hub-timeline",
     // Every child process an Executor runs (git, gh, glab), with its exit code.

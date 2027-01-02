@@ -41,6 +41,7 @@ import {
     defaultMinFreeBytes,
     INDEX_DEFAULTS,
     progressEvent,
+    sweepOrphanStateFiles,
     sweepOrphanTempFiles,
 } from "./build";
 import { registerIndexCommands } from "./commands";
@@ -1266,6 +1267,19 @@ describeOnDarwin("du index: review regressions (2026-10-13 CLI review)", () => {
 
             expect(sweepOrphanTempFiles(cache)).toBe(2);
             expect(readdirSync(cache)).toEqual([`extents-1.bin.tmp.${duRun.pid}`]);
+
+            const beside = join(base, "sweep-state");
+            mkdirSync(beside);
+            for (const pid of [foreign.pid, duRun.pid, ended.pid]) {
+                writeFileSync(join(beside, `index.db.dirs.${pid}.tmp`), "x");
+            }
+
+            writeFileSync(join(beside, "index.db.dirs"), "x");
+            writeFileSync(join(beside, `other.db.dirs.${ended.pid}.tmp`), "x");
+            expect(sweepOrphanStateFiles(join(beside, "index.db"))).toBe(2);
+            expect(readdirSync(beside).sort()).toEqual(
+                ["index.db.dirs", `index.db.dirs.${duRun.pid}.tmp`, `other.db.dirs.${ended.pid}.tmp`].sort()
+            );
         } finally {
             foreign.kill();
             duRun.kill();

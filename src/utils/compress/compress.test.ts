@@ -57,12 +57,13 @@ import {
 } from "@genesiscz/utils/logger/day-logs";
 import { getCloneId } from "@genesiscz/utils/macos/apfs";
 import * as macPower from "@genesiscz/utils/macos/power";
+import { MetricsStore } from "@genesiscz/utils/metrics/store";
 import { isObject } from "@genesiscz/utils/object";
 import { ripgrepBinary } from "@genesiscz/utils/ripgrep";
 import { atomicWriteIo } from "@genesiscz/utils/storage/atomic-file";
 import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { withTimeZone } from "@genesiscz/utils/test/timezone";
-import { dailyPassLockPath, planDailyCompression, runDailyCompression } from "./daily";
+import { dailyPassLockPath, planDailyCompression, runDailyCompression, runMetricsKeepStep } from "./daily";
 import { compressFile, decompressFile, digestZstdContent, sourceUnchanged, verifyCompressedFile } from "./file";
 import { recordCompression, searchLedger } from "./ledger";
 import { CompressRefusal, compressPath, expandPath, planCompressPath, sampleFolder, verifyPath } from "./operations";
@@ -3058,5 +3059,34 @@ describe.skipIf(process.platform !== "darwin")("transparent APFS compression", (
         expect(config.defaults).toEqual({ olderThan: "7d", minKb: 128, exts: ["txt"] });
         expect(config.harnesses.grok.roots).toEqual(["/fixture/grok"]);
         expect(migrateTransparentConfig({ du: { compress: config } }, "/fixture")).toEqual(config);
+    });
+});
+
+describe("daily pass: metrics-keep", () => {
+    it("starts nothing without a rule, prunes once without compact with one, and never throws", async () => {
+        const path = join(fs.mkdtempSync(join(tmpdir(), "gt-metrics-keep-")), "metrics.db");
+        const calls: unknown[] = [];
+        const done = { dryRun: false, removed: 0, moved: 3, metrics: [], failed: [] };
+        const prune = async (params: unknown) => {
+            calls.push(params);
+            return done;
+        };
+
+        expect(await runMetricsKeepStep({ path, prune })).toBeNull();
+        const store = MetricsStore.open({ path });
+        store.define({ project: "shop", metric: "plain.ms" });
+        expect(await runMetricsKeepStep({ path, prune })).toBeNull();
+        expect(calls).toEqual([]);
+
+        store.define({ project: "shop", metric: "burst.ms", keep: { days: 2, dims: [] } });
+        store.close();
+        expect(await runMetricsKeepStep({ path, prune })).toEqual(done);
+        expect(calls).toEqual([{}]);
+
+        const failing = async () => {
+            throw new Error("the service is gone");
+        };
+        expect(await runMetricsKeepStep({ path, prune: failing })).toBe("failed");
+        expect(await runMetricsKeepStep({ path, prune: async () => null })).toBe("failed");
     });
 });

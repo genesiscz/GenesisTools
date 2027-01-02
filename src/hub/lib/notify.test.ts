@@ -21,6 +21,7 @@ import {
     updateNotifyConfig,
     watchedRepoPaths,
 } from "./notify-config";
+import { notDueYet } from "./notify-due";
 import {
     fetchGithubRepo,
     fetchGitlabRepo,
@@ -755,6 +756,27 @@ describe("per-project jobs", () => {
         viewer: "alice",
         rate: null,
         requests: 1,
+    });
+
+    test("the daemon's quick check says not due only while every watched repo waits for its cadence", async () => {
+        const posted: string[] = [];
+        const config = cadences();
+        const deps = twoRepos({ config, answer: (repo) => quiet(repo.split("/").pop() ?? repo), posted });
+        const at = (minutes: number) => new Date(Date.parse(NOW) + minutes * 60_000);
+        const check = (minutes: number, over: Partial<NotifyConfig> = {}) =>
+            notDueYet({ config: { ...config, ...over }, state: readNotifyState(deps.statePath), now: at(minutes) });
+
+        // Nothing polled yet: both are due.
+        expect(check(0)).toBeNull();
+        await pollNotify({ now: at(0), deps });
+        expect(check(1)).toStartWith("not due");
+        expect((await pollNotify({ now: at(1), deps })).skipped).toBe(check(1));
+        // The shop's five minutes passed, less the slack of a tick.
+        expect(check(4)).toStartWith("not due");
+        expect(check(5)).toBeNull();
+        // Off, or nothing watched: the full tick decides, because the rules run then.
+        expect(check(1, { enabled: false })).toBeNull();
+        expect(check(1, { repos: {} })).toBeNull();
     });
 
     test("a 1-minute task polls each repo at its own cadence: shop every 5 minutes, work every 10", async () => {

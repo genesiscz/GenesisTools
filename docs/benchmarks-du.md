@@ -1746,3 +1746,141 @@ bytes across two files and expects 3.0 MB saved before clone deduplication.
 
 The suggestion command also uses the writer's duration parser. Explicit zero and compound durations reach
 all three consumers, including the Disk Manager hint. Invalid durations fail before candidate discovery.
+
+## 2026-12-29 17:06 — fewer threads by default, and `--performance auto`
+
+The default was one thread per core. APFS answers `ATTR_CMNEXT_PRIVATESIZE` and `F_LOG2PHYS_EXT` under one lock, so the
+extra threads waited in the kernel: more CPU for a slower scan. Thread curve of the old binary on this checkout (about
+half a million entries, extent cache warm), medians of 3 interleaved rounds, load average 201 falling to 47:
+
+| Threads | `clonesize --freeable` wall / CPU | `--index` wall / CPU | `--index --no-private` wall / CPU | `--dusize` wall / CPU |
+|---|---|---|---|---|
+| 1 | 4.55 / 4.36 s | 4.10 / 3.94 s | 2.52 / 2.49 s | 2.67 / 2.54 s |
+| 2 | 3.38 / 5.68 s | 3.07 / 5.50 s | 1.53 / 3.02 s | 1.60 / 2.99 s |
+| 4 | 3.25 / 8.77 s | 2.54 / 8.54 s | 1.06 / 3.85 s | 1.10 / 3.87 s |
+| 8 | 3.87 / 19.77 s | 2.99 / 19.74 s | 0.95 / 4.98 s | 0.85 / 5.32 s |
+| 16 | 4.77 / 35.28 s | 3.93 / 36.62 s | 0.92 / 8.18 s | 0.92 / 7.52 s |
+
+Now a scan uses 1, 2 or 4 threads and a listing walk 2, 4 or 8, by level; `auto` follows the load (README, "How it
+works"). `index build` defaults to 2 threads (4 with `--no-private`, before: 8), `index update` to 2 (4 for an index built with `--no-private`; before: 4).
+Old and new binary, medians of 5 interleaved rounds, load average 46 to 49, so `auto` ran at `low` most of the time:
+
+| Command | Old wall / CPU | New `auto` wall / CPU |
+|---|---|---|
+| `clonesize --freeable` | 4.82 / 40.24 s | 4.63 / 4.38 s |
+| `--dusize` | 0.80 / 6.90 s | 1.91 / 2.63 s |
+
+`--performance fast` on the same tree: 3.04 / 8.10 s. A listing walk on a busy Mac is slower in wall time by design.
+
+Semantic control: totals must not move. `clonesize --json` (files, naive, unique, allocated, private, extents, shared)
+and `--dusize` gave the `balanced` totals in 300 of 300 runs each with `CLONESIZE_TEST_PACE_MS=1`, which changes the
+level every millisecond so that workers park and wake all the time. `performance.test.ts` keeps 40 such runs.
+
+## 2026-12-29 22:58 — `index build --incremental`: a state per folder, and `tools du growth`
+
+A walk that starts from the last one's state: an unchanged folder costs one `lstat()` instead of an `open()` and a
+listing of every file in it. Home folder with 1,663,000 folders and 12,065,000 files, `/private/tmp` with 517,000
+folders and 4,271,000 files, `--index --no-private`, single runs, load average 10 to 20:
+
+| Walk | Threads | Home wall / CPU | `/private/tmp` wall / CPU |
+|---|---|---|---|
+| Everything listed | 4 | 75.9 / 129 s | 20.9 / 36.1 s |
+| From the state (97% of the folders reused) | 1 | 128 to 131 / 34 s | |
+| | 2 | 64 / 33 to 36 s | |
+| | 4 | 33 to 35 / 34 to 37 s | 8.9 / 9.9 s |
+| | 8 | 24.9 / 52 s | |
+
+One walker waits for the disk, not for a lock: the wall time halves with every doubling up to 4 and the CPU time stays.
+So `growth` uses 8 walkers when a person waits and 2 in the background.
+
+What did not help, so nobody tries it again:
+
+- **Listing the parent for its children's change times** (no `lstat()` per folder): 50.7 s against 35 s. A listing pays
+  for every file in the folder too, and macOS answers it no faster than the single calls.
+- **FSEvents replay** (`FSEventStreamCreate` from the last event id): 11 s for the last 10 minutes, 29 s for a longer gap
+  and 82 s for a day's worth, all of it one busy core in `fseventsd`. On a Mac where agents change folders all day it
+  costs more than the walk.
+- **Private sizes with 8 walkers**: 78 s wall and 187 s CPU for all four roots, because `PRIVATESIZE` waits for one lock.
+  A folder that is only listed again for a growing file now keeps its private sum and adds the growth in place, which
+  nobody shares: 40 to 58 s wall and 78 to 160 s CPU (load average 20 to 25). The first full walk with private sizes and 2 walkers took 337 s.
+
+A walk without a state costs what it did: `--index --threads 2` on this checkout, old and new binary alternating, 5 rounds,
+load average 16: median CPU 4.74 s before and 4.35 s after, `--no-private` 2.37 s and 2.31 s. The listing asks for one more
+time stamp per entry.
+
+Semantic control: `growth.test.ts` makes every kind of change (add, delete, move, new nested folders, a log that grows in
+place, a disk image that grows) and compares the incremental index with a fresh full one, all sums of all folders. It fails
+when the rule for fresh files, the rule for big files or the change-time check is taken out. Totals of a walk without
+`--state-in` do not move.
+
+## 2026-12-30 03:36 — `--bigfiles --dir-state`: the daily clones scan reads the folder states of `growth`
+
+`--bigfiles` takes the state files of an `--index` walk. A folder whose change time still equals the recorded one and
+whose largest file was below `--min-bytes` costs one `lstat()`; every other folder is listed. Old and new binary on the
+roots of the saved clones plans, floor 100 KB, `taskpolicy -b`, load average 32 to 44, states two hours old, CPU seconds:
+
+| Roots | Folders | Reused | Without states | With states |
+|---|---|---|---|---|
+| Android SDK and Gradle caches (2 rounds) | 16,624 | 95% | 2.05, 1.70 | 0.32, 0.26 |
+| A: a repository of small apps, 3 checkouts (2 rounds) | 63,875 | 93% | 10.2, 8.3 | 1.8, 1.5 |
+| B: an Angular app, 3 checkouts (2 rounds) | 69,775 | 95% | 10.8, 9.0 | 1.5, 1.1 |
+| This repository, 9 checkouts (1 round) | 137,842 | 76% | 20.9 | 6.8 |
+| C: a PHP backend, 23 checkouts (1 round) | 80,513 | 38% | 11.2 | 8.0 |
+| D: a React Native monorepo, 11 checkouts (1 round) | 335,568 | 96% | 48.9 | 13.4 |
+
+C had worktrees younger than the state, and a folder with a file written in the last day is always listed.
+
+**The scan never used the native walk before this.** `collapse.ts` allowed it from a floor of 1 MB and every saved plan
+uses 100 KB, so 13 of 13 plans took the in-process walk each night: 76 to 90% of the run was the walk, 0.3 to 2.4% hashing.
+Two more reasons kept it away from the biggest tree: a folder with r and without x opens and then refuses its listing,
+which counted as a read error and made the caller fall back. It is a denial now, in `--index` too. One plan end to end
+(`collapseDuplicates` in a fresh process, hashes from the cache, CPU seconds):
+
+| Plan | In-process walk | Native walk | Native walk with states |
+|---|---|---|---|
+| A | 18.6 | 12.1 | 2.8 |
+| B | 9.4 | 4.6 | 1.1 |
+
+The whole daily job (13 plans, 9.3 million files with the trees that `cross-projects` covers twice), dry run in the background class: 98 s of CPU and 4 min 17 s. The five
+nights before took 340 to 494 s of CPU and 11 to 23 minutes. What is left waits for the disk: the first plan over D
+took 94 s for its `lstat` calls, the second one over the same folders 20 s with the metadata in memory.
+
+Semantic control: candidate lists (path, size, mtime, inode) with and without states are equal on all six trees, apart from
+one file that was written between the two runs and one worktree that was checked out between them. The duplicate sets of
+the three walks are equal, by clone family: the representative of a family is the first path of the walk, and the native
+walk sorts. `dir-states.test.ts` covers every kind of change, and names the one that is missed on purpose.
+
+## 2027-01-02 07:38 — folder states: big-file floor, region walks, failed listings
+
+Four corrections of the `--index` walk. A folder with a file at or above the walk's `--big-file-floor` is listed
+again. A region walk takes and writes no state file. A folder whose listing failed gives its private size to no later
+walk. The pacer no longer subtracts from a first CPU reading that never came.
+
+Scratch tree: 3060 folders, 36000 files. `--index --min-dir-bytes 0`, the old and the new binary interleaved, 9 runs
+each. Load average 32 to 54, so read the spread, not the median alone. System CPU seconds, min / median / max:
+
+| walk | before | after |
+| --- | --- | --- |
+| full | 0.22 / 0.26 / 0.37 | 0.19 / 0.30 / 0.35 |
+| with its state | 0.00 / 0.00 / 0.00 | 0.00 / 0.00 / 0.01 |
+
+The two ranges overlap: no difference is measured. Files, folders, allocated, logical and private bytes and the count of
+reused folders (3061) are identical for both binaries.
+
+## 2027-01-02 13:27 — folder states: shared bytes are read again
+
+A folder that is listed again kept its private sum and added what its files grew. That was wrong for a folder with
+shared bytes: a clone rewritten in place turns private without changing its size. Such a folder now reads its private
+sizes again. A state whose child record has no parent is now refused as damaged.
+
+Scratch trees: 3060 folders, 36000 files of 8 KB, all written the same day, so 2999 folders are listed again. Old and
+new binary interleaved, 9 runs each with its state, one walker, load average 23 to 26. System CPU seconds, min /
+median / max:
+
+| tree | before | after |
+| --- | --- | --- |
+| every byte private | 0.12 / 0.13 / 0.15 | 0.12 / 0.13 / 0.14 |
+| every byte shared (the worst case) | 0.11 / 0.13 / 0.19 | 0.14 / 0.15 / 0.26 |
+
+A private tree pays nothing. The shared tree pays about 15% at the median, inside the spread. Files, folders,
+allocated, logical and private bytes are identical for both binaries in both trees.

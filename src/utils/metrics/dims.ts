@@ -1,6 +1,6 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { isObject } from "@genesiscz/utils/object";
-import type { Dims, DimValue, MetricCheckpointInput, StoredEvent } from "./types";
+import type { Dims, DimValue, MetricCheckpointInput, MetricKeep, StoredEvent } from "./types";
 
 /**
  * The one check between a dim name and SQL text: the query builder writes a dim name into a JSON path and an index
@@ -137,6 +137,61 @@ export function checkEvent(raw: unknown, now: number): EventCheck {
     }
 
     return { ok: true, event };
+}
+
+/** The longest a rule keeps single events: ten years. */
+export const MAX_KEEP_DAYS = 3_650;
+const MAX_KEEP_NAMES = 32;
+
+export type KeepCheck = { ok: true; keep: MetricKeep } | { ok: false; reason: string };
+
+/** An untrusted keep rule (a spool line, a `define` call, the stored text) as the store takes it. */
+export function checkKeep(raw: unknown): KeepCheck {
+    if (!isObject(raw)) {
+        return { ok: false, reason: "keep is a JSON object" };
+    }
+
+    const { days, dims, context } = raw;
+
+    if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > MAX_KEEP_DAYS) {
+        return { ok: false, reason: `keep days is a whole number from 1 to ${MAX_KEEP_DAYS}` };
+    }
+
+    if (!Array.isArray(dims) || dims.length > MAX_KEEP_NAMES) {
+        return { ok: false, reason: `keep dims is a list of at most ${MAX_KEEP_NAMES} dim names` };
+    }
+
+    const names: string[] = [];
+
+    for (const dim of dims) {
+        if (typeof dim !== "string" || !isDimName(dim)) {
+            return { ok: false, reason: `keep dim name not allowed: ${String(dim)}` };
+        }
+
+        names.push(dim);
+    }
+
+    const keep: MetricKeep = { days, dims: [...new Set(names)].sort() };
+
+    if (context === undefined) {
+        return { ok: true, keep };
+    }
+
+    if (!isObject(context) || Object.keys(context).length > MAX_KEEP_NAMES) {
+        return { ok: false, reason: `keep context is an object of at most ${MAX_KEEP_NAMES} names` };
+    }
+
+    const kept: Record<string, "sum" | "max"> = {};
+
+    for (const [name, how] of Object.entries(context)) {
+        if (!isDimName(name) || (how !== "sum" && how !== "max")) {
+            return { ok: false, reason: `keep context ${name} is not a name with "sum" or "max"` };
+        }
+
+        kept[name] = how;
+    }
+
+    return { ok: true, keep: { ...keep, context: kept } };
 }
 
 /** The largest text of a checkpoint's `commit`, `repo` or `note`. */

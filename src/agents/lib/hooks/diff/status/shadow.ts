@@ -56,6 +56,15 @@ export const STATUS_METRIC_DIMS = [
     "slot",
 ] as const;
 
+/**
+ * Single events stay 14 days (the report reads the last 7), then only daily totals. A total drops `root` and `slot`,
+ * which multiply the rows; the report reads nothing from a total, so no context number is kept.
+ */
+export const STATUS_KEEP = {
+    days: 14,
+    dims: STATUS_METRIC_DIMS.filter((dim) => dim !== "root" && dim !== "slot"),
+};
+
 const MAX_RECORDED_DIFFERENCES = 50;
 let defined = false;
 
@@ -69,7 +78,14 @@ export function defineStatusMetrics(writer = "agents-hooks"): void {
     const define = (metric: string, description: string) => {
         const line = SafeJSON.stringify({
             v: 1,
-            define: { project: STATUS_METRICS.project, metric, unit: "ms", description, dims: [...STATUS_METRIC_DIMS] },
+            define: {
+                project: STATUS_METRICS.project,
+                metric,
+                unit: "ms",
+                description,
+                dims: [...STATUS_METRIC_DIMS],
+                keep: STATUS_KEEP,
+            },
         });
         return `${line}\n`;
     };

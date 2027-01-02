@@ -57,7 +57,7 @@ export function canonicalPath(path: string): string {
     return join(realAncestor(parent), basename(abs));
 }
 
-function realAncestor(path: string): string {
+export function realAncestor(path: string): string {
     const tail: string[] = [];
     let head = path;
 

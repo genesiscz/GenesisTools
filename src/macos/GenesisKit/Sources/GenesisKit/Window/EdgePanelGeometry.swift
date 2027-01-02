@@ -7,6 +7,13 @@ public enum EdgePanelPlacement: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum EdgePanelGeometry {
+    /// Whether `target` lies in `window`, so a closing panel can keep its window and content until its outline is small.
+    /// AppKit rounds a window to whole points and the target is fractional, so a panel of the same height can miss its
+    /// target by almost 1 pt: 133 of 475 closes of the hover list were cut instead of folded (2026-12-31).
+    static func shrinks(from window: CGRect, to target: CGRect) -> Bool {
+        window.insetBy(dx: -1, dy: -1).contains(target)
+    }
+
     public static func frame(
         placement: EdgePanelPlacement, size: CGSize, screen: CGRect, visible: CGRect,
         sideCenterY: CGFloat, topCenterX: CGFloat? = nil

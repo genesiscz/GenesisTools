@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { listBigFiles } from "@app/du/lib/engine";
 import {
     type CandidateLister,
+    type CandidateListing,
     emptyFindDuplicatesStats,
     type FileMetaCacheLike,
     type FindDuplicatesStage,
@@ -38,6 +39,10 @@ export interface CollapseArgs {
     pruneNames?: string[];
     /** `false` forces the in-process walk (tests, or a machine without clang). */
     nativeWalk?: boolean;
+    /** Folder states of `tools du growth` (`dirStatesCovering()`): the native walk then lists only folders that
+     *  changed or that hold a file of `minSize`. For unattended runs only: a small old file that grew in place
+     *  is not seen before the next full growth walk. */
+    dirStates?: string[];
     /** Forwarded to `walkFiles` — called per directory entered (high rate;
      *  cheap callback only). CLI uses this to drive a live spinner. Never
      *  fires on the native walk, which has no per-directory event. */
@@ -276,18 +281,22 @@ function pickKeep({
     return best;
 }
 
-/** Below this floor the native lister would return most of the tree as
- *  candidates and the JSON hand-off costs more than the in-process walk saves. */
-export const NATIVE_WALK_MIN_SIZE = 1 << 20;
+/** Below this floor the native lister would return most of the tree as candidates and the JSON hand-off costs more
+ *  than the in-process walk saves. It stood at 1 MB until 2026-12-30, so every saved plan (they use 100 KB) took the
+ *  in-process walk each night, although less than 1% of the files of a checkout reach 100 KB. */
+export const NATIVE_WALK_MIN_SIZE = 64 * 1024;
 
-const nativeCandidateLister: CandidateLister = async ({ roots, minSize, pruneNames, signal, onProgress }) => {
+async function listCandidates(
+    { roots, minSize, pruneNames, signal, onProgress }: Parameters<CandidateLister>[0],
+    dirStates: string[] | undefined
+): Promise<CandidateListing> {
     const endWalk = clonesProfile.start("walk.native");
     try {
         // The C walker reports once per 200k FILES, never per directory —
         // feeding that into a per-directory hook made a 378k-file tree render
         // "Scanned 1 dirs" and left trees under 200k files with no progress
         // at all.
-        const r = await listBigFiles({ roots, minBytes: minSize, pruneNames, signal, onProgress });
+        const r = await listBigFiles({ roots, minBytes: minSize, pruneNames, dirStates, signal, onProgress });
         logger.debug(
             {
                 roots: roots.length,
@@ -295,6 +304,8 @@ const nativeCandidateLister: CandidateLister = async ({ roots, minSize, pruneNam
                 dirs: r.dirs,
                 deniedDirs: r.deniedDirs,
                 big: r.files.length,
+                dirsReused: r.dirsReused,
+                dirStates: r.dirStates,
                 walkMs: r.walkMs,
             },
             "collapse: native walk complete"
@@ -308,7 +319,7 @@ const nativeCandidateLister: CandidateLister = async ({ roots, minSize, pruneNam
     } finally {
         endWalk();
     }
-};
+}
 
 export async function collapseDuplicates({
     roots,
@@ -319,6 +330,7 @@ export async function collapseDuplicates({
     shouldEnter,
     pruneNames,
     nativeWalk,
+    dirStates,
     onDirEntered,
     onWalkProgress,
     onStage,
@@ -352,7 +364,7 @@ export async function collapseDuplicates({
         findOpts.pruneNames = pruneNames;
     }
     if (nativeWalk !== false && process.platform === "darwin" && (minSize ?? 0) >= NATIVE_WALK_MIN_SIZE) {
-        findOpts.candidateLister = nativeCandidateLister;
+        findOpts.candidateLister = (args) => listCandidates(args, dirStates);
     }
     if (onDirEntered !== undefined) {
         findOpts.onDirEntered = onDirEntered;

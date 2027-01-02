@@ -1112,6 +1112,10 @@ export async function planRow(
     // them on every draw (the plan was 62% of a row's draw time, measured over 3 hours on 2026-12-15). A script the
     // mod no longer holds is read from the state once and kept, so its other rows find it in memory.
     let facts = scripts.get(scriptId);
+    // The two answers a row waits for on every draw, asked at once: one after the other they were most of its time.
+    const opened = read($, openScripts);
+    // A row that returns early leaves this answer behind; one that waits for it below still sees its error.
+    opened.catch(() => undefined);
 
     if (facts) {
         await $.state.get({ plugin: "genesis-tools-mods", key: "codeRev", id: scriptId }).catch(() => undefined);
@@ -1141,7 +1145,7 @@ export async function planRow(
     const part: ScriptPart = facts.segments?.[segment] ?? (call?.breaks ? newPart() : facts);
     const lead = await leadRow($, { facts, segment, props, claim: options.claim === true });
     const first = lead === props.tool_use_id;
-    const open = (await read($, openScripts)).includes(scriptId);
+    const open = (await opened).includes(scriptId);
     const folded =
         !openedByPerson(props) &&
         part.total > 0 &&

@@ -944,9 +944,23 @@ public final class WidgetModel: ObservableObject {
         let roster = folder + "/roster-cache.json"
         settingsWatcher = DirectoryWatcher(
             paths: [folder], latency: 0.2, accepts: { $0 == file || $0 == roster }
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshSettings() }
+        ) { [weak self] changed in
+            MainActor.assumeIsolated { self?.settingsFilesChanged(rosterOnly: !changed.contains(file)) }
         }
+    }
+
+    private var rosterReadAt = Date.distantPast
+
+    /// The roster cache is rewritten at every change of any session, about six times a minute all day, and each read is
+    /// a process. A window nobody can see reads nothing for it; one on screen reads the list every 30 s at most, and
+    /// at once while the first list still loads.
+    private func settingsFilesChanged(rosterOnly: Bool) {
+        if rosterOnly {
+            guard NSApp?.occlusionState.contains(.visible) == true else { return }
+            guard snapshot?.rosterLoading == true || Date().timeIntervalSince(rosterReadAt) >= 30 else { return }
+            rosterReadAt = Date()
+        }
+        refreshSettings()
     }
 
     /// What the widget says when its watch process ends by itself; the process's stderr is `errorDetail`.
@@ -1004,6 +1018,7 @@ public final class WidgetModel: ObservableObject {
             // Older CLI watches ignore this input and continue sending full snapshots.
             do { try watcher?.sendInput("{\"reuseSessions\":true}\n") }
             catch { PerfLog.mark("widget.watch full snapshots: \(error.localizedDescription)") }
+            if watchAway { sendWatchAway() }
             // Cleared only once a watcher runs: a reconnect that cannot launch keeps Reconnect on screen.
             connectionLost = false
             if let pending = pendingDecision {
@@ -2068,6 +2083,18 @@ public final class WidgetModel: ObservableObject {
         if let edge { open(edge) }
         if expanded != nil || hoveredSurface != nil { prewarmTranscript(on: expanded == nil ? hoveredSurface : nil) }
         resumeTranscript()
+    }
+
+    /// Nobody can see the widget (screen locked or asleep, screen saver, another login in front, widget off): the watch
+    /// reads the agent list once a minute and the rings stand still. New inbox items still arrive at once.
+    @Published var watchAway = false {
+        didSet { if watchAway != oldValue { sendWatchAway() } }
+    }
+
+    private func sendWatchAway() {
+        do { try watcher?.sendInput("{\"away\":\(watchAway)}\n") } catch {
+            PerfLog.mark("widget.watch away not sent: \(error.localizedDescription)")
+        }
     }
 
     /// Tells the running watch at once, so its next snapshot names this session (about 0.1 s) instead of after the

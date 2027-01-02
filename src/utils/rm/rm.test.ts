@@ -1583,6 +1583,19 @@ describe("aside", () => {
         saveRmRequest({ ...request, status: "denied" }, requestsDir);
         expect(pendingAsideDirs(requestsDir)).toEqual([]);
     });
+
+    test("an aside folder that was moved away still compares by its canonical path", () => {
+        const requestsDir = dir("aside-gone-requests");
+        const real = dir("aside-gone-real");
+        const alias = join(dir("aside-gone-alias"), "link");
+        symlinkSync(real, alias);
+        const asideDir = join(alias, "session", "rm-aside", "b1");
+        createRmRequest({ kind: "delete", caller: AGENT, cwd: base, reason: null, targets: [], asideDir }, requestsDir);
+
+        expect(pendingAsideDirs(requestsDir).map((entry) => entry.dir)).toEqual([
+            join(realpathSync(real), "session", "rm-aside", "b1"),
+        ]);
+    });
 });
 
 describe("macOS tmp_cleaner: what waits in /tmp keeps fresh times", () => {
@@ -3722,6 +3735,56 @@ describe("the request sweep: a rule decides a pending request after it was asked
                     entry.action === "close" && entry.requestId === asked.id && entry.reason === "ruled: tmp-small"
             )
         ).toBe(true);
+    });
+
+    test("a pass asks git once about a folder outside every repository, and per file inside one", () => {
+        const outside = dir("sweep-many");
+        const repo = dir("sweep-repo");
+        git(repo, "init", "-q");
+        const files = [1, 2, 3, 4].map((n) => file(join(outside, `${n}.txt`)));
+        const inRepo = [1, 2].map((n) => file(join(repo, `${n}.txt`)));
+        const asked = createRmRequest(
+            {
+                kind: "delete",
+                caller: AGENT,
+                cwd: base,
+                reason: "cleanup",
+                targets: [...files, ...inRepo].map((path) => ({
+                    path,
+                    kind: "file" as const,
+                    rule: "default",
+                    reason: "no rule",
+                })),
+            },
+            requestsDir
+        );
+        const spawned = spyOn(Bun, "spawnSync");
+        const roots = () =>
+            spawned.mock.calls
+                .map(([argv]) => argv)
+                .filter((argv) => Array.isArray(argv) && argv.includes("--show-toplevel"))
+                .map((argv) => (Array.isArray(argv) ? argv[2] : ""));
+
+        try {
+            expect(ruleCoverage(asked, contextFor(asked))).toEqual([]);
+            expect(roots()).toEqual([outside, repo, repo]);
+
+            // The next pass asks again: the folder may have become a repository since.
+            git(outside, "init", "-q");
+            spawned.mockClear();
+            ruleCoverage(asked, contextFor(asked));
+            expect(roots()).toEqual([outside, outside, outside, outside, repo, repo]);
+
+            // A single run, and the check after an approval, share nothing.
+            spawned.mockClear();
+            const lone = dir("sweep-lone");
+            for (const n of [1, 2]) {
+                verdictOf(file(join(lone, `${n}.txt`)), contextFor(asked));
+            }
+            expect(roots()).toEqual([lone, lone]);
+        } finally {
+            spawned.mockRestore();
+        }
     });
 
     test("a path no rule covers keeps the request open with only that path; a git rule's aside copy stays", () => {

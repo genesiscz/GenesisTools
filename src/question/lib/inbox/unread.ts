@@ -51,6 +51,11 @@ export interface WidgetInboxData {
     answers: WidgetInboxGroup[];
     complete: boolean;
     truncated: boolean;
+    /**
+     * The counts stay as they are while the window's `staleBefore` is at most this: the time of the oldest unread item
+     * that is not stale yet. Infinity when no item can still go stale. Absent from a source that does not know.
+     */
+    countsHoldUntil?: number;
 }
 /**
  * Per session and provider, each group's newest item and its counts. `afterClear` and `recentAfterClear` count the
@@ -328,6 +333,7 @@ export function readInboxData(window: WidgetInboxWindow): WidgetInboxData {
                     WidgetInboxGroup & {
                         recentAnswers: number;
                         recentMessages: number;
+                        oldestRecent: number | null;
                         questionText: string | null;
                         answerText: string | null;
                     },
@@ -338,6 +344,7 @@ export function readInboxData(window: WidgetInboxWindow): WidgetInboxData {
                         ${INBOX_WINDOW_COUNTS},
                         SUM(CASE WHEN at > ?1 AND at >= ?2 AND messageKind=0 THEN 1 ELSE 0 END) OVER () AS recentAnswers,
                         SUM(CASE WHEN at > ?1 AND at >= ?2 AND messageKind=1 THEN 1 ELSE 0 END) OVER () AS recentMessages,
+                        MIN(CASE WHEN at >= ?2 THEN at END) OVER () AS oldestRecent,
                         ROW_NUMBER() OVER (${INBOX_GROUP} ORDER BY at DESC,id DESC) AS position
                     FROM unseen
                 ), newest AS (
@@ -347,7 +354,7 @@ export function readInboxData(window: WidgetInboxWindow): WidgetInboxData {
                     FROM newest JOIN entries USING(id) WHERE newest.messageKind=0 AND entries.answer_md IS NOT NULL
                 ), ${PREVIEW_PROJECTION}
                 SELECT newest.id,sessionId,provider,title,newest.project,newest.cwd,at,count,itemTitle,itemTag,afterClear,recentAfterClear,
-                    recentAfterClearTotal, recentAnswers, recentMessages,
+                    recentAfterClearTotal, recentAnswers, recentMessages, oldestRecent,
                     q.text AS questionText, a.text AS answerText,
                     CASE WHEN messageKind=1 THEN substr(msg.answer_md,1,${MESSAGE_PREVIEW_CHARS + 1}) END AS messageText,
                     CASE WHEN messageKind=1 OR sessionId='unknown' THEN COALESCE(NULLIF(trim(msg.agent_label),''),msg.source) END AS sender
@@ -358,13 +365,14 @@ export function readInboxData(window: WidgetInboxWindow): WidgetInboxData {
             `)
                 .all(...bounds);
             return {
-                answers: answers.slice(0, 256).map(({ questionText, answerText, ...row }) => ({
+                answers: answers.slice(0, 256).map(({ questionText, answerText, oldestRecent: _, ...row }) => ({
                     ...row,
                     ...(answerText != null ? { reply: visibleReply(questionText ?? "", answerText) } : {}),
                 })),
                 recentByKind: { answer: answers[0]?.recentAnswers ?? 0, message: answers[0]?.recentMessages ?? 0 },
                 complete: true,
                 truncated: answers.length > 256,
+                countsHoldUntil: answers[0]?.oldestRecent ?? Number.POSITIVE_INFINITY,
             };
         },
     });

@@ -49,6 +49,7 @@ export const MODS_DEFAULTS: ModsSettings = {
     },
     cacheBand: { enabled: false, warnMinutes: 10, cautionMinutes: 20, others: true },
     tmpUsage: { enabled: false, minutes: 5 },
+    polls: { idleMinutes: 30 },
     agentsBand: { enabled: false, warnMinutes: 60 },
     hooks: { tokens: false, dedupe: false, metrics: true },
     log: { readings: false },

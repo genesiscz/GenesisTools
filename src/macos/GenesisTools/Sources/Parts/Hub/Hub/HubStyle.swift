@@ -149,7 +149,9 @@ struct HubStyleHost: ViewModifier {
         // The environment goes on last, so the backdrop reads the theme too.
         content
             .titlebarBackground(HubBackdrop(native: native))
-            .background(HubWindowReader { window in HubGlass.apply(to: window, enabled: look.seeThrough) })
+            .background(HubWindowReader { window in
+                HubGlass.apply(to: window, enabled: look.seeThrough, blursInBackground: appearance.blursInBackground)
+            })
             .environment(\.hubGlass, look.seeThrough)
             .environment(\.nativePanes, native)
             .environment(\.nativeSettingsTheme, look.theme)

@@ -196,9 +196,9 @@ describe("metrics store", () => {
         });
     });
 
-    test("prune deletes events before a time", () => {
+    test("prune deletes events before a time", async () => {
         const store = seeded();
-        expect(store.prune(T0 + HOUR)).toBe(4);
+        expect((await store.prune({ before: T0 + HOUR })).removed).toBe(4);
         expect(store.eventCount()).toBe(6);
     });
 });

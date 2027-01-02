@@ -1,4 +1,5 @@
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
+import { formatBytes } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import {
@@ -7,6 +8,8 @@ import {
     type MetricCheckpoint,
     type MetricEventRow,
     type MetricEventsResult,
+    type MetricKeepEntry,
+    type MetricPruneResult,
     type MetricQueryResult,
     RATE_AGGREGATES,
 } from "@genesiscz/utils/metrics/types";
@@ -49,6 +52,7 @@ export function printQuery(result: MetricQueryResult): void {
         ...result.groupBy,
         ...(spans ? ["from", "to", "days"] : []),
         ...result.aggregates,
+        ...(result.context ?? []).map((name) => (result.contextMax?.includes(name) ? `max ${name}` : `Σ ${name}`)),
         ...rates.map((name) => `${name}/day`),
     ]);
 
@@ -63,11 +67,90 @@ export function printQuery(result: MetricQueryResult): void {
                   ]
                 : []),
             ...result.aggregates.map((aggregate) => number(row.values[aggregate])),
+            ...(result.context ?? []).map((name) => number(row.context?.[name])),
             ...rates.map((name) => number(row.perDay?.[name])),
         ]);
     }
 
     out.println(table.toString());
+    printNotes(result.notes);
+}
+
+/** What an answer over removed days cannot say exactly, under the table. */
+function printNotes(notes: readonly string[] | undefined): void {
+    for (const note of notes ?? []) {
+        out.printlnErr(pc.dim(`note: ${note}`));
+    }
+}
+
+/** "14 days (yours)" for a rule, "for ever (yours)" for one the owner switched off. */
+function keepText(entry: MetricKeepEntry): string {
+    if (entry.keep) {
+        return `${entry.keep.days} days`;
+    }
+
+    return entry.user?.days === null ? "for ever" : "for ever (no rule)";
+}
+
+export function printKeepRules(rules: readonly MetricKeepEntry[]): void {
+    if (rules.length === 0) {
+        out.println("No metric has a keep rule: every event stays.");
+        return;
+    }
+
+    renderCliHeader("Keep rules", "single events stay for the days shown, their daily totals for ever");
+    const table = createBoxTable(["PROJECT", "METRIC", "SINGLE EVENTS", "SET BY", "TOTALS KEEP"]);
+
+    for (const rule of rules) {
+        table.push([
+            rule.project,
+            pc.white(rule.metric),
+            keepText(rule),
+            rule.user ? "you" : "producer",
+            (rule.keep ?? rule.producer)?.dims.join(", ") ?? "",
+        ]);
+    }
+
+    out.println(table.toString());
+}
+
+export function printPrune(result: MetricPruneResult, options: { before: string | undefined }): void {
+    for (const metric of result.metrics) {
+        const count = (action: string) => {
+            const days = metric.days.filter((day) => day.action === action);
+            const events = days.reduce((sum, day) => sum + day.events, 0);
+            return days.length
+                ? `${action} ${days.length} day(s) ${days[0]?.day}..${days[days.length - 1]?.day} (${events.toLocaleString("en-US")} events)`
+                : undefined;
+        };
+        const parts = ["total", "remove", "late"].map(count).filter((part) => part !== undefined);
+        out.println(`${metric.project} / ${metric.metric}: ${parts.join("; ")}`);
+    }
+
+    const verb = result.dryRun ? "Would move" : "Moved";
+    out.printlnErr(`${verb} ${result.moved.toLocaleString("en-US")} single events into daily totals.`);
+
+    if (options.before !== undefined) {
+        const older = result.dryRun ? "Would delete" : "Deleted";
+        out.printlnErr(
+            `${older} ${result.removed.toLocaleString("en-US")} events older than ${options.before} of metrics without a rule.`
+        );
+    }
+
+    for (const failure of result.failed) {
+        out.printlnErr(
+            pc.red(`${failure.project} / ${failure.metric} ${failure.day}: ${failure.message}. Its events stay.`)
+        );
+    }
+
+    if (result.compact) {
+        const { done, freedBytes, sizeBytes, reason } = result.compact;
+        out.printlnErr(
+            done
+                ? `Rebuilt the file: ${formatBytes(freedBytes)} freed, ${formatBytes(sizeBytes)} now.`
+                : `The file was not rebuilt: ${reason}.`
+        );
+    }
 }
 
 function contextText(row: MetricEventRow): string {
@@ -106,6 +189,8 @@ export function printEvents(result: MetricEventsResult): void {
             out.println(`    ${pc.dim(context)}`);
         }
     }
+
+    printNotes(result.notes);
 }
 
 export function printCatalog(entries: readonly MetricCatalogEntry[], note: string): void {

@@ -25,6 +25,7 @@ export interface QueryFlags extends FilterFlags {
     groupBy?: string;
     agg?: string | true;
     sort?: string;
+    context?: string[];
 }
 
 export class FlagError extends Error {}
@@ -205,6 +206,7 @@ export function queryOf(project: string, metric: string, flags: QueryFlags): Met
         ...(aggregates ? { aggregates } : {}),
         ...(sort ? { sort: { by: sort.replace(/^[-+]/, ""), descending: sort.startsWith("-") } } : {}),
         ...(limit ? { limit } : {}),
+        ...(flags.context?.length ? { context: flags.context } : {}),
     };
 }
 

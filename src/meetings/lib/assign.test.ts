@@ -465,6 +465,20 @@ describe("ask each time", () => {
         expect((await assignSweep(store, deps)).asked).toEqual([]);
         expect(inbox.posted).toHaveLength(1);
 
+        // The watcher sweeps every 15 s. While the question waits and the record's file is the same, only the pass over
+        // the recent meetings may read the record, and none of them is recent here.
+        const recordReads = spyOn(store, "read");
+        const far = { ...deps, now: () => deps.now() + 30 * 24 * 3_600_000 };
+        await assignSweep(store, far);
+        expect(recordReads).not.toHaveBeenCalled();
+        await store.update(meeting.id, { command: "test", change: "a title" }, (current) => {
+            current.title = "Planning, second part";
+        });
+        recordReads.mockClear();
+        await assignSweep(store, far);
+        expect(recordReads).toHaveBeenCalledWith(meeting.id);
+        recordReads.mockRestore();
+
         const question = inbox.posted[0]!;
         expect(question.items.map((item) => item.id)).toEqual(["project", "calendar", "labels"]);
         expect(question.items[0]?.promptMarkdown).toContain('apple-calendar not read: Calendar access is "denied"');

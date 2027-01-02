@@ -22,7 +22,11 @@ import type { FillMode, Highlighter, HighlightMode } from "./sections/diff";
 import { DIFF_HOOK_SECTION, diffForHarness } from "./sections/diff";
 import { GUARD_HOOK_SECTION } from "./sections/guard";
 import { MODS_HOOK_SECTION } from "./sections/mods";
+import { OPEN_PRS_HOOK_SECTION, type OpenPrsConfig } from "./sections/open-prs";
+import { ORDERS_HOOK_SECTION, type OrdersConfig } from "./sections/orders";
+import { REPLACE_NUDGE_HOOK_SECTION, type ReplaceNudgeConfig } from "./sections/replace-nudge";
 import { UNPUSHED_HOOK_SECTION, type UnpushedConfig } from "./sections/unpushed";
+import { WORKTREE_CLEANUP_HOOK_SECTION, type WorktreeCleanupConfig } from "./sections/worktree-cleanup";
 
 export { defaultLogPath } from "./sections/core";
 export type { FillMode, Highlighter, HighlightMode } from "./sections/diff";
@@ -487,6 +491,11 @@ export interface ModsConfig {
      * holds) and the free disk, every `minutes`; the row opens the Session files sidebar.
      */
     tmpUsage: { enabled: boolean; minutes: number };
+    /**
+     * `idleMinutes`: once the session did nothing for so long, the timers of the git band and the disk row run every
+     * 30 minutes, and at once when it works again. 0 never slows them down.
+     */
+    polls: { idleMinutes: number };
     /** One band row per working subagent: model, age, idle time, tool calls; red past `warnMinutes`. */
     agentsBand: { enabled: boolean; warnMinutes: number };
     /**
@@ -567,8 +576,12 @@ export interface HooksConfig extends CoreHooksConfig {
     questions: QuestionsConfig;
     agentsTalk: AgentsTalkConfig;
     areaRules: AreaRulesConfig;
+    replaceNudge: ReplaceNudgeConfig;
     mods: ModsConfig;
     unpushed: UnpushedConfig;
+    worktreeCleanup: WorktreeCleanupConfig;
+    openPrs: OpenPrsConfig;
+    orders: OrdersConfig;
 }
 
 /** What `doctor`'s settings rows may show besides each section's own value. */
@@ -596,8 +609,12 @@ export const HOOK_SECTION_NAMES = [
     "questions",
     "agentsTalk",
     "areaRules",
+    "replaceNudge",
     "decisions",
     "unpushed",
+    "worktreeCleanup",
+    "openPrs",
+    "orders",
     "mods",
     "core",
 ] as const;
@@ -616,8 +633,12 @@ export const HOOK_CONFIG_SECTIONS: {
     questions: QUESTIONS_HOOK_SECTION,
     agentsTalk: AGENTS_TALK_HOOK_SECTION,
     areaRules: AREA_RULES_HOOK_SECTION,
+    replaceNudge: REPLACE_NUDGE_HOOK_SECTION,
     decisions: DECISIONS_HOOK_SECTION,
     unpushed: UNPUSHED_HOOK_SECTION,
+    worktreeCleanup: WORKTREE_CLEANUP_HOOK_SECTION,
+    openPrs: OPEN_PRS_HOOK_SECTION,
+    orders: ORDERS_HOOK_SECTION,
     mods: MODS_HOOK_SECTION,
     core: CORE_HOOK_SECTION,
 };
@@ -643,8 +664,18 @@ const SECTION_SLOTS: {
     questions: { get: (config) => config.questions, put: (config, questions) => ({ ...config, questions }) },
     agentsTalk: { get: (config) => config.agentsTalk, put: (config, agentsTalk) => ({ ...config, agentsTalk }) },
     areaRules: { get: (config) => config.areaRules, put: (config, areaRules) => ({ ...config, areaRules }) },
+    replaceNudge: {
+        get: (config) => config.replaceNudge,
+        put: (config, replaceNudge) => ({ ...config, replaceNudge }),
+    },
     decisions: { get: (config) => config.decisions, put: (config, decisions) => ({ ...config, decisions }) },
     unpushed: { get: (config) => config.unpushed, put: (config, unpushed) => ({ ...config, unpushed }) },
+    worktreeCleanup: {
+        get: (config) => config.worktreeCleanup,
+        put: (config, worktreeCleanup) => ({ ...config, worktreeCleanup }),
+    },
+    openPrs: { get: (config) => config.openPrs, put: (config, openPrs) => ({ ...config, openPrs }) },
+    orders: { get: (config) => config.orders, put: (config, orders) => ({ ...config, orders }) },
     mods: { get: (config) => config.mods, put: (config, mods) => ({ ...config, mods }) },
     core: { get: coreOf, put: (config, core) => ({ ...config, ...core }) },
 };
@@ -735,8 +766,12 @@ export const DEFAULT_HOOKS_CONFIG: HooksConfig = {
     questions: QUESTIONS_HOOK_SECTION.defaults(),
     agentsTalk: AGENTS_TALK_HOOK_SECTION.defaults(),
     areaRules: AREA_RULES_HOOK_SECTION.defaults(),
+    replaceNudge: REPLACE_NUDGE_HOOK_SECTION.defaults(),
     mods: MODS_HOOK_SECTION.defaults(),
     unpushed: UNPUSHED_HOOK_SECTION.defaults(),
+    worktreeCleanup: WORKTREE_CLEANUP_HOOK_SECTION.defaults(),
+    openPrs: OPEN_PRS_HOOK_SECTION.defaults(),
+    orders: ORDERS_HOOK_SECTION.defaults(),
     ...CORE_HOOK_SECTION.defaults(),
 };
 
@@ -799,8 +834,12 @@ export function mergeStoredConfig(stored: Record<string, unknown>): HooksConfig 
         questions: QUESTIONS_HOOK_SECTION.merge(part(QUESTIONS_HOOK_SECTION), lastProblems),
         agentsTalk: AGENTS_TALK_HOOK_SECTION.merge(part(AGENTS_TALK_HOOK_SECTION), lastProblems),
         areaRules: AREA_RULES_HOOK_SECTION.merge(part(AREA_RULES_HOOK_SECTION), lastProblems),
+        replaceNudge: REPLACE_NUDGE_HOOK_SECTION.merge(part(REPLACE_NUDGE_HOOK_SECTION), lastProblems),
         mods: MODS_HOOK_SECTION.merge(part(MODS_HOOK_SECTION), lastProblems),
         unpushed: UNPUSHED_HOOK_SECTION.merge(part(UNPUSHED_HOOK_SECTION), lastProblems),
+        worktreeCleanup: WORKTREE_CLEANUP_HOOK_SECTION.merge(part(WORKTREE_CLEANUP_HOOK_SECTION), lastProblems),
+        openPrs: OPEN_PRS_HOOK_SECTION.merge(part(OPEN_PRS_HOOK_SECTION), lastProblems),
+        orders: ORDERS_HOOK_SECTION.merge(part(ORDERS_HOOK_SECTION), lastProblems),
         ...CORE_HOOK_SECTION.merge(part(CORE_HOOK_SECTION), lastProblems),
     };
 }

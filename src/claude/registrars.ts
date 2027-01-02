@@ -14,6 +14,7 @@ import type { Command } from "commander";
 export const CLAUDE_REGISTRARS: LazyRegistrar[] = [
     { names: ["export"], load: async () => (await import("./commands/export")).registerExportCommand },
     { names: ["history"], load: async () => (await import("./commands/history")).registerHistoryCommand },
+    { names: ["orders"], load: async () => (await import("./commands/orders")).registerOrdersCommand },
     { names: ["memory"], load: async () => (await import("./commands/memory")).registerMemoryCommand },
     { names: ["summarize"], load: async () => (await import("./commands/summarize")).registerSummarizeCommand },
     { names: ["doctor"], load: async () => (await import("./commands/doctor")).registerDoctorCommand },

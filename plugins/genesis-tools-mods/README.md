@@ -88,6 +88,8 @@ The full reference of every mod is the "The Claude Code mods" section of [the ag
   under `component` `redraw` by the feature that asked for it (`render-profile.ts`).
 - `cacheBand`: the prompt cache countdown of this session and of the others close to expiry.
 - `tmpUsage`: what the session keeps on disk and the free disk (`/mod-tmp`).
+- `polls` (`idleMinutes` 30): once a session did nothing for so long, the timers of the git band and the `/tmp` row run
+  every 30 minutes instead of every 3 and 5, and at once when it works again. 0 never slows them down.
 - `agentsBand`: one band row per working subagent with model, age, idle time and tool calls (`/mod-agents`).
 - `hooks` and `hooksDedupe`: a band chip that counts what the hooks hand the model (`/mod-hooks`), and a dedupe of
   repeated blocks. With `mods.hooks.metrics` each injection is also a `tools metrics` event, `agent-context /

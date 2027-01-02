@@ -296,8 +296,9 @@ hold prints one `warning: <gate> at <where> did not run …` sentence, goes into
 
 - Conditions (`--when`, comma-separated): `on=battery|ac`, `below=<%>`, `adapter-below=<W>`, `draining`,
   `lid-closed[=false]`, `keep-awake[=false]`, `keep-awake-by=<app|app>`, `low-power[=false]`, `hot`,
-  `system-above=<W>`, `wall-below=<W>`. `battery rules` prints the current list.
-- `--assume` takes `ac`, `battery`, a percent, `lid-closed`, `lid-open`, `low-power`, `hot`,
+  `system-above=<W>`, `wall-below=<W>`, `in-use=<min>` (the keyboard or the pointer was used in the last N minutes and
+  the screen is not locked). `battery rules` prints the current list.
+- `--assume` takes `ac`, `battery`, a percent, `lid-closed`, `lid-open`, `low-power`, `hot`, `in-use`, `away`,
   `keep-awake=<app|app>`, `adapter=<W>`, `wall=<W>`, `system=<W>`, laid over the real reading.
 - `GT_POWER=off <command>` runs one command with every gate open. With `CI` set every gate runs.
 - The rules live under `power` in `~/.genesis-tools/GenesisTools/config.json`; pauses in
@@ -308,6 +309,7 @@ tools macos battery
 tools macos battery rules set dev on-battery
 tools macos battery rules preset battery-under-90 --when on=battery,below=90
 tools macos battery rules set pre-push.biome off
+tools macos battery rules preset quiet --when on=battery --when in-use=10
 tools macos battery check --assume battery,40
 tools macos battery pause 2h --reason "release day"
 tools macos battery start
@@ -620,8 +622,13 @@ auto run a dry run again. `optimize --list --limit <n>` reads only the newest N 
 **The native walk.** On macOS the walk runs in the `tools du` native core (`clonesize --bigfiles`): one parallel
 `getattrlistbulk` pass over every root that returns only the files at or above the size floor, about 14x faster than
 the in-process walk on `node_modules` trees (a fleet of 233 roots and 13.7M files lists in under 40 s instead of 8
-minutes). It is used automatically when the floor is at least 1 MB; `nativeWalk: false` in the library, or a machine
+minutes). It is used automatically when the floor is at least 64 KB; `nativeWalk: false` in the library, or a machine
 without clang, falls back to the in-process walk.
+
+The daily scan also takes the folder states of [`tools du growth`](../du/README.md) when that has walked the same
+trees: a folder that did not change since, and whose largest file is below the floor, costs one `lstat` instead of a
+listing. Every file in a plan still comes from a listing made in that run. A small old file that grew in place is missed
+until the next weekly full walk of `growth`, so only the daily run does this; a plan you ask for lists everything.
 
 **The daily tasks.** Every finished `reclaim plan` (and `apply`, and a preset run) registers two daily `tools daemon`
 tasks when they are not registered yet, and prints a `recorded: daemon tasks` line when it did. An existing

@@ -917,6 +917,52 @@ describe("power rules", () => {
         expect(holds).toHaveLength(1);
     });
 
+    test("a run waits while somebody uses the Mac, starts after 20 hours at the latest, and the battery still holds it then", async () => {
+        const { IN_USE_HOLD_LIMIT_MS, POWER_RECHECK_MS } = await import("./scheduler");
+        const slot = new Date("2026-12-30T02:00:00Z");
+        const quiet = inputsWith({ "daemon.purge": { holdWhen: [{ batteryBelow: 50 }, { inUse: 10 }] } });
+        const dispatchAt = async (afterMs: number, percent: number, state: TaskState): Promise<number> => {
+            const now = new Date(slot.getTime() + afterMs);
+            const read = battery({ source: "ac", percent, at: now.getTime() });
+            read.signals.presence = { ok: true, value: { idleSeconds: 3, locked: false } };
+            const activeRuns = new Set<string>();
+            runTaskMock.mockClear();
+            state.nextRunAt = now;
+            dispatchDueTasks({
+                tasks: [task],
+                taskStates: new Map([["purge", state]]),
+                activeRuns,
+                logsBaseDir,
+                now,
+                notify: noopNotify,
+                runTask: runTaskMock,
+                power: { inputs: quiet, overrides: open, snapshot: read },
+                onHold: () => {},
+            });
+            await drainActiveRuns(activeRuns);
+            return runTaskMock.mock.calls.length;
+        };
+        const held = (): TaskState => ({
+            nextRunAt: slot,
+            slotAt: slot,
+            powerHeld: true,
+            attemptCount: 0,
+            running: false,
+        });
+
+        expect(await dispatchAt(0, 80, { nextRunAt: slot, attemptCount: 0, running: false })).toBe(0);
+        const nearLimit = held();
+        expect(await dispatchAt(IN_USE_HOLD_LIMIT_MS - 1_000, 80, nearLimit)).toBe(0);
+        // The next look is at the limit and not a full recheck later. Past it, the battery is looked at as always.
+        expect(nearLimit.nextRunAt.getTime()).toBe(slot.getTime() + IN_USE_HOLD_LIMIT_MS);
+        expect(await dispatchAt(IN_USE_HOLD_LIMIT_MS, 40, nearLimit)).toBe(0);
+        expect(nearLimit.nextRunAt.getTime()).toBe(slot.getTime() + IN_USE_HOLD_LIMIT_MS + POWER_RECHECK_MS);
+        expect(await dispatchAt(IN_USE_HOLD_LIMIT_MS, 80, held())).toBe(1);
+        // A missed run found past the limit is not held first and started at the recheck.
+        const missed = { nextRunAt: slot, slotAt: slot, attemptCount: 0, running: false };
+        expect(await dispatchAt(IN_USE_HOLD_LIMIT_MS, 80, missed)).toBe(1);
+    });
+
     test("the child gets the decision in GT_POWER_DECIDED, so its nested gates do not ask again", async () => {
         const now = new Date("2026-12-04T01:00:00Z");
         const taskStates = new Map<string, TaskState>([

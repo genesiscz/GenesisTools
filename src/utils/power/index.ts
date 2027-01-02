@@ -21,6 +21,7 @@ export {
     type UngatedGateId,
 } from "./catalog";
 export {
+    assumeNobodyThere,
     CONDITION_KEYS,
     CONDITIONS,
     type ConditionKey,

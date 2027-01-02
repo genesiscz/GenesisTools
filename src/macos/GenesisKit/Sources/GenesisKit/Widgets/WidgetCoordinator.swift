@@ -35,7 +35,18 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
     /// Settings → "Hover list width" while its slider moves (`WidgetLiveSettings`). Idle, it costs nothing.
     private var liveSettingsObserver: NSObjectProtocol?
     private var liveSettingsEnd: Task<Void, Never>?
+    /// Events only, no timer: whether anybody can see this Mac's screens now.
+    private let presence = ActivityGate()
+    private static let awayReasons: Set<ActivityPauseReason> = [
+        .systemSleep, .screensAsleep, .screenLocked, .screenSaver, .sessionInactive,
+    ]
+
+    /// Tests set it, because they also run on a locked Mac: whether nobody can see the screens. Nil asks `presence`.
+    var screensUnseen: Bool?
+    /// Alerts that came while nobody could see the screen; what still waits pops up on the return.
+    private var heldAlerts: [WidgetInboxItem] = []
     private var lastSide: EdgePanelPlacement?
+    private var lastPlacement: String?
     private var lastDisplayID: String?
     private var lastShown: Bool?
     /// A launch that waits for the first snapshot, because only the snapshot says whether the widget is on.
@@ -264,7 +275,22 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
         // chimed or opened (Martin, 2026-10-23).
         model.flashAttention(item.key, seconds: WidgetAlerts.flashSeconds(preferences))
         guard preferences.alertPopup else { return }
+        // A popup on a locked or sleeping screen closes again before anybody reads it.
+        if model.watchAway {
+            heldAlerts.append(contentsOf: wanted)
+            return
+        }
         popUp(item, with: wanted, preferences: preferences, seconds: WidgetAlerts.popupSeconds(preferences))
+    }
+
+    private func showHeldAlerts() {
+        let held = heldAlerts
+        heldAlerts = []
+        let listed = Set((model.snapshot?.notifications?.sessions ?? []).flatMap { $0.items ?? [] }.map(\.id))
+        let waiting = WidgetAlerts.stillWaiting(held, listed: listed)
+        let preferences = model.preferences
+        guard panelsEnabled, preferences.alertPopup, let item = WidgetAlerts.popupItem(waiting) else { return }
+        popUp(item, with: waiting, preferences: preferences, seconds: WidgetAlerts.popupSeconds(preferences))
     }
 
     /// Decisions answered outside the widget (Settings → Automatic decisions): an agent recorded the answer the user
@@ -368,6 +394,9 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
             }
         }
         launchPending = !showSettings && settingsWhenOff
+        presence.onChange = { [weak self] _ in self?.updateWatchAway() }
+        presence.start()
+        updateWatchAway()
         model.start()
         if showSettings { self.showSettings() }
     }
@@ -462,6 +491,7 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let liveSettingsObserver { DistributedNotificationCenter.default().removeObserver(liveSettingsObserver) }
         liveSettingsEnd?.cancel()
+        presence.stop()
         panels.values.forEach { $0.hide() }
         settings?.close()
         mediaWindow?.close()
@@ -633,14 +663,16 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
                 cutout: cutout, moduleCount: moduleIDs(for: WidgetSurfaceID(edge: .top)).count)
         }
         lastSide = model.side
+        lastPlacement = model.placement
         var layout = model.layout
         layout.sidePosition = 0.5
         layout.topPosition = 0.5
         lastLayout = layout
         let sideGroups = layout.groups(available: Set(modules.modules.map(\.id)))
+        // Only the edges that the placement shows get a window: a hidden panel still observes the model and builds its views.
         let surfaces =
-            [WidgetSurfaceID(edge: .top)]
-            + sideGroups.indices.map { WidgetSurfaceID(edge: model.side, group: $0) }
+            (model.placement == "side" ? [] : [WidgetSurfaceID(edge: .top)])
+            + (model.placement == "top" ? [] : sideGroups.indices.map { WidgetSurfaceID(edge: model.side, group: $0) })
         var nextPanels: [WidgetSurfaceID: EdgePanelController<WidgetHostView>] = [:]
         for surface in surfaces {
             let ids = moduleIDs(for: surface)
@@ -668,6 +700,7 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
                     topPlainWidth: topPlainWidth)
             }
             if sameDisplay, let controller = previous[surface] {
+                controller.screen = screen
                 controller.updateContent(content)
                 nextPanels[surface] = controller
             } else {
@@ -704,13 +737,25 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
         rebuildPanels()
     }
 
+    func updateWatchAway() {
+        let unseen = screensUnseen ?? !presence.reasons.isDisjoint(with: Self.awayReasons)
+        let away = unseen || (model.snapshot != nil && !panelsEnabled)
+        guard model.watchAway != away else { return }
+        model.watchAway = away
+        if !away { showHeldAlerts() }
+    }
+
     private func sync() {
         resolvePendingLaunch()
         applyOpenShortcut()
         if lastShown != panelsEnabled {
+            // The panels come first: the return shows the held alerts, and a popup needs a panel. A widget that is
+            // off builds none and does not come back here, so it is marked away after the rebuild too.
             rebuildPanels()
+            updateWatchAway()
             return
         }
+        updateWatchAway()
         guard panelsEnabled else {
             if model.expanded != nil { model.collapse() }
             return
@@ -722,7 +767,7 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
         var layout = model.layout
         layout.sidePosition = 0.5
         layout.topPosition = 0.5
-        if lastSide != model.side || lastLayout != layout || lastDisplayID != screenID {
+        if lastSide != model.side || lastPlacement != model.placement || lastLayout != layout || lastDisplayID != screenID {
             rebuildPanels()
             return
         }
@@ -806,11 +851,16 @@ public final class WidgetCoordinator: NSObject, NSWindowDelegate {
             }
             controller.setPresentation(presentation, reduceMotion: model.effectiveReduceMotion || model.draggingSide || model.draggingTop)
             orderFront(controller)
-            modules.update(surface: surface, moduleID: module?.id, presentation: presentation)
+            // No host draws a module's compact content: a collapsed rail shows only its button, so its store reads nothing.
+            modules.update(surface: surface, moduleID: presentation == .compact ? nil : module?.id, presentation: presentation)
         }
         if let active = panels.first(where: { model.presentation(for: $0.key) != .compact && $0.key.edge != .top }) {
-            for (surface, controller) in panels where surface.edge != .top && surface != active.key && controller.panel.isVisible {
-                controller.panel.order(.above, relativeTo: active.value.panel.windowNumber)
+            let open = active.value.panel
+            // `orderedIndex` counts from the front: a rail that is in front already is not ordered again at every sync.
+            for (surface, controller) in panels
+            where surface.edge != .top && surface != active.key && controller.panel.isVisible
+                && controller.panel.orderedIndex > open.orderedIndex {
+                controller.panel.order(.above, relativeTo: open.windowNumber)
             }
         }
     }

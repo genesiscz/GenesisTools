@@ -52,6 +52,7 @@
  * private `.tmp-reclaim-*` folder directly in the session folder, whole, once the pid in its name is gone.
  */
 import {
+    appendFileSync,
     existsSync,
     lstatSync,
     mkdirSync,
@@ -142,6 +143,8 @@ const QUARANTINE_NAME = /^\.tmp-reclaim-(?:\d+-)?[A-Za-z0-9]{6}$/;
  * Every other moved entry is named `<n>-<name>`, so this name is never a moved entry.
  */
 const QUARANTINE_SESSIONS = "cc";
+/** Each rename into a quarantine, written before it: a killed apply leaves only this to name an entry's old path. */
+const QUARANTINE_MOVES = ".moves.jsonl";
 
 /** True while the apply that made this quarantine still runs; an orphan, an old unnamed one or another name is false. */
 export function isLiveQuarantine(name: string, alive: (pid: number) => boolean = isProcessAlive): boolean {
@@ -374,20 +377,104 @@ export async function openFiles(): Promise<OpenFiles> {
  */
 export const OPEN_FILES_MAX_AGE_MS = 5_000;
 
-/** The listing to judge with now: the last one while it is at most `maxAgeMs` old, else a new one. */
+/**
+ * A listing stays good for this many times the time it took. On a busy Mac, or at a low priority, one listing takes
+ * longer than {@link OPEN_FILES_MAX_AGE_MS}: it was then too old when it arrived, every entry read a new one, and an
+ * apply of 38,000 entries moved about 1,000 in 20 minutes (2026-12-29).
+ */
+const OPEN_FILES_AGE_PER_READ = 10;
+
+/**
+ * The listing to judge with now: the last one while it is at most `maxAgeMs` old (longer after a slow read), else a
+ * new one.
+ */
 export function recentOpenFiles(
     maxAgeMs: number,
     read: () => Promise<OpenFiles> = openFiles,
     now: () => number = Date.now
 ): () => Promise<OpenFiles> {
     let last: OpenFiles | null = null;
+    let goodForMs = maxAgeMs;
 
     return async () => {
-        if (!last || now() - last.takenAt > maxAgeMs) {
+        if (!last || now() - last.takenAt > goodForMs) {
             last = await read();
+            goodForMs = Math.max(maxAgeMs, (now() - last.takenAt) * OPEN_FILES_AGE_PER_READ);
         }
 
         return last;
+    };
+}
+
+/**
+ * Puts back what a killed apply moved into `quarantine` that a `tools rm` request now waits for: a request recorded
+ * between the apply's read and its move still names the old path, so nothing else connects it to the quarantine. True
+ * when the quarantine holds such an entry still (its old path is taken, or the rename failed): it must not be deleted.
+ */
+export function restorePendingMoves(quarantine: string, pending: readonly PendingAside[]): boolean {
+    const log = join(quarantine, QUARANTINE_MOVES);
+
+    if (!existsSync(log)) {
+        return false;
+    }
+
+    let held = false;
+
+    for (const line of readFileSync(log, "utf8").split("\n")) {
+        if (!line) {
+            continue;
+        }
+
+        let move: { from: string; to: string };
+
+        try {
+            move = SafeJSON.parse(line, { strict: true }) as { from: string; to: string };
+        } catch (error) {
+            // A half-written last line: the rename it announces comes after the write, so it never ran.
+            console.error(`${log}: skipped an unreadable line: ${String(error)}`);
+            continue;
+        }
+
+        if (!lstatSync(move.to, { throwIfNoEntry: false }) || !pendingAsideFor(move.from, pending)) {
+            continue;
+        }
+
+        try {
+            if (lstatSync(move.from, { throwIfNoEntry: false })) {
+                throw new Error("something new sits at its old path");
+            }
+
+            mkdirSync(dirname(move.from), { recursive: true });
+            renameSync(move.to, move.from);
+        } catch (error) {
+            held = true;
+            console.error(`could not put ${move.from} back from ${move.to}: ${String(error)}`);
+        }
+    }
+
+    return held;
+}
+
+/** How long one reading of the pending `tools rm` requests serves the moves; the check after the last move reads anew. */
+export const PENDING_MAX_AGE_MS = 2_000;
+
+/**
+ * The pending aside folders, read again once the last reading is `maxAgeMs` old. A reading parses every request file,
+ * and two per entry made an apply of 33,000 entries move about 5 a second (sampled 2026-12-29).
+ */
+export function recentPending(
+    maxAgeMs: number,
+    read: () => PendingAside[] = pendingAsideDirs,
+    now: () => number = Date.now
+): () => PendingAside[] {
+    let last: { at: number; dirs: PendingAside[] } | null = null;
+
+    return () => {
+        if (!last || now() - last.at > maxAgeMs) {
+            last = { at: now(), dirs: read() };
+        }
+
+        return last.dirs;
     };
 }
 
@@ -895,8 +982,9 @@ export function judgeOwn(
  * Why apply must not move `path` now, or null, for both plan kinds: scanning earlier candidates may take minutes, and
  * a `tools rm` run can put an aside copy under the entry or a process can open a file in it meanwhile. `open` is a
  * listing at most {@link OPEN_FILES_MAX_AGE_MS} old, which the caller reads; the move it clears is undone when the
- * listing after the last move shows a file open in the entry. The pending asides are read here, fresh, so they are
- * the last thing read before the rename; both the lexical and the canonical path are checked. A failed lsof listing
+ * listing after the last move shows a file open in the entry. The pending asides are at most
+ * {@link PENDING_MAX_AGE_MS} old and are read anew after the last move, which undoes a move the same way; both the
+ * lexical and the canonical path are checked. A failed lsof listing
  * throws in the caller's read and stops apply: an old snapshot cannot authorize a deletion. Tests pass `pending`.
  */
 export function moveBlocker(
@@ -1151,6 +1239,7 @@ async function main(): Promise<void> {
     // agent's transcript folders).
     const protection = own ? null : protectedEntries();
     const open = recentOpenFiles(OPEN_FILES_MAX_AGE_MS);
+    const pending = recentPending(PENDING_MAX_AGE_MS);
     let freed = 0;
     let removed = 0;
     const refused: Record<string, number> = {};
@@ -1196,7 +1285,7 @@ async function main(): Promise<void> {
                       open: await open(),
                       minAgeMinutes: own.minAgeMinutes,
                   })
-                : judge(planned.path, protection ?? protectedEntries(), await open());
+                : judge(planned.path, protection ?? protectedEntries(), await open(), pending());
 
             if (typeof now === "string" || now.ino !== planned.ino) {
                 const why = typeof now === "string" ? now : "replaced";
@@ -1210,17 +1299,33 @@ async function main(): Promise<void> {
             // reads a new listing.
             const plannedSt = lstatSync(planned.path, { throwIfNoEntry: false });
             const leftBehind = !own && plannedSt !== undefined && isRegularQuarantine(planned.path, plannedSt);
-            const blocker = moveBlocker(planned.path, { open: leftBehind ? await openFiles() : await open() });
+            const blocker = moveBlocker(
+                planned.path,
+                // A left-behind quarantine is deleted at once, with no move to undo: its check reads both lists anew.
+                leftBehind ? { open: await openFiles() } : { open: await open(), pending: pending() }
+            );
             if (blocker) {
                 refused[blocker] = (refused[blocker] ?? 0) + 1;
                 continue;
+            }
+
+            let bytes = now.bytes;
+            if (QUARANTINE_NAME.test(basename(planned.path))) {
+                if (restorePendingMoves(planned.path, pendingAsideDirs())) {
+                    refused["aside-pending"] = (refused["aside-pending"] ?? 0) + 1;
+                    continue;
+                }
+
+                // What went back is not deleted, so it does not count as freed. Every `.git` is counted here.
+                const rest = scan(planned.path, lstatSync(planned.path).dev, () => true);
+                bytes = "bytes" in rest ? rest.bytes : 0;
             }
 
             if (leftBehind) {
                 try {
                     removeTree(planned.path);
                     removed++;
-                    freed += now.bytes;
+                    freed += bytes;
                 } catch (error) {
                     console.error(`could not delete ${planned.path}: ${String(error)}`);
                 }
@@ -1241,10 +1346,14 @@ async function main(): Promise<void> {
                         ? join(trash, relative(root, planned.path))
                         : join(trash, `${removed}-${basename(planned.path)}`);
                 mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+                appendFileSync(
+                    join(trash, QUARANTINE_MOVES),
+                    `${SafeJSON.stringify({ from: planned.path, to: target })}\n`
+                );
                 renameSync(planned.path, target);
-                moved.push({ from: planned.path, to: target, bytes: now.bytes, trash });
+                moved.push({ from: planned.path, to: target, bytes, trash });
                 removed++;
-                freed += now.bytes;
+                freed += bytes;
             } catch (error) {
                 console.error(`could not move ${planned.path}: ${String(error)}`);
             }
@@ -1253,13 +1362,20 @@ async function main(): Promise<void> {
         // The listing after the last move clears the delete. lsof names a file by its current path, so a file opened
         // in a moved entry since that entry's check shows inside the quarantine, and the entry goes back to its place.
         const after = await openFiles();
+        const pendingAfter = pendingAsideDirs();
 
         for (const entry of moved) {
-            if (after.holds(entry.to)) {
+            const why = after.holds(entry.to)
+                ? "open-file"
+                : pendingAsideFor(entry.from, pendingAfter)
+                  ? "aside-pending"
+                  : null;
+
+            if (why) {
                 putBack(entry);
                 removed--;
                 freed -= entry.bytes;
-                refused["open-file"] = (refused["open-file"] ?? 0) + 1;
+                refused[why] = (refused[why] ?? 0) + 1;
             }
         }
 

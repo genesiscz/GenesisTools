@@ -13,6 +13,7 @@ import {
     realpathSync,
     renameSync,
     statSync,
+    unlinkSync,
     utimesSync,
     writeFileSync,
 } from "node:fs";
@@ -58,6 +59,7 @@ import {
     discoverSourceAudio,
     type LocalSourceAudio,
     planSourceAudio,
+    sourceAudioRecords,
 } from "./source-audio-discovery";
 import { readSourceCopy } from "./source-copy";
 import * as sources from "./sources";
@@ -1348,6 +1350,36 @@ describe("permanent source audio", () => {
         expect((await preserveSourceAudio(f.options)).audio.sourceMeetingId).toBe("source-one");
     });
 
+    test("a repaired file is known by the source it was made from, so the next look copies and hashes nothing", async () => {
+        const f = await fixture();
+        const first = await preserveSourceAudio(f.options);
+        const repaired = join(f.folder, "repaired.ogg");
+        writeFileSync(repaired, "repaired audio bytes", { mode: 0o600 });
+        await f.store.update(f.record.id, { command: "test", change: "placed" }, (current) => {
+            current.audio!.sources.wisprflow = {
+                ...first.audio,
+                path: repaired,
+                sha256: createHash("sha256").update("repaired audio bytes").digest("hex"),
+                bytes: statSync(repaired).size,
+                placed: {
+                    fromSha256: first.audio.sha256,
+                    shifts: [{ channel: "mic", fromSec: 0, toSec: 1, shiftSec: 1, lines: 1 }],
+                },
+            };
+        });
+        expect((await preserveSourceAudio(f.options)).status).toBe("already-preserved");
+
+        const copy = spyOn(cloneFiles, "cloneOrCopy");
+        try {
+            const again = await preserveSourceAudio(f.options);
+            expect(again.status).toBe("already-preserved");
+            expect(again.audio.path).toBe(repaired);
+            expect(copy).not.toHaveBeenCalled();
+        } finally {
+            copy.mockRestore();
+        }
+    });
+
     test("a repeated preservation writes no second history entry and lookup survives the provider file moving away", async () => {
         const f = await fixture();
         const first = await preserveSourceAudio(f.options);
@@ -1853,16 +1885,54 @@ describe("local source audio reconciliation", () => {
         load.mockRestore();
     });
 
-    test("a discovery pass reads each record once and asks the provider only about a file with no record", async () => {
+    test("two records of one source meeting come newest first, as the store lists them", async () => {
+        const f = await fixture(1);
+        for (const day of ["01", "02"]) {
+            await f.store.create(
+                {
+                    title: "Planning",
+                    start: `2026-11-${day}T10:00:00.000Z`,
+                    createdBy: "new",
+                    sources: { wisprflow: { meetingId: "source-0" } },
+                },
+                { command: "test", change: "two records" }
+            );
+        }
+
+        const found = await sourceAudioRecords({ store: f.store, source: f.source, sourceMeetingId: "source-0" });
+        expect(found.map(({ start }) => start.slice(0, 10))).toEqual(["2026-11-02", "2026-11-01"]);
+        expect(found.map(({ id }) => id)).toEqual(f.store.list().map(({ id }) => id));
+    });
+
+    test("a discovery pass reads only records that changed, and asks the provider only about a file with no record", async () => {
         const f = await fixture(15);
         await discoverSourceAudio({ store: f.store, source: f.source });
         expect(f.store.list()).toHaveLength(15);
         const read = spyOn(f.store, "read");
         const load = spyOn(f.source, "load");
         expect(await discoverSourceAudio({ store: f.store, source: f.source })).toEqual({ preserved: 0, pending: 0 });
-        // One store snapshot for 15 files, not one per file (225 record parses before the index).
-        expect(read).toHaveBeenCalledTimes(15);
+        // The first pass read each record it made when it made the next one, so only the last one is left: not one read
+        // per record, and not one per file and record (225 record parses before the index).
+        expect(read).toHaveBeenCalledTimes(1);
         expect(load).not.toHaveBeenCalled();
+        // Nothing changed since: the watcher asks every 15 s, and a pass that read each record cost 0.35 s of CPU.
+        read.mockClear();
+        expect(await discoverSourceAudio({ store: f.store, source: f.source })).toEqual({ preserved: 0, pending: 0 });
+        expect(read).not.toHaveBeenCalled();
+        // An edit of one record is one read; a kept file that went away is found with no edit, and saved again.
+        const [edited, lost] = f.store.list();
+        await f.store.update(edited!.id, { command: "test", change: "title" }, (record) => ({
+            ...record,
+            title: "Another title",
+        }));
+        read.mockClear();
+        expect(await discoverSourceAudio({ store: f.store, source: f.source })).toEqual({ preserved: 0, pending: 0 });
+        expect(read.mock.calls).toEqual([[edited!.id]]);
+        const kept = preservedSourceAudio(lost!)!.path;
+        unlinkSync(kept);
+        await discoverSourceAudio({ store: f.store, source: f.source });
+        expect(existsSync(kept)).toBe(true);
+        await discoverSourceAudio({ store: f.store, source: f.source });
         f.source.files = async () =>
             Array.from({ length: 5 }, (_, index) => ({
                 sourceMeetingId: `orphan-${index}`,
@@ -1870,8 +1940,8 @@ describe("local source audio reconciliation", () => {
             }));
         read.mockClear();
         expect(await discoverSourceAudio({ store: f.store, source: f.source })).toEqual({ preserved: 0, pending: 5 });
-        // An orphan file costs one provider row, and neither the source lock nor another store read.
-        expect(read).toHaveBeenCalledTimes(15);
+        // An orphan file costs one provider row, and neither the source lock nor a store read.
+        expect(read).not.toHaveBeenCalled();
         expect(load).toHaveBeenCalledTimes(5);
         read.mockRestore();
         load.mockRestore();

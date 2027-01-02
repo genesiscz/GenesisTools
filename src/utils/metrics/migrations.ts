@@ -68,4 +68,36 @@ export const METRICS_MIGRATIONS: Migration[] = [
             db.run("CREATE INDEX checkpoints_project_at ON checkpoints(project_id, at)");
         },
     },
+    {
+        id: "2026-12-metrics-keep",
+        description: "keep rules of burst metrics and the daily totals that stay of a removed day",
+        apply(db) {
+            // What the producer declared last, and what the owner set over it (NULL: follow the producer).
+            db.run("ALTER TABLE metrics ADD COLUMN keep_json TEXT");
+            db.run("ALTER TABLE metrics ADD COLUMN keep_user TEXT");
+            // `day` is a UTC day, YYYY-MM-DD; `dims` is JSON of the kept dims with sorted keys.
+            db.run(`CREATE TABLE daily_totals (
+                metric_id INTEGER NOT NULL,
+                day TEXT NOT NULL,
+                dims TEXT NOT NULL,
+                count INTEGER NOT NULL,
+                sum REAL NOT NULL,
+                min REAL NOT NULL,
+                max REAL NOT NULL,
+                histogram TEXT NOT NULL,
+                context TEXT,
+                PRIMARY KEY(metric_id, day, dims)
+            ) WITHOUT ROWID`);
+            // `removed_at` set: the day's single events are gone, and only its totals answer for them.
+            db.run(`CREATE TABLE daily_state (
+                metric_id INTEGER NOT NULL,
+                day TEXT NOT NULL,
+                events INTEGER NOT NULL,
+                sum REAL NOT NULL,
+                totalled_at INTEGER NOT NULL,
+                removed_at INTEGER,
+                PRIMARY KEY(metric_id, day)
+            )`);
+        },
+    },
 ];

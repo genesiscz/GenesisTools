@@ -6,13 +6,14 @@
 // 392 MB (2026-10-23), so a row that counted the folder alone read ten times too small. All of /tmp/cc is not
 // measured: `du` over it took 75 s and 38 s of system CPU at 67 GB, too much for a band; `du` over one worktree took
 // 2 s. A press on the row opens the Session files sidebar. Each reading goes to `mods-log/tmp.jsonl`.
-import type { ElementTable, RenderElement } from "claude-code";
+import type { ElementTable, RenderElement, ToolCallInput } from "claude-code";
 import type { SessionWorktree, TmpReading, TmpUsage } from "../types";
 import { sessionDirOf } from "./agents-band";
 import { genesisProbe } from "./genesis";
-import { checkoutStatus } from "./git-band";
+import { canChangeFiles, checkoutStatus, TIMER_SHARED_MS } from "./git-band";
 import { liveAgo } from "./live";
 import { bareDescription } from "./model-label";
+import { everyWhileActive } from "./pace";
 import {
     type Feature,
     type Host,
@@ -497,6 +498,41 @@ async function subagentWorktrees(host: Host): Promise<Map<string, string>> {
 }
 
 /** Every worktree this session made or holds, with where it came from. Ones gone from disk are left out. */
+/** The sidebar's refresh runs: it takes no old answer. */
+let isPressed = false;
+/** When a call of this session last could have changed a worktree. */
+const touchedAt = new Map<string, number>();
+
+/** Notes the worktrees a call can have changed: the ones it names, else the one it runs in. */
+export function noteTouched(e: ToolCallInput, trees: readonly string[], cwd: string, at = Date.now()): void {
+    if (trees.length === 0 || !canChangeFiles(e)) {
+        return;
+    }
+
+    // The one it runs in too: `touch here.ts /other/worktree/new.ts` changes both.
+    const here = trees.filter((tree) => cwd === tree || cwd.startsWith(`${tree}/`));
+
+    for (const path of new Set([...namedPaths(e, trees), ...here])) {
+        // Calls of one turn can arrive here out of order: the newest touch stays.
+        touchedAt.set(path, Math.max(at, touchedAt.get(path) ?? 0));
+    }
+}
+
+/**
+ * How old a worktree's git status may be: as its size, 30 minutes, unless a call of this session touched it since. The
+ * sidebar's refresh asks anew. One session kept 28 worktrees, and asked git about each of them every five minutes: 4,204
+ * of the 7,194 status runs of 2026-12-30.
+ */
+export function statusMaxAge(path: string, now = Date.now()): number {
+    if (isPressed) {
+        return TIMER_SHARED_MS;
+    }
+
+    const touched = touchedAt.get(path);
+
+    return touched === undefined ? WORKTREE_EVERY_MS : Math.min(WORKTREE_EVERY_MS, Math.max(1, now - touched));
+}
+
 async function worktreesOf(host: Host, scratch: string, main: string): Promise<SessionWorktree[]> {
     const from = await subagentWorktrees(host);
     const scratchTrees = await host.list(`${scratch}/worktrees`).catch(() => []);
@@ -529,7 +565,12 @@ async function worktreesOf(host: Host, scratch: string, main: string): Promise<S
         [...from].map(async ([path, source]) => {
             const there = await host.exists(`${path}/.git`);
 
-            return { path, source, there, status: there ? await checkoutStatus(host, path) : undefined };
+            return {
+                path,
+                source,
+                there,
+                status: there ? await checkoutStatus(host, path, statusMaxAge(path)) : undefined,
+            };
         })
     );
 
@@ -548,6 +589,37 @@ async function worktreesOf(host: Host, scratch: string, main: string): Promise<S
     }
 
     return trees.sort((a, b) => (b.kb ?? 0) - (a.kb ?? 0));
+}
+
+/** Calls that ran during the first reading, before it named the worktrees. The reading notes them when it lands. */
+const earlyCalls: Array<{ e: ToolCallInput; cwd: string; at: number }> = [];
+
+/** What a call did to the folders of a reading: which statuses are old now, and which sizes need a walk. */
+function applyCall(host: Host, held: TmpReading, e: ToolCallInput, cwd: string, at: number): void {
+    noteTouched(
+        e,
+        held.worktrees.map((tree) => tree.path),
+        cwd,
+        at
+    );
+
+    if (e.tool !== "Bash" || !changesSize(e.command)) {
+        return;
+    }
+
+    // The folders the command names, else the one it ran in; the task output folder counts in the total too.
+    const known = [
+        held.scratch.path,
+        ...(held.tasks.path ? [held.tasks.path] : []),
+        ...held.worktrees.map((tree) => tree.path),
+    ];
+    const named = namedPaths(e, known);
+    const touched = named.length > 0 ? named : known.filter((path) => cwd === path || cwd.startsWith(`${path}/`));
+
+    if (touched.length > 0) {
+        markSizeStale(touched, at);
+        host.redraw("tmp-usage");
+    }
 }
 
 async function measure(host: Host): Promise<void> {
@@ -580,6 +652,11 @@ async function measure(host: Host): Promise<void> {
     };
 
     usage = reading;
+
+    for (const call of earlyCalls.splice(0)) {
+        applyCall(host, reading, call.e, call.cwd, call.at);
+    }
+
     host.redraw("tmp-usage");
     await logReading(host, "tmp", {
         folder: scratch,
@@ -605,7 +682,7 @@ export const tmpUsage: Feature = {
     async start(host) {
         const settings = (await settingsOf(host)).tmpUsage;
 
-        host.every(settings.minutes * 60_000, () => {
+        everyWhileActive(host, settings.minutes * 60_000, () => {
             void measureOnce(host);
         });
         host.every(5_000, () => {
@@ -616,23 +693,17 @@ export const tmpUsage: Feature = {
         void measureOnce(host);
     },
     async afterTool(host, e) {
-        if (e.tool !== "Bash" || !changesSize(e.command) || !usage) {
+        if (!usage && !measuring) {
             return;
         }
 
-        // The folders the command names, else the one it ran in; the task output folder counts in the total too.
-        const known = [
-            usage.scratch.path,
-            ...(usage.tasks.path ? [usage.tasks.path] : []),
-            ...usage.worktrees.map((tree) => tree.path),
-        ];
-        const named = namedPaths(e, known);
+        const at = Date.now();
         const cwd = await host.cwd();
-        const touched = named.length > 0 ? named : known.filter((path) => cwd === path || cwd.startsWith(`${path}/`));
 
-        if (touched.length > 0) {
-            markSizeStale(touched);
-            host.redraw("tmp-usage");
+        if (usage) {
+            applyCall(host, usage, e, cwd, at);
+        } else {
+            earlyCalls.push({ e, cwd, at });
         }
     },
     sidebars: [{ id: TMP_PANE, title: "Session files", draw: tmpPane }],
@@ -761,8 +832,12 @@ async function tmpPane(host: Host, kit: Kit): Promise<RenderElement> {
         isDim: true,
         hint: "Measure the scratch folder, the task output and every worktree again (du, about 2 s a worktree).",
         onPress: () => {
+            isPressed = true;
             void pressed(host, "tmp-refresh", "Measuring…", "busy")
                 .then(() => measureOnce(host))
+                .finally(() => {
+                    isPressed = false;
+                })
                 .then(() => pressed(host, "tmp-refresh", usage ? `Measured: ${sessionText(usage)}.` : "Measured."));
         },
     };

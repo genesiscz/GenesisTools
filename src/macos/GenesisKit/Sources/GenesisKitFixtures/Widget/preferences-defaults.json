@@ -31,6 +31,7 @@
     "hoverPreviews": true,
     "glassEffect": true,
     "panelBackground": "dark",
+    "workingMark": "smooth",
     "previewQuestion": true,
     "display": "",
     "providers": [],

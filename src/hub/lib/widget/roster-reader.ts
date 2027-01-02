@@ -45,17 +45,21 @@ const realTimer: RosterTimer = (callback, ms) => {
 const SETTLE_MS = 250;
 /**
  * The shortest pause between two requested runs, and the longest a steady stream of changes can stretch it to. The
- * longest is 30 s: a warm run reads ~9,000 sub-agent files and costs ~0.8 s of CPU, so a 15 s cap broke the 5% rule
+ * longest is 30 s: a warm run reads ~9,000 sub-agent files and costs ~0.8 s of CPU, so a 15 s cap broke the rule
  * below as soon as a run cost more than 0.75 s (2026-12-09: 2-3 s of CPU a minute on passes alone).
  */
-const MIN_GAP_MS = 4000;
+const MIN_GAP_MS = 10_000;
 const MAX_GAP_MS = 30_000;
+/** The pause while nobody can see the widget. The roster cache stays younger than `WIDGET_ROSTER_CACHE_MAX_AGE_MS`. */
+const AWAY_GAP_MS = 60_000;
 /**
  * The pause after a run is at least this many times the run's wall time (a loaded machine backs off) and its CPU
- * time (a steady stream of changes keeps the roster under 5% of a core: a warm run costs 0.1-0.5 s of CPU).
+ * time: a steady stream of changes keeps the roster under 3.3% of a core. A warm run costs 0.15 to 0.3 s of CPU, which is
+ * 5 to 9 s, so `MIN_GAP_MS` decides and the list is about 10 s old at most. A run that read each finished rollout again
+ * cost 0.65 s, and 20 times that was a pause of 13 s.
  */
 const GAP_PER_WALL = 10;
-const GAP_PER_CPU = 20;
+const GAP_PER_CPU = 30;
 
 function processCpuMs(): number {
     const { user, system } = process.cpuUsage();
@@ -86,6 +90,7 @@ export class WidgetRosterReader {
     private readonly parents = new Set<string>();
     private fullRead = false;
     private immediate = false;
+    private away = false;
     private scheduled: (() => void) | undefined;
     private startedAt = 0;
     private cpuAtStart = 0;
@@ -198,12 +203,29 @@ export class WidgetRosterReader {
         this.schedule();
     }
 
+    /** Nobody can see the widget (`away`): one run a minute. The first run after the return starts at once. */
+    setAway(away: boolean): void {
+        if (this.stopped || this.away === away) {
+            return;
+        }
+
+        this.away = away;
+        if (this.scheduled === undefined) {
+            return;
+        }
+
+        this.scheduled();
+        this.scheduled = undefined;
+        this.immediate ||= !away;
+        this.schedule();
+    }
+
     private schedule(): void {
         if (this.stopped || !this.wanted || this.pending !== undefined || this.scheduled !== undefined) {
             return;
         }
         const cost = Math.max(MIN_GAP_MS, this.lastDuration * GAP_PER_WALL, this.lastCpu * GAP_PER_CPU);
-        const gap = this.immediate ? 0 : Math.min(MAX_GAP_MS, cost);
+        const gap = this.immediate ? 0 : this.away ? AWAY_GAP_MS : Math.min(MAX_GAP_MS, cost);
         const delay = Math.max(SETTLE_MS, this.lastFinish + gap - this.now());
         this.scheduled = (this.options.timer ?? realTimer)(() => {
             this.scheduled = undefined;

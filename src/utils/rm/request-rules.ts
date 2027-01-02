@@ -64,6 +64,8 @@ export function ruleCoverage(
     }
 
     const covered: RmCoveredTarget[] = [];
+    const verdicts: Record<string, number> = {};
+    const pass: RmRuleContext = { ...ctx, pass: { outsideRepos: new Set() } };
     const denied = new Set(request.decided?.denied ?? []);
 
     for (const target of request.targets) {
@@ -92,12 +94,19 @@ export function ruleCoverage(
             continue;
         }
 
-        const verdict = evaluateTarget(judged, ctx);
+        const verdict = evaluateTarget(judged, pass);
+        const named = `${verdict.kind} ${verdict.rule}`;
+        verdicts[named] = (verdicts[named] ?? 0) + 1;
 
         if (verdict.kind === "allow") {
             covered.push({ target, verdict, content });
         }
     }
+
+    logger.debug(
+        { id: request.id, targets: request.targets.length, verdicts },
+        "rm: request checked against the rules"
+    );
 
     return covered;
 }

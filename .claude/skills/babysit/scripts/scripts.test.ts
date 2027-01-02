@@ -53,6 +53,7 @@ import {
     ownBuildOutput,
     ownSessionDirs,
     recentOpenFiles,
+    recentPending,
 } from "./tmp-reclaim";
 import { behindReport, behindUnified, lacksChanges } from "./unified-behind";
 import {
@@ -1574,6 +1575,48 @@ describe("round 1 regression guards", () => {
         expect(reads).toBe(2);
     });
 
+    test("a slow listing serves ten times as long as it took, so a busy Mac does not read one per entry", async () => {
+        let clock = 0;
+        let reads = 0;
+        const recent = recentOpenFiles(
+            5_000,
+            async () => {
+                reads++;
+                const takenAt = clock;
+                clock += 8_000;
+                return new OpenFiles([], takenAt);
+            },
+            () => clock
+        );
+        await recent();
+        clock = 80_000;
+        await recent();
+        expect(reads).toBe(1);
+        clock = 80_001;
+        await recent();
+        expect(reads).toBe(2);
+    });
+
+    test("recentPending shares one reading of the pending requests until it is too old", () => {
+        let clock = 0;
+        let reads = 0;
+        const pending = recentPending(
+            2_000,
+            () => {
+                reads++;
+                return [];
+            },
+            () => clock
+        );
+        pending();
+        clock = 2_000;
+        pending();
+        expect(reads).toBe(1);
+        clock = 2_001;
+        pending();
+        expect(reads).toBe(2);
+    });
+
     test("executable probes remain on disk after success and timeout", async () => {
         const original = Bun.spawn;
         const files: string[] = [];
@@ -2353,6 +2396,45 @@ describe("round 7 review regressions", () => {
             [orphan, legacy].sort()
         );
         expect(result.stdout.toString()).toContain('"live-quarantine":1');
+    });
+
+    test("a request recorded for an entry a killed apply had moved gets it back before the quarantine is deleted", () => {
+        const s = reclaimFixture();
+        const session = join(s.root, "cc", "fixture-project", "96969696-9999-4999-8999-999999999996");
+        const asideDir = join(session, "rm-aside", "20261101-000000-3-abcd");
+        fs.mkdirSync(asideDir, { recursive: true });
+        const copy = "z".repeat(20_000_000);
+        fs.writeFileSync(join(asideDir, "0-z-copy.txt"), copy);
+        const planOf = (result: ReturnType<typeof s.execute>) => /plan: (.+)/.exec(result.stdout.toString())?.[1] ?? "";
+
+        const first = planOf(s.execute(["--min-age-hours", "0"]));
+        const killed = s.execute(["--apply", "--plan", first], undefined, { TMP_RECLAIM_FIXTURE_KILL_APPLY: "1" });
+        expect({ code: killed.exitCode, moved: fs.existsSync(session) }).toEqual({ code: 9, moved: false });
+
+        const request: RmRequest = {
+            id: "z9gbg5",
+            createdAt: "2026-11-01T17:00:00.000Z",
+            cwd: s.root,
+            caller: { sessionId: "96969696-9999-4999-8999-999999999996", agent: "claude", project: "fixture-project" },
+            kind: "delete",
+            status: "pending",
+            asideDir,
+            targets: [],
+            reason: null,
+        };
+        saveRmRequest(request);
+
+        try {
+            const second = planOf(s.execute(["--min-age-hours", "0"]));
+            const applied = s.execute(["--apply", "--plan", second]);
+            expect({ code: applied.exitCode, err: applied.stderr.toString() }).toEqual({ code: 0, err: "" });
+            expect(fs.readFileSync(join(asideDir, "0-z-copy.txt"), "utf8")).toBe(copy);
+            // The 20 MB went back where they were, so they are not reported as freed.
+            expect(applied.stdout.toString()).toContain("about 0.00 GB");
+            expect(fs.readdirSync(s.root).filter((name) => name.startsWith(".tmp-reclaim-"))).toEqual([]);
+        } finally {
+            saveRmRequest({ ...request, status: "denied" });
+        }
     });
 
     test("reclaim lists an orphaned quarantine at the default age, since moving old entries into it made it new", () => {

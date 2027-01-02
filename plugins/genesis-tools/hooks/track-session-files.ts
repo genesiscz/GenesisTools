@@ -12,6 +12,7 @@ import {
     rmdirSync,
     statSync,
     unlinkSync,
+    utimesSync,
     writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -465,11 +466,27 @@ function recordFiles(sessionId: string, sessionFile: string, filePaths: string[]
     }
 
     const spool = readSpool(sessionFile);
-    for (const filePath of [...spool.filePaths, ...filePaths]) {
-        if (!sessionData.files.includes(filePath)) {
-            sessionData.files.push(filePath);
+    const known = new Set(sessionData.files);
+    const added = [...spool.filePaths, ...filePaths].filter((filePath) => !known.has(filePath));
+
+    // Most edits are to a file the session edited before. The file of a long session is large (747 KB on 2026-12-30), so
+    // such an edit only moves its time, which the clean-up of old sessions reads.
+    if (added.length === 0 && existsSync(sessionFile)) {
+        const now = new Date();
+
+        try {
+            utimesSync(sessionFile, now, now);
+            dropSpool(sessionFile, spool.spoolFiles);
+            return;
+        } catch (error) {
+            // The clean-up of old sessions can remove the file after the check. The write below makes it again.
+            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+                throw error;
+            }
         }
     }
+
+    sessionData.files.push(...new Set(added));
     sessionData.last_updated = new Date().toISOString();
 
     // Atomic write: write to temp file then rename (avoids torn JSON).
@@ -478,11 +495,15 @@ function recordFiles(sessionId: string, sessionFile: string, filePaths: string[]
     renameSync(tempFile, sessionFile);
 
     // Only after the session file holds them; a crash before this merges them again, harmlessly.
-    for (const spoolFile of spool.spoolFiles) {
+    dropSpool(sessionFile, spool.spoolFiles);
+}
+
+function dropSpool(sessionFile: string, spoolFiles: readonly string[]) {
+    for (const spoolFile of spoolFiles) {
         removeIfPresent(spoolFile);
     }
 
-    if (spool.spoolFiles.length > 0) {
+    if (spoolFiles.length > 0) {
         removeIfPresent(`${sessionFile}.pending`, "emptyDir");
     }
 }

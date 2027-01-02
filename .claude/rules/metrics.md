@@ -30,6 +30,16 @@ spool writer. The design: `.claude/plans/2026-11-11-MetricsTool.md`; the user do
   when it is grouped with time buckets at most); `checkpoint.list` reads only, like `catalog`. Commands: `checkpoint
   add|list|rm`, `query --group-by checkpoint`, `--where checkpoint=<name>`, `--since|--until checkpoint:<name>`,
   `events --checkpoint`, `tail --checkpoint`.
+- **Keep rules** (burst metrics; ADR 0168). `keep.ts` is the pass (one transaction per UTC day: totals written,
+  checked against the events, only then the events deleted; `daily_state.removed_at` marks a removed day),
+  `keep-query.ts` merges single events and `daily_totals` for a range with removed days, `histogram.ts` is the log
+  histogram (keys `"0"`, `+b`, `-b`, the same in SQL). A range without removed days takes the plain path, so keep
+  `store.query`'s first branch unchanged. A rule in force is the producer's `keep_json` with the owner's `keep_user`
+  over it; `define` never writes `keep_user`. The daily pass calls `runMetricsKeepStep` (`utils/compress/daily.ts`).
+  `query --context <name>` (`MetricQuery.context`) adds context numbers from events and totals (`addContext` in
+  `keep-query.ts`); SQL gives every group then, and the rows are sorted and limited after. A query without it keeps
+  its exact SQL.
+  A change of `prune`'s params bumps `METRICS_PROTOCOL`: an older service strips unknown keys and would delete.
 - **The dim-name rule.** A dim name matches `^[A-Za-z][A-Za-z0-9_]{0,39}$`, checked by `assertDimName` / `isDimName`
   in `dims.ts`, the one check between a name and SQL text. Every door calls it; values are always bound parameters.
   Build SQL only in `sql.ts`; a caller passes a `MetricQuery`, never SQL.

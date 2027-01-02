@@ -764,6 +764,7 @@ final class WidgetVisibilityTests: XCTestCase {
                 defaults: defaults, notificationNamespace: domain, observeExternalChanges: false))
         let coordinator = WidgetCoordinator(
             binaryPath: script.path, stateRoot: directory.path, openHub: { _ in }, model: model)
+        coordinator.screensUnseen = false
         return Fixture(directory: directory, coordinator: coordinator, defaults: defaults, domain: domain)
     }
 
@@ -880,15 +881,18 @@ final class WidgetVisibilityTests: XCTestCase {
         coordinator.model.writePreferences { $0.showWidget = true; $0.placement = "both" }
         XCTAssertTrue(shown.contains(.top), "placement both orders the top panel front")
         XCTAssertTrue(shown.contains(.right), "placement both orders the side panels front")
+        let both = coordinator.panelCount
 
         shown = []
         coordinator.model.writePreferences { $0.placement = "top" }
         XCTAssertTrue(shown.contains(.top))
         XCTAssertFalse(shown.contains(.right), "placement top shows no side panel")
+        XCTAssertEqual(coordinator.panelCount, 1, "a hidden panel would still observe the model")
 
         shown = []
         coordinator.model.writePreferences { $0.placement = "side" }
         XCTAssertFalse(shown.contains(.top), "placement side shows no top panel")
+        XCTAssertEqual(coordinator.panelCount, both - 1)
 
         shown = []
         coordinator.model.writePreferences { $0.placement = "both"; $0.topModules = ["capture"] }
@@ -922,6 +926,48 @@ final class WidgetVisibilityTests: XCTestCase {
         coordinator.alert([result])
         XCTAssertEqual(chimes.count, 0, "an agent result never alerts")
         XCTAssertNil(coordinator.model.alertPopup.item)
+
+        // Nobody can see the screen: it chimes, and the popup waits for the return.
+        coordinator.screensUnseen = true
+        coordinator.updateWatchAway()
+        XCTAssertTrue(coordinator.model.watchAway)
+        coordinator.alert([decision])
+        XCTAssertEqual(chimes, ["Glass"])
+        XCTAssertNil(coordinator.model.alertPopup.item, "a popup on a locked screen closes before anybody reads it")
+        coordinator.screensUnseen = false
+        coordinator.updateWatchAway()
+        XCTAssertFalse(coordinator.model.watchAway)
+        XCTAssertNil(coordinator.model.alertPopup.item, "the inbox does not list it any more, so the return opens nothing")
+        XCTAssertEqual(WidgetAlerts.stillWaiting([result, decision], listed: [result.id, decision.id]), [decision])
+        XCTAssertEqual(WidgetAlerts.stillWaiting([decision], listed: []), [], "answered or gone: no popup on the return")
+
+        // One the inbox still lists pops up on the return, without a second chime; also when the widget was off
+        // while the screen came back, so the return happens at the moment the widget is on again.
+        var listing = try XCTUnwrap(coordinator.model.snapshot)
+        listing.state.preferences = coordinator.model.preferences
+        listing.state.revision += 1
+        listing.notifications = WidgetInboxSummary(
+            unread: 0, needsAnswer: 1, complete: true, truncated: false,
+            sessions: [WidgetInboxSession(key: decision.key, unread: 0, needsAnswer: 1, latest: decision,
+                                          unreadItem: nil, pendingItem: decision, items: [decision])])
+        coordinator.model.receive([String(decoding: try JSONEncoder().encode(listing), as: UTF8.self)])
+        for widgetOffMeanwhile in [false, true] {
+            chimes = []
+            coordinator.model.collapse()
+            coordinator.screensUnseen = true
+            coordinator.updateWatchAway()
+            coordinator.alert([decision])
+            XCTAssertNil(coordinator.model.alertPopup.item)
+            if widgetOffMeanwhile { coordinator.model.writePreferences { $0.showWidget = false } }
+            coordinator.screensUnseen = false
+            coordinator.updateWatchAway()
+            if widgetOffMeanwhile { coordinator.model.writePreferences { $0.showWidget = true } }
+            XCTAssertFalse(coordinator.model.watchAway)
+            XCTAssertEqual(coordinator.model.alertPopup.item, decision, "off meanwhile: \(widgetOffMeanwhile)")
+            XCTAssertEqual(chimes, ["Glass"], "the return does not chime again")
+        }
+        coordinator.model.collapse()
+        chimes = []
 
         coordinator.alert([result, decision])
         XCTAssertEqual(chimes, ["Glass"], "one chime with the default sound")
@@ -1612,6 +1658,24 @@ final class EdgePanelControllerTests: XCTestCase {
         value.panel.alphaValue = 0
         value.panel.level = NSWindow.Level(rawValue: -1000)
         return value
+    }
+
+    func testOnlyAnOpenSidePanelHasASystemShadow() throws {
+        let value = try controller()
+        defer { value.panel.close() }
+        value.setPreviewSize(CGSize(width: 340, height: 200))
+        value.setPresentation(.compact, reduceMotion: true)
+        XCTAssertFalse(value.panel.hasShadow, "WindowServer redraws a clear window with a shadow at every update near it")
+        value.setPresentation(.preview, reduceMotion: true)
+        XCTAssertTrue(value.panel.hasShadow)
+        value.setPresentation(.compact, reduceMotion: true)
+        XCTAssertFalse(value.panel.hasShadow)
+    }
+
+    func testAClosingPanelOfTheSameHeightShrinksAlthoughAppKitRoundedItsWindow() {
+        let window = CGRect(x: 1312, y: 400, width: 744, height: 296)
+        XCTAssertTrue(EdgePanelGeometry.shrinks(from: window, to: CGRect(x: 2012, y: 399.2, width: 44, height: 295)))
+        XCTAssertFalse(EdgePanelGeometry.shrinks(from: window, to: CGRect(x: 2012, y: 390, width: 44, height: 320)))
     }
 
     func testTopNotchReceivesPointerAboveTheMenuBarWithoutRaisingSidePanels() throws {

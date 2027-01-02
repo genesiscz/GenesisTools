@@ -11,6 +11,9 @@ import { dlopen, FFIType, ptr } from "bun:ffi";
 import { logger } from "@genesiscz/utils/logger";
 
 const RUSAGE_INFO_V2 = 2;
+const RUSAGE_INFO_V4 = 4;
+/** Word offsets in `struct rusage_info_v4` (the uuid takes words 0 and 1). */
+const V4 = { userTime: 2, systemTime: 3, footprint: 9, diskRead: 18, diskWritten: 19, peakFootprint: 30 } as const;
 /** `struct rusage_info_v2`: uuid[16], then u64 user_time, system_time, pkg_idle_wkups, interrupt_wkups,
  *  pageins, wired_size, resident_size, phys_footprint. */
 const PHYS_FOOTPRINT_OFFSET = 16 + 7 * 8;
@@ -40,6 +43,53 @@ function load(): ProcRusage | null {
     }
 
     return procPidRusage;
+}
+
+/** What a process has used since it started. */
+export interface ProcessResources {
+    cpuMs: number;
+    /** Bytes that came from the disk; a read that the file cache answered is not in it. */
+    diskReadBytes: number;
+    diskWrittenBytes: number;
+    footprintBytes: number;
+    peakFootprintBytes: number;
+}
+
+let machTicksPerMs: number | undefined;
+
+/** The kernel counts CPU time in mach ticks: 1 ns on Intel, 125/3 ns on Apple silicon. */
+function ticksPerMs(): number {
+    if (machTicksPerMs === undefined) {
+        const words = new Uint32Array(2);
+        const lib = dlopen("libSystem.B.dylib", {
+            mach_timebase_info: { args: [FFIType.ptr], returns: FFIType.i32 },
+        });
+        const known = lib.symbols.mach_timebase_info(ptr(words)) === 0 && words[0] > 0;
+        machTicksPerMs = known ? (1_000_000 * words[1]) / words[0] : 1_000_000;
+    }
+
+    return machTicksPerMs;
+}
+
+/** Null when the process is gone, belongs to another user, or the platform cannot answer. */
+export function readProcessResources(pid: number): ProcessResources | null {
+    const rusage = load();
+    if (!rusage) {
+        return null;
+    }
+
+    const words = new BigUint64Array(BUFFER_BYTES / 8);
+    if (rusage(pid, RUSAGE_INFO_V4, ptr(words)) !== 0) {
+        return null;
+    }
+
+    return {
+        cpuMs: Number(words[V4.userTime] + words[V4.systemTime]) / ticksPerMs(),
+        diskReadBytes: Number(words[V4.diskRead]),
+        diskWrittenBytes: Number(words[V4.diskWritten]),
+        footprintBytes: Number(words[V4.footprint]),
+        peakFootprintBytes: Number(words[V4.peakFootprint]),
+    };
 }
 
 /** Bytes, or null when the platform or the call cannot answer. */

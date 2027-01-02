@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
-import { readdirSync, unlinkSync } from "node:fs";
+import { existsSync, readdirSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
@@ -54,6 +54,17 @@ export interface BuildOptions {
     /** Drop every row first. Needed to point an existing database at another root. */
     reset?: boolean;
     minFreeBytes?: number;
+    /**
+     * Keep a state file beside the database and list only the folders that changed since the last walk (see the state
+     * comment in native/clonesize.c). After `maxFullAgeMs` (default a week) everything is listed once again.
+     * `full` lists everything now and still writes the state.
+     */
+    incremental?: {
+        maxFullAgeMs?: number;
+        full?: boolean;
+        /** Fail with `no_state` instead of listing everything when there is no state file to start from. */
+        requireState?: boolean;
+    };
     /** Give up a folder whose listing makes no progress for this many seconds (default 10; 0 = never). */
     stallSeconds?: number;
     /** Extra environment for the C walker (tests only). */
@@ -65,9 +76,38 @@ export interface BuildOptions {
     now?: () => number;
 }
 
-/** The kernel stops scaling near 8 walker threads (benchmarks-du.md), so more only burns CPU. */
-export function defaultBuildThreads(): number {
-    return Math.max(1, Math.min(8, availableParallelism()));
+/**
+ * Private sizes wait for one lock in APFS: 8 walkers took 2.99 s and 19.7 CPU s where 2 took 3.07 s and 5.5
+ * (2026-12-29, benchmarks-du.md). A walk without them scales to about 4.
+ */
+export function defaultWalkThreads(withPrivate: boolean): number {
+    return Math.min(withPrivate ? 2 : 4, availableParallelism());
+}
+
+/** The walk's directory state belongs to one database: another root or option set would not fit it. */
+export function statePathFor(dbPath: string): string {
+    return `${dbPath}.dirs`;
+}
+
+/** What the state cannot show (a small old file that grows in place) is caught by a full walk this often. */
+export const FULL_WALK_MAX_AGE_MS = 7 * 24 * 3_600_000;
+
+/**
+ * Checking a folder waits for the disk, not for a lock: 1, 2, 4 and 8 walkers took 130, 64, 33 and 25 s for 1.66
+ * million folders, with 33, 33, 34 and 52 s of CPU (2026-12-29, benchmarks-du.md).
+ */
+const INCREMENTAL_THREADS = 8;
+
+/** The state file to start from, or undefined when this walk must list everything. */
+function usableState(db: Database, opts: BuildOptions, now: number): string | undefined {
+    const path = statePathFor(opts.db);
+
+    if (!opts.incremental || opts.incremental.full || opts.reset || !existsSync(path)) {
+        return undefined;
+    }
+
+    const lastFull = Number(getMeta(db, "last_full_walk_at_ms") ?? 0);
+    return now - lastFull < (opts.incremental.maxFullAgeMs ?? FULL_WALK_MAX_AGE_MS) ? path : undefined;
 }
 
 export function progressEvent(p: WalkProgress): ProgressEvent {
@@ -108,18 +148,23 @@ export function assertDiskFree(dbPath: string, minFreeBytes: number): void {
 
 /** The extent cache writes `<file>.tmp.<pid>` and renames; a killed scan leaves the temp file behind. */
 export function sweepOrphanTempFiles(dir: string): number {
+    return sweepDeadRunFiles(dir, (name) => /\.tmp\.(\d+)$/.exec(name)?.[1]);
+}
+
+/** Removes the files whose name holds the pid of a du run that is gone. */
+function sweepDeadRunFiles(dir: string, pidOf: (name: string) => string | undefined): number {
     let names: string[];
     try {
         names = readdirSync(dir);
     } catch (err) {
-        log.debug({ err, dir }, "no du cache folder to sweep");
+        log.debug({ err, dir }, "no folder to sweep");
         return 0;
     }
 
     let removed = 0;
     for (const name of names) {
-        const m = /\.tmp\.(\d+)$/.exec(name);
-        if (!m || !duRunGone(Number(m[1]))) {
+        const pid = pidOf(name);
+        if (!pid || !duRunGone(Number(pid))) {
             continue;
         }
 
@@ -133,6 +178,14 @@ export function sweepOrphanTempFiles(dir: string): number {
     }
 
     return removed;
+}
+
+/** A killed build leaves its walk state beside the database: `<db>.dirs.<pid>.tmp`. */
+export function sweepOrphanStateFiles(dbPath: string): number {
+    const prefix = `${basename(statePathFor(dbPath))}.`;
+    return sweepDeadRunFiles(dirname(dbPath), (name) =>
+        name.startsWith(prefix) ? /^(\d+)\.tmp$/.exec(name.slice(prefix.length))?.[1] : undefined
+    );
 }
 
 /** Snapshots younger than this are all kept, so two builds on one day can still be compared. */
@@ -180,6 +233,12 @@ export function applySnapshotRetention(
     return drop.length;
 }
 
+function dropFile(path: string | undefined): void {
+    if (path) {
+        rmSync(path, { force: true });
+    }
+}
+
 function flaggedPaths(nodes: WalkNode[], flag: number): string[] {
     const byId = new Map(nodes.map((n) => [n.i, n]));
     const pathOf = (n: WalkNode): string => {
@@ -200,7 +259,6 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
     const emit = opts.emit ?? (() => {});
     const startedAt = now();
     const root = canonicalDir(opts.root);
-    const threads = opts.threads ?? defaultBuildThreads();
     const withPrivate = opts.private !== false;
     const minDirBytes = opts.minDirBytes ?? INDEX_DEFAULTS.minDirBytes;
     const bigFileFloor = opts.bigFileFloor ?? INDEX_DEFAULTS.bigFileFloor;
@@ -227,8 +285,18 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                     );
                 }
 
+                const stateIn = usableState(db, opts, startedAt);
+                // Read under the lock: another writer may have removed the state since the caller looked.
+                if (!stateIn && opts.incremental?.requireState) {
+                    throw new IndexError("no_state", `${opts.db} has no walk state to start from.`);
+                }
+
+                const stateOut = opts.incremental ? `${statePathFor(opts.db)}.${process.pid}.tmp` : undefined;
+                const threads =
+                    opts.threads ??
+                    (stateIn ? Math.min(INCREMENTAL_THREADS, availableParallelism()) : defaultWalkThreads(withPrivate));
                 const swept = sweepDeadScans(db, startedAt);
-                const orphans = sweepOrphanTempFiles(toolDataDir("du", "cache"));
+                const orphans = sweepOrphanTempFiles(toolDataDir("du", "cache")) + sweepOrphanStateFiles(opts.db);
                 const options = {
                     minDirBytes,
                     bigFileFloor,
@@ -271,6 +339,8 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                         excludes,
                         includeCloud: opts.includeCloud === true,
                         stallSeconds: opts.stallSeconds,
+                        stateIn,
+                        stateOut,
                         env: opts.walkEnv,
                         signal: opts.signal,
                         onBlocked: (bl) => {
@@ -289,6 +359,7 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                     });
                 } catch (err) {
                     const aborted = opts.signal?.aborted === true;
+                    dropFile(stateOut);
                     finishScan(db, scanId, aborted ? "aborted" : "failed", now());
                     if (aborted) {
                         throw new IndexError("aborted", "The build was cancelled; the previous index is unchanged.");
@@ -298,6 +369,7 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                 }
 
                 if (walk.end.root_errno !== 0 || walk.nodes.length === 0) {
+                    dropFile(stateOut);
                     finishScan(db, scanId, "failed", now());
                     throw new IndexError("walk_failed", `Cannot read ${root} (errno ${walk.end.root_errno}).`);
                 }
@@ -349,12 +421,12 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                     if (opts.snapshot !== false) {
                         snapshotId = scanId;
                         db.run(
-                            "INSERT INTO snapshots (id, taken_at_ms, root, alloc_bytes, files, floor_bytes) VALUES (?, ?, ?, ?, ?, ?)",
-                            [scanId, now(), root, rootNode.a, rootNode.c, snapshotFloor]
+                            "INSERT INTO snapshots (id, taken_at_ms, root, alloc_bytes, files, floor_bytes, free_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            [scanId, now(), root, rootNode.a, rootNode.c, snapshotFloor, freeBytesAt(root)]
                         );
                         db.run(
-                            `INSERT INTO snapshot_dirs (snapshot_id, dir_id, alloc_bytes, logical_bytes, files)
-                         SELECT ?, id, alloc_bytes, logical_bytes, files FROM dirs
+                            `INSERT INTO snapshot_dirs (snapshot_id, dir_id, alloc_bytes, logical_bytes, files, private_bytes)
+                         SELECT ?, id, alloc_bytes, logical_bytes, files, private_bytes FROM dirs
                          WHERE (flags & ${DIR_FLAGS.gone}) = 0 AND alloc_bytes >= ?`,
                             [scanId, snapshotFloor]
                         );
@@ -378,6 +450,7 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                         excludes: SafeJSON.stringify(excludes),
                         include_cloud: opts.includeCloud === true ? "1" : "0",
                         last_build_scan_id: String(scanId),
+                        ...(walk.end.state === "used" ? {} : { last_full_walk_at_ms: String(startedAt) }),
                         tool_version: INDEX_DEFAULTS.toolVersion,
                     };
                     for (const [k, v] of Object.entries(meta)) {
@@ -400,11 +473,25 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                         walk_ms: walk.end.walk_ms,
                     });
                     db.run("UPDATE scans SET threads = ? WHERE id = ?", [walk.end.threads, scanId]);
+
+                    // A walk that did not read the old state leaves it behind the rows: the next one must not
+                    // take folder sums from before this walk out of it, also when saving the new state failed.
+                    if (walk.end.state !== "used") {
+                        dropFile(statePathFor(opts.db));
+                    }
+
                     db.run("COMMIT");
                 } catch (err) {
                     db.run("ROLLBACK");
+                    dropFile(stateOut);
                     finishScan(db, scanId, "failed", now());
                     throw err;
+                }
+
+                if (stateOut && walk.end.state_saved === 1) {
+                    renameSync(stateOut, statePathFor(opts.db));
+                } else {
+                    dropFile(stateOut);
                 }
 
                 const commitAt = now();
@@ -445,6 +532,15 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                     ingest_ms: commitAt - ingestStart,
                     elapsed_ms: doneAt - startedAt,
                     db_bytes: dbBytes(opts.db),
+                    ...(opts.incremental
+                        ? {
+                              incremental: {
+                                  used: walk.end.state === "used",
+                                  reused_dirs: walk.end.reused,
+                                  state: walk.end.state,
+                              },
+                          }
+                        : {}),
                 };
                 log.debug({ ...result, skipped_cloud: undefined, skipped_mounts: undefined }, "index build done");
                 return result;

@@ -25,6 +25,7 @@ import {
 } from "./cloud";
 import { ensureShim } from "./engine";
 import { type ScanDirsInput, type ScanDirsResult, scanDirs } from "./ffi-scan";
+import { levelThreads } from "./performance";
 import type { ClonesizeResult, CloudBackedFolder, GroupResult, ScanOptions } from "./types";
 
 // Group-count cap (mirrors native/clonesize.c). Cross-group sharing uses a BigInt
@@ -348,10 +349,7 @@ export async function scanWithBun(opts: ScanOptions): Promise<ClonesizeResult> {
     const shim = ensureShim();
     const excludes = new Set((opts.exclude ?? []).map((p) => resolve(p)));
 
-    let nthreads = opts.threads && opts.threads > 0 ? opts.threads : navigator.hardwareConcurrency || 8;
-    if (nthreads < 1) {
-        nthreads = 1;
-    }
+    const nthreads = opts.threads && opts.threads > 0 ? opts.threads : levelThreads(opts.performance);
 
     const endPlan = prof.start("plan(bfs)");
     const includeCloud = !!opts.includeCloud;

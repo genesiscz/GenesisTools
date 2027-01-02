@@ -16,8 +16,10 @@ import { registerCloudCommands } from "./lib/cloud-commands";
 import { compressedListing, registerCompressionCommands } from "./lib/compression";
 import { readVolumeInfo, scanPartners, scanWithC, scanWithCFfi } from "./lib/engine";
 import { diffScans, humanBytes, renderDiff, renderHuman, renderPartners, renderTree, renderVolume } from "./lib/format";
+import { registerGrowthCommands } from "./lib/growth/commands";
 import { registerIndexCommands } from "./lib/index/commands";
 import { durationToCutoff, intOpt } from "./lib/options";
+import { performanceOption, pickPerformance } from "./lib/performance";
 import { registerSizeCommand } from "./lib/size-command";
 import type { ClonesizeResult, Engine, ScanOptions } from "./lib/types";
 import { detectWorktreeExcludes } from "./lib/worktrees";
@@ -120,7 +122,12 @@ program
             .choices(["c-ffi", "c", "bun"])
             .default("c-ffi")
     )
-    .option("--threads <n>", "Worker threads (default: number of CPUs)", intOpt("--threads", { min: 1, max: 1024 }))
+    .addOption(performanceOption())
+    .option(
+        "--threads <n>",
+        "A fixed number of worker threads (default: what --performance decides)",
+        intOpt("--threads", { min: 1, max: 1024 })
+    )
     .option("--freeable", "Also sum per-file ATTR_CMNEXT_PRIVATESIZE (C engine only)")
     .option("--compressed", "List compressed files instead of scanning extents")
     .option("--json", "Print JSON (alias for --format json)")
@@ -170,6 +177,7 @@ program
             o: {
                 format: "human" | "json";
                 engine: Engine;
+                performance: unknown;
                 threads?: number;
                 freeable?: boolean;
                 compressed?: boolean;
@@ -185,6 +193,11 @@ program
                 diff?: string;
             }
         ) => {
+            const performanceMode = await pickPerformance(o.performance, "clonesize");
+            if (!performanceMode) {
+                return;
+            }
+
             const root = assertDir(dir);
             if (o.json) {
                 o.format = "json";
@@ -233,6 +246,7 @@ program
             const scanOpts: ScanOptions = {
                 path: root,
                 threads: o.threads,
+                performance: performanceMode,
                 freeable: o.freeable,
                 minBytes: o.minBytes,
                 depth,
@@ -304,7 +318,12 @@ program
     .description("Reconcile a whole volume: APFS used-bytes vs what a scan can actually see")
     .argument("[mount]", "Volume mount point", "/System/Volumes/Data")
     .addOption(new Option("--format <fmt>", "Output format").choices(["human", "json"]).default("human"))
-    .option("--threads <n>", "Worker threads (default: number of CPUs)", intOpt("--threads", { min: 1, max: 1024 }))
+    .addOption(performanceOption())
+    .option(
+        "--threads <n>",
+        "A fixed number of worker threads (default: what --performance decides)",
+        intOpt("--threads", { min: 1, max: 1024 })
+    )
     .option("--depth <n>", "Also print a per-directory tree down to depth N", intOpt("--depth", { min: 0 }))
     .option(
         "--include-cloud",
@@ -326,8 +345,19 @@ program
     .action(
         async (
             mount: string,
-            o: { format: "human" | "json"; threads?: number; depth?: number; includeCloud?: boolean }
+            o: {
+                format: "human" | "json";
+                performance: unknown;
+                threads?: number;
+                depth?: number;
+                includeCloud?: boolean;
+            }
         ) => {
+            const performanceMode = await pickPerformance(o.performance, "volume");
+            if (!performanceMode) {
+                return;
+            }
+
             const root = assertDir(mount);
             const vol = readVolumeInfo(root);
             logger.debug({ mount: root, used: vol.used_bytes }, "du: read volume attributes");
@@ -337,6 +367,7 @@ program
                 {
                     path: root,
                     threads: o.threads,
+                    performance: performanceMode,
                     depth: o.depth,
                     cacheDir: await cacheDir(),
                     includeCloud: o.includeCloud,
@@ -361,13 +392,26 @@ program
 // ---------------------------------------------------------------------------
 // clones
 // ---------------------------------------------------------------------------
+interface PartnersCliOptions {
+    against?: string;
+    format: "human" | "json";
+    performance: unknown;
+    threads?: number;
+    top?: number;
+}
+
 program
     .command("partners")
     .description("Find WHERE ELSE a directory's blocks live — the concrete clone partners")
     .argument("<dir>", "Directory whose shared blocks to trace")
     .option("--against <root>", "Where to search for partners (default: the dir's parent)")
     .addOption(new Option("--format <fmt>", "Output format").choices(["human", "json"]).default("human"))
-    .option("--threads <n>", "Worker threads (default: number of CPUs)", intOpt("--threads", { min: 1, max: 1024 }))
+    .addOption(performanceOption())
+    .option(
+        "--threads <n>",
+        "A fixed number of worker threads (default: what --performance decides)",
+        intOpt("--threads", { min: 1, max: 1024 })
+    )
     .option("--top <n>", "Rows to show (default 30)", intOpt("--top", { min: 1 }))
     .addHelpText(
         "after",
@@ -381,7 +425,12 @@ program
             `  ${toolCommand("du partners")} ~/repo/.worktrees/feat-x --against ~/repo`,
         ].join("\n")
     )
-    .action(async (dir: string, o: { against?: string; format: "human" | "json"; threads?: number; top?: number }) => {
+    .action(async (dir: string, o: PartnersCliOptions) => {
+        const performanceMode = await pickPerformance(o.performance, "partners");
+        if (!performanceMode) {
+            return;
+        }
+
         const target = assertDir(dir);
         const searchRoot = assertDir(o.against ?? resolve(target, ".."));
 
@@ -394,7 +443,13 @@ program
         }
 
         const t0 = performance.now();
-        const result = scanPartners({ target, root: searchRoot, threads: o.threads, top: o.top });
+        const result = scanPartners({
+            target,
+            root: searchRoot,
+            threads: o.threads,
+            performance: performanceMode,
+            top: o.top,
+        });
         const ms = performance.now() - t0;
         logger.debug({ target, searchRoot, partners: result.partner_files_total }, "du: partner scan complete");
 
@@ -415,7 +470,7 @@ program
     .argument("[dir]", "Directory to benchmark", ".")
     .option(
         "--threads <n>",
-        "Worker threads for both engines (default: CPUs)",
+        "Worker threads for both engines (default: each engine's own)",
         intOpt("--threads", { min: 1, max: 1024 })
     )
     .action(async (dir: string, o: { threads?: number }) => {
@@ -555,6 +610,7 @@ program
     });
 
 registerIndexCommands(program);
+registerGrowthCommands(program);
 registerCloudCommands(program);
 registerSizeCommand(program);
 

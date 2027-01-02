@@ -484,6 +484,7 @@ private extension KeyedDecodingContainer {
         case "previewView": return .init(wrappedValue: defaults.previewView)
         case "markReadOn": return .init(wrappedValue: defaults.markReadOn)
         case "previewEntryWidth": return .init(wrappedValue: defaults.previewEntryWidth)
+        case "workingMark": return .init(wrappedValue: defaults.workingMark)
         default: throw DecodingError.keyNotFound(key, .init(codingPath: codingPath, debugDescription: "Missing inbox preference"))
         }
     }
@@ -574,6 +575,8 @@ public struct WidgetPreferences: Codable, Equatable, Sendable {
     @WidgetInboxPreference public var markReadOn: String = "click"
     /// The hover list while an item was opened in it: "wide" (default, wider and taller until it closes) or "same".
     @WidgetInboxPreference public var previewEntryWidth: String = "wide"
+    /// How a working session's ring moves (`WorkingMotion`): "smooth" (default), "steps" or "still".
+    @WidgetInboxPreference public var workingMark: String = "smooth"
     /// The filter a session's inbox opens with: "all" (default), "inbox" or "decisions".
     public var inboxFilter: String
     /// The filter the inbox of every session opens with: "all" (default), "needs" or "unread".

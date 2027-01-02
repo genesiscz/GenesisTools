@@ -103,9 +103,20 @@ import {
     takeLinkedPullRequestNote,
     targetFor,
 } from "../hooks/links";
-import { forgetLive, liveAgo, liveDue, liveLeft, liveSince, liveWallAgo, setLiveSeconds } from "../hooks/live";
+import {
+    forgetLive,
+    liveAgo,
+    liveDue,
+    liveLeft,
+    liveSince,
+    liveWallAgo,
+    setLiveSeconds,
+    startLiveClock,
+    tickLive,
+} from "../hooks/live";
 import { bareDescription } from "../hooks/model-label";
 import { takesSeveral } from "../hooks/option-labels";
+import { everyWhileActive, noteActive } from "../hooks/pace";
 import {
     checkoutOf,
     forgetRepoMentions,
@@ -117,6 +128,7 @@ import {
     titleMatches,
     urlProject,
 } from "../hooks/pr-repos";
+import { REDRAWS, type RedrawReason } from "../hooks/redraws";
 import { modsSettings } from "../hooks/settings";
 import {
     afterTools,
@@ -146,17 +158,20 @@ import {
     changesSize,
     lockedToSession,
     markSizeStale,
+    noteTouched,
     pacedKbs,
     projectOf,
     samePath,
     sessionTotalKb,
     sizeAgeText,
+    statusMaxAge,
     statusOf,
     takeDueStale,
+    tmpUsage,
     worktreeMaxAgeS,
     worktreeSize,
 } from "../hooks/tmp-usage";
-import { callTimeText, clockOf, toolTimeClock } from "../hooks/tool-time";
+import { callTimeOf, callTimeText, clockOf, toolTimeClock } from "../hooks/tool-time";
 
 /** A Mac where every GenesisTools link opens, on an invented link host. */
 const ALL_LINKS: GenesisProbe = {
@@ -322,6 +337,125 @@ test("project lookup retries nonzero results and caches a successful lookup", as
     expect(calls).toBe(2);
 });
 
+test("a timer rests in a session where nothing happens, and catches up at once when something does", async () => {
+    const minute = 60_000;
+    let tick: () => void = () => undefined;
+    let runs = 0;
+    const host: Host = {
+        ...checkoutHost(),
+        every: (_ms, fn) => {
+            tick = fn;
+        },
+    };
+    const settle = () => new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    everyWhileActive(host, 3 * minute, () => {
+        runs++;
+    });
+
+    try {
+        noteActive();
+        tick();
+        await settle();
+        expect(runs).toBe(1);
+
+        // 31 minutes without a call, a request or a command: the setting's default is 30.
+        noteActive(Date.now() - 31 * minute);
+        tick();
+        tick();
+        await settle();
+        expect(runs).toBe(1);
+
+        noteActive();
+        expect(runs).toBe(2);
+        noteActive();
+        expect(runs).toBe(2);
+    } finally {
+        noteActive();
+    }
+});
+
+test("a resting timer still runs every 30 minutes, and with 0 idle minutes it never rests", async () => {
+    const minute = 60_000;
+    const settle = () => new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    const began = Date.now();
+    let passed = 0;
+
+    /** How often a timer of 3 minutes ran at each of these minutes, in a session that did nothing since the start. */
+    const runsAt = async (minutes: number[], idleMinutes: number) => {
+        let tick: () => void = () => undefined;
+        let runs = 0;
+        passed = 0;
+        forgetSettings();
+        noteActive(began);
+        everyWhileActive(
+            {
+                ...checkoutHost(),
+                every: (_ms, fn) => {
+                    tick = fn;
+                },
+                read: async (path) => {
+                    if (path.endsWith("/hooks.json")) {
+                        return JSON.stringify({ mods: { polls: { idleMinutes } } });
+                    }
+                    throw new Error(`no file ${path}`);
+                },
+            },
+            3 * minute,
+            () => {
+                runs++;
+            },
+            () => began + passed
+        );
+        const seen: number[] = [];
+        for (const at of minutes) {
+            passed = at * minute;
+            tick();
+            await settle();
+            seen.push(runs);
+        }
+        return seen;
+    };
+
+    try {
+        // The run at 28 minutes is the last one of the active time, so the next one comes at 58.
+        expect(await runsAt([28, 31, 57, 59, 62], 30)).toEqual([1, 1, 1, 2, 2]);
+        expect(await runsAt([28, 31, 57, 59, 62], 0)).toEqual([1, 2, 3, 4, 5]);
+    } finally {
+        forgetSettings();
+        noteActive();
+    }
+});
+
+test("session files: a worktree's status is as old as its size until a call of the session touches it", () => {
+    const now = Date.now();
+    expect(statusMaxAge("/work/untouched", now)).toBe(30 * 60_000);
+
+    const trees = ["/work/touched-wt", "/work/other-wt"];
+    const call = (tool: string, input: object) => ({ tool, ...input }) as Parameters<typeof noteTouched>[0];
+    noteTouched(call("Bash", { command: "git -C /work/touched-wt status" }), trees, "/work/main");
+    noteTouched(call("Read", { file_path: "/work/touched-wt/a.ts" }), trees, "/work/touched-wt");
+    expect(statusMaxAge("/work/touched-wt")).toBe(30 * 60_000);
+
+    noteTouched(call("Bash", { command: "touch /work/touched-wt/new.ts" }), trees, "/work/main");
+    expect(statusMaxAge("/work/touched-wt")).toBeLessThan(1000);
+    // The next reading, five minutes later, takes only an answer that came after the call.
+    expect(statusMaxAge("/work/touched-wt", Date.now() + 5 * 60_000)).toBeLessThan(5 * 60_000 + 1000);
+    expect(statusMaxAge("/work/other-wt")).toBe(30 * 60_000);
+    // A call that names no worktree touches the one it runs in.
+    noteTouched(call("Bash", { command: "bun run build" }), trees, "/work/other-wt/src");
+    expect(statusMaxAge("/work/other-wt")).toBeLessThan(1000);
+
+    // A call that names another worktree can still write where it runs.
+    const pair = ["/work/here-wt", "/work/there-wt"];
+    const at = Date.now();
+    noteTouched(call("Bash", { command: "touch a.ts /work/there-wt/b.ts" }), pair, "/work/here-wt", at);
+    expect(statusMaxAge("/work/here-wt", at + 100)).toBe(100);
+    expect(statusMaxAge("/work/there-wt", at + 100)).toBe(100);
+    // An earlier call that finishes its notes later does not move the touch back.
+    noteTouched(call("Bash", { command: "bun run build" }), pair, "/work/here-wt", at - 60_000);
+    expect(statusMaxAge("/work/here-wt", at + 100)).toBe(100);
+});
+
 test("session files restore measured sizes, persist new sizes and pace known worktrees", async () => {
     forgetGenesisProbe();
     const base = checkoutHost();
@@ -363,6 +497,64 @@ test("session files restore measured sizes, persist new sizes and pace known wor
         expect(isRecord(measured) && measured.kb).toBe(200);
     } finally {
         forgetGenesisProbe();
+    }
+});
+
+test("session files: a call during the first reading still makes its worktree's status old", async () => {
+    forgetSettings();
+    const base = checkoutHost();
+    const scratch = "/tmp/cc/main/sess-1";
+    const tree = `${scratch}/worktrees/early-wt`;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let drawn = () => {};
+    const reading = new Promise<void>((resolve) => {
+        drawn = resolve;
+    });
+    const host: Host = {
+        ...base,
+        async run(argv, init) {
+            if (argv.includes("worktree")) {
+                await held;
+            }
+
+            return base.run(argv, init);
+        },
+        async read(path) {
+            return path.endsWith("/hooks.json")
+                ? JSON.stringify({ mods: { tmpUsage: { enabled: true } } })
+                : base.read(path);
+        },
+        async list(path) {
+            return path === `${scratch}/worktrees`
+                ? [{ name: "early-wt", kind: "dir", size: 0, mtimeMs: 0, isLink: false }]
+                : [];
+        },
+        async exists(path) {
+            return path === `${tree}/.git`;
+        },
+        redraw(reason) {
+            if (reason === "tmp-usage") {
+                drawn();
+            }
+        },
+    };
+
+    try {
+        await tmpUsage.start?.(host);
+        await tmpUsage.afterTool?.(host, {
+            tool: "Bash",
+            command: `touch ${tree}/new.ts`,
+        } as Parameters<typeof noteTouched>[0]);
+        expect(statusMaxAge(tree)).toBe(30 * 60_000);
+        release();
+        await reading;
+        expect(statusMaxAge(tree)).toBeLessThan(60_000);
+    } finally {
+        release();
+        forgetSettings();
     }
 });
 
@@ -1685,33 +1877,33 @@ test("live times: the text, and when it next changes", async () => {
     setLiveSeconds("always");
     expect(liveAgo(now - 14_250, { now })).toBe("14s ago");
     // "14s" reads "15s" in 750 ms.
-    expect(liveDue()).toBe(now + 750);
+    expect(liveDue("band")).toBe(now + 750);
     expect(liveSince(now - 125_000, now)).toBe("2m 05s");
     expect(liveLeft(now + 4 * 60_000 + 500, { now })).toBe("4m 00s");
-    expect(liveDue()).toBe(now + 500);
+    expect(liveDue("band")).toBe(now + 500);
 
     // `mods.live.seconds` `last-minute` (the default): over a minute a time moves once a minute, since each change
-    // redraws every row of the transcript; under a minute it counts in seconds.
+    // draws the whole band again; under a minute it counts in seconds.
     forgetLive();
     expect(liveSince(now - 125_000, now)).toBe("2m");
-    expect(liveDue()).toBe(now + 55_000);
+    expect(liveDue("band")).toBe(now + 55_000);
     expect(liveSince(now - 14_250, now)).toBe("14s");
     forgetLive();
     expect(liveLeft(now + 4 * 60_000 + 500, { now })).toBe("5m");
-    expect(liveDue()).toBe(now + 500);
+    expect(liveDue("band")).toBe(now + 500);
     forgetLive();
     // 1m 20s left reads "2m" until 1m 00s is left, then counts in seconds.
     expect(liveLeft(now + 80_000, { now })).toBe("2m");
-    expect(liveDue()).toBe(now + 20_000);
+    expect(liveDue("band")).toBe(now + 20_000);
     expect(liveLeft(now + 42_000, { now })).toBe("42s");
 
     // Minutes only change once a minute, so a dim chip does not redraw every second.
     forgetLive();
     expect(liveLeft(now + 4 * 60_000 + 500, { now, unit: "minute" })).toBe("5m");
-    expect(liveDue()).toBe(now + 500);
+    expect(liveDue("band")).toBe(now + 500);
     forgetLive();
     expect(liveAgo(now - 3 * 60_000 - 1_000, { now, unit: "minute" })).toBe("3m ago");
-    expect(liveDue()).toBe(now + 59_000);
+    expect(liveDue("band")).toBe(now + 59_000);
 });
 
 test("tool time: wall-clock minutes, so every row changes at the same minute", async () => {
@@ -1725,13 +1917,99 @@ test("tool time: wall-clock minutes, so every row changes at the same minute", a
     expect(liveWallAgo(now - 5 * minute, now)).toBe("5m ago");
     expect(liveWallAgo(now - 125 * minute, now)).toBe("2h ago");
     // Each call noted the same due time: the next whole minute.
-    expect(liveDue()).toBe(1_001 * minute);
+    expect(liveDue("rows")).toBe(1_001 * minute);
+
+    // With only rows older than an hour, the next change is the next whole hour: 125 minutes read "2h ago" for 55 more.
+    forgetLive();
+    expect(liveWallAgo(now - 125 * minute, now)).toBe("2h ago");
+    expect(liveDue("rows")).toBe(1_055 * minute);
+    expect(liveWallAgo(now - 125 * minute, 1_055 * minute)).toBe("3h ago");
 
     const at = new Date(2026, 10, 13, 9, 5, 7).getTime();
     expect(clockOf(at)).toBe("09:05:07");
     expect(callTimeText(at, { ago: false })).toBe("09:05:07");
     expect(callTimeText(at, { ago: true, now: at + 3 * minute })).toBe("09:05:07 (3m ago)");
     forgetLive();
+});
+
+test("live times: the clock of a freshly loaded mod draws the rows once, so their times move on", () => {
+    const asked: (string | undefined)[] = [];
+    let tick: () => void = () => undefined;
+    forgetLive();
+    startLiveClock({
+        ...checkoutHost(),
+        every: (_ms, fn) => {
+            tick = fn;
+        },
+        redraw: (why) => void asked.push(why),
+    });
+    tick();
+    tick();
+    expect(asked).toEqual(["live"]);
+    forgetLive();
+});
+
+test("live times: a time of the band redraws the band, and only a row's time redraws the rows", () => {
+    const now = 1_000 * 60_000;
+    const asked: (string | undefined)[] = [];
+    const host = { redraw: (why?: RedrawReason) => void asked.push(why) };
+
+    forgetLive();
+    liveAgo(now - 14_000, { now });
+    tickLive(host, now + 999);
+    expect(asked).toEqual([]);
+    tickLive(host, now + 1_000);
+    expect(asked.map((why) => why && REDRAWS[why as RedrawReason])).toEqual(["band"]);
+
+    // A row's minute draws the band too, so the band asks for no second redraw.
+    liveAgo(now - 14_000, { now });
+    liveWallAgo(now - 5 * 60_000, now);
+    tickLive(host, now + 60_000);
+    tickLive(host, now + 61_000);
+    expect(asked.slice(1).map((why) => why && REDRAWS[why as RedrawReason])).toEqual(["rows"]);
+    forgetLive();
+});
+
+test("tool time: a finished row with no noted start asks the session state once, a running one again", async () => {
+    let asked = 0;
+    let startedAt: number | undefined;
+    const engine = {
+        state: {
+            get: async () => {
+                asked++;
+                return { value: startedAt, version: 0 };
+            },
+        },
+    } as unknown as Parameters<typeof callTimeOf>[0];
+    const host: Host = {
+        ...checkoutHost(),
+        read: async (path) => {
+            if (path.endsWith("/hooks.json")) {
+                return JSON.stringify({ mods: { toolTime: { enabled: true, ago: false } } });
+            }
+            throw new Error(`no file ${path}`);
+        },
+    };
+    forgetSettings();
+
+    try {
+        const running = ["toolu_time_a", "toolu_time_b"];
+        expect(await callTimeOf(engine, host, running, { isRunning: true })).toBeUndefined();
+        expect(await callTimeOf(engine, host, running, { isRunning: true })).toBeUndefined();
+        expect(asked).toBe(4);
+
+        startedAt = new Date(2026, 10, 13, 9, 5, 7).getTime();
+        expect(await callTimeOf(engine, host, running)).toBe("09:05:07");
+        startedAt = undefined;
+        asked = 0;
+
+        const resumed = ["toolu_time_c", "toolu_time_d"];
+        expect(await callTimeOf(engine, host, resumed)).toBeUndefined();
+        expect(await callTimeOf(engine, host, resumed)).toBeUndefined();
+        expect(asked).toBe(2);
+    } finally {
+        forgetSettings();
+    }
 });
 
 for (const askRow of [false, true]) {
@@ -4969,6 +5247,56 @@ test("the agents band lists the session's running codex and grok workers from to
     expect(workersOf("not json", "sess-1")).toEqual([]);
 });
 
+test("the band asks for the session's workers only, and an older CLI for the whole tree", async () => {
+    const asksOf = async (knowsWorkers: boolean) => {
+        forgetAgentDetails();
+        forgetSettings();
+        forgetGenesisProbe();
+        const base = checkoutHost();
+        const asks: string[] = [];
+        const answer = (exitCode: number, stdout: string, stderr = "") => ({
+            exitCode,
+            stdout,
+            stderr,
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+        });
+        const host: Host = {
+            ...base,
+            async storeGet() {
+                return { "sess-1": true };
+            },
+            async read(file) {
+                return file.endsWith("hooks.json")
+                    ? JSON.stringify({ mods: { agentsBand: { enabled: true } } })
+                    : base.read(file);
+            },
+            async run(argv, init) {
+                if (argv[1] === "genesis-tools") {
+                    return answer(0, JSON.stringify({ tools: true, links: {} }));
+                }
+
+                if (argv[1] !== "hub") {
+                    return base.run(argv, init);
+                }
+
+                asks.push(argv.slice(3).join(" "));
+                return argv.includes("--workers") && !knowsWorkers
+                    ? answer(1, "", "error: unknown option '--workers'")
+                    : answer(0, JSON.stringify({ parents: [] }));
+            },
+        };
+        await refreshAgentDetails(host);
+        forgetAgentDetails();
+        forgetSettings();
+        forgetGenesisProbe();
+        return asks;
+    };
+
+    expect(await asksOf(true)).toEqual(["--session sess-1 --workers --json"]);
+    expect(await asksOf(false)).toEqual(["--session sess-1 --workers --json", "--session sess-1 --json"]);
+});
+
 test("a failed workers read waits 30 s, doubling with each failure in a row, at most 5 minutes", () => {
     expect([1, 2, 3, 4, 5, 9].map(workersRetryMs)).toEqual([30_000, 60_000, 120_000, 240_000, 300_000, 300_000]);
 });
@@ -5773,6 +6101,91 @@ function agentRow(id: string, description: string, status: AgentRow["status"]): 
         hasRow: true,
     };
 }
+
+test("a change of the band draws the band again and no row of the transcript", async ($, on) => {
+    const clock = mock.clock(on);
+    mock.store(on);
+    mock.env(on, { HOME: "/home/test" });
+    on("fs.read", async (_$, e) => {
+        if (e.path.endsWith("/hooks.json")) {
+            return { value: JSON.stringify({ mods: { git: { enabled: true }, askRow: { enabled: true } } }) };
+        }
+
+        throw new Error(`no file ${e.path}`);
+    });
+    on("fs.list", async () => ({ value: [] }));
+    on("fs.exists", async () => ({ value: false }));
+    on("fs.stat", async (_$, e) => {
+        throw new Error(`no file ${e.path}`);
+    });
+    on("session.id", async () => ({ value: "sess-rows" }));
+    on("session.cwd", async () => ({ value: "/repo" }));
+    on("session.messages", async () => ({ value: [] }));
+    on("agent.list", async () => ({ value: [] }));
+    on("ui.panes", async () => ({ value: [] }));
+    on("ui.status", async () => ({ value: undefined }));
+    on("process.run", async () => ({
+        value: { exitCode: 0, stdout: "", stderr: "", isStdoutTruncated: false, isStderrTruncated: false },
+    }));
+    on("session.start", async (_$, e) => ({ cwd: e.cwd }));
+    on("command.register", async (_$, e) => ({ value: { command: e.name } }));
+    const drawn = { band: 0, row: 0 };
+    on("ui.render", { component: "AbovePrompt" }, async ($, e) => {
+        drawn.band += 1;
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>engine band</Text>;
+    });
+    on("ui.render", { component: "ToolUse" }, async ($, e) => {
+        drawn.row += 1;
+        const { Text } = $.ui.resolve(e);
+
+        return <Text>engine row</Text>;
+    });
+
+    await $.session.start({ cwd: "/repo", surface: "terminal", isInteractive: true });
+    await clock.settle();
+    const row = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "ToolUse",
+        requestId: "toolu_row",
+        props: {
+            tool_use_id: "toolu_row",
+            tool: "Read",
+            input: { file_path: "/repo/a.ts" },
+            isRunning: false,
+            isErrored: false,
+            isInterrupted: false,
+        },
+    });
+    const band = await $.ui.mount({
+        plugin: "genesis-tools-mods",
+        surface: "terminal",
+        component: "AbovePrompt",
+        props: {
+            hasSurvey: false,
+            isCollapsed: false,
+            isWorking: true,
+            maxRows: 10,
+            bodyColumns: 120,
+            scroll: { offset: 0, bodyRows: 10 },
+            view: {},
+        },
+        requestId: "band",
+    });
+    await clock.advance(1_000);
+    const before = { ...drawn };
+
+    // Every press and every reading of the git band asks for a redraw of the band.
+    await $.command.run({ ...gitCommand, args: "off" });
+    await clock.advance(1_000);
+
+    expect(drawn.band).toBeGreaterThan(before.band);
+    expect(drawn.row).toBe(before.row);
+    await band.unmount();
+    await row.unmount();
+});
 
 test("the band above the prompt draws while every engine call of its rows is held, and redraws when the held reads end", async ($, on) => {
     const clock = mock.clock(on);

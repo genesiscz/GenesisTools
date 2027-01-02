@@ -25,6 +25,12 @@ public enum WidgetAlerts {
         items.filter(\.needsAnswer).max { $0.at < $1.at } ?? items.max { $0.at < $1.at }
     }
 
+    /// The alerts of a locked or sleeping screen that still wait when somebody is back: an answer elsewhere, or an item
+    /// that left the inbox, needs no popup any more.
+    static func stillWaiting(_ held: [WidgetInboxItem], listed: Set<String>) -> [WidgetInboxItem] {
+        held.filter { $0.needsAnswer && listed.contains($0.id) }
+    }
+
     /// The popup's first line: "Decision 4", "New question", "New answer". Sentence case, one word per thing.
     /// The id of the staged reminder's popup item (`WidgetCoordinator.remindStaged`).
     public static let stagedReminderID = "widget.staged-reminder"

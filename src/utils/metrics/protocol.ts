@@ -8,6 +8,8 @@ import {
     type MetricCatalogEntry,
     type MetricCheckpoint,
     type MetricEventsResult,
+    type MetricKeepEntry,
+    type MetricPruneResult,
     type MetricQueryResult,
     type SpoolFileState,
     WHERE_OPS,
@@ -18,7 +20,7 @@ import {
  * (`service.ts`) answers each method through a handler table keyed by the same names, so a method without a handler
  * is a compile error.
  */
-export const METRICS_PROTOCOL = 1;
+export const METRICS_PROTOCOL = 2;
 
 /** The one subscription: every event the service takes in, optionally of one project and metric. */
 export const METRICS_EVENT = "event";
@@ -59,6 +61,7 @@ export const queryParamsSchema = filterSchema.extend({
     aggregates: z.array(z.enum(METRIC_AGGREGATES)).optional(),
     sort: z.object({ by: z.string(), descending: z.boolean() }).optional(),
     limit: z.number().int().positive().optional(),
+    context: z.array(z.string()).optional(),
 });
 
 export const eventsParamsSchema = filterSchema.extend({
@@ -111,6 +114,14 @@ export const METRICS_METHODS = {
         unit: z.string().optional(),
         description: z.string().optional(),
         dims: z.array(z.string()).optional(),
+        // `checkKeep` (`dims.ts`) checks it, so every door refuses it with the same words.
+        keep: z
+            .object({
+                days: z.number(),
+                dims: z.array(z.string()),
+                context: z.record(z.string(), z.enum(["sum", "max"])).optional(),
+            })
+            .optional(),
     }),
     ingest: ingestParamsSchema,
     query: queryParamsSchema,
@@ -118,7 +129,13 @@ export const METRICS_METHODS = {
     catalog: z.object({}),
     drain: z.object({}),
     status: z.object({}),
-    prune: z.object({ before: z.number() }),
+    prune: z.object({ before: z.number().optional(), dryRun: z.boolean().optional(), compact: z.boolean().optional() }),
+    "keep.set": z.object({
+        project: z.string().min(1),
+        metric: z.string().min(1),
+        keep: z.union([z.number().int().min(1), z.literal("forever"), z.literal("default")]),
+    }),
+    "keep.list": z.object({}),
     "checkpoint.add": checkpointAddParamsSchema,
     /** Reads only, like `catalog`: it never drains the spool. */
     "checkpoint.list": z.object({ project: z.string().min(1).optional() }),
@@ -150,7 +167,9 @@ export interface MetricsResults {
     catalog: MetricCatalogEntry[];
     drain: DrainResult;
     status: MetricsStatus;
-    prune: { removed: number };
+    prune: MetricPruneResult;
+    "keep.set": MetricKeepEntry;
+    "keep.list": MetricKeepEntry[];
     "checkpoint.add": MetricCheckpoint;
     "checkpoint.list": MetricCheckpoint[];
     "checkpoint.remove": { removed: boolean };
