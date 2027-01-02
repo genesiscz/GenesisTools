@@ -53,28 +53,43 @@ enum LayerSteps {
 
 /// Whether somebody uses the Mac, for the marks that move smoothly only then. One timer waits for the moment when nobody
 /// has touched the Mac for `awayAfter`, and only while such a mark runs; after that the next input event ends the pause.
+/// A process without Accessibility trust gets no key event of another app, so there a second check every
+/// `awayCheckEvery` seconds reads the idle time while a mark runs during the pause. It does not draw.
 @MainActor
 final class MotionPace {
     /// Tests replace it.
     static var shared = MotionPace()
     static let awayAfter: TimeInterval = 300
+    static let awayCheckEvery: TimeInterval = 10
 
     private(set) var isSomebodyHere = true
     private let idleSeconds: @MainActor () -> TimeInterval
+    private let keysReachUs: @MainActor () -> Bool
     private let marks = NSHashTable<LoopingLayerView>.weakObjects()
     private var timer: Timer?
     private var monitors: [Any] = []
 
-    init(idleSeconds: @escaping @MainActor () -> TimeInterval = { ActivityRecorder.idleSeconds() }) {
+    init(idleSeconds: @escaping @MainActor () -> TimeInterval = { ActivityRecorder.idleSeconds() },
+         keysReachUs: @escaping @MainActor () -> Bool = { AXIsProcessTrusted() }) {
         self.idleSeconds = idleSeconds
+        self.keysReachUs = keysReachUs
     }
+
+    /// The check that waits during the pause, if any. Tests fire it.
+    var awayCheck: Timer? { !isSomebodyHere && timer?.isValid == true ? timer : nil }
 
     func follow(_ mark: LoopingLayerView) {
         marks.add(mark)
-        if timer == nil, isSomebodyHere { look() }
+        if timer == nil { look() }
     }
 
-    func forget(_ mark: LoopingLayerView) { marks.remove(mark) }
+    func forget(_ mark: LoopingLayerView) {
+        marks.remove(mark)
+        if !isSomebodyHere, marks.anyObject == nil {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
 
     /// Somebody there: look again when the pause could be long enough. Nobody: slow down and wait for an event.
     func look() {
@@ -82,14 +97,23 @@ final class MotionPace {
         timer = nil
         guard marks.anyObject != nil || !isSomebodyHere else { return }
         let idle = idleSeconds()
-        guard idle < Self.awayAfter else { return become(here: false) }
-        let next = Timer(timeInterval: max(1, Self.awayAfter - idle), repeats: false) { [weak self] _ in
+        guard idle < Self.awayAfter else {
+            become(here: false)
+            if marks.anyObject != nil, !keysReachUs() { lookAgain(in: Self.awayCheckEvery, tolerance: 5) }
+            return
+        }
+        lookAgain(in: max(1, Self.awayAfter - idle), tolerance: 30)
+        become(here: true)
+    }
+
+    private func lookAgain(in seconds: TimeInterval, tolerance: TimeInterval) {
+        timer?.invalidate()
+        let next = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.look() }
         }
-        next.tolerance = 30
+        next.tolerance = tolerance
         RunLoop.main.add(next, forMode: .common)
         timer = next
-        become(here: true)
     }
 
     private func become(here: Bool) {

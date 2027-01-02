@@ -223,6 +223,66 @@ final class SpinningArcTests: XCTestCase {
         XCTAssertEqual(positions(), 50, "the first input brings the smooth turn back")
     }
 
+    func testWithoutAccessibilityTrustACheckEndsThePauseThatTypingCannot() throws {
+        _ = NSApplication.shared
+        let (sees, shared) = (LoopingLayerView.sees, MotionPace.shared)
+        var idle = 0.0
+        var trusted = false
+        LoopingLayerView.sees = { _ in true }
+        MotionPace.shared = MotionPace(idleSeconds: { idle }, keysReachUs: { trusted })
+        defer { (LoopingLayerView.sees, MotionPace.shared) = (sees, shared) }
+        let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let ring = SpinningArc.ArcView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        ring.configure(color: NSColor.blue.cgColor, lineWidth: 2, trim: 0.12...0.78, period: 1.65, spinning: true)
+        window.contentView = ring
+        let arc = try XCTUnwrap(ring.layer?.sublayers?.first)
+        let positions = { (arc.animation(forKey: "genesis.spin") as? CAKeyframeAnimation)?.values?.count }
+        XCTAssertNil(MotionPace.shared.awayCheck, "somebody is there")
+        idle = MotionPace.awayAfter
+        MotionPace.shared.look()
+        XCTAssertEqual(positions(), 13)
+        idle = 0
+        try XCTUnwrap(MotionPace.shared.awayCheck, "no key of another app reaches this process").fire()
+        XCTAssertEqual(positions(), 50, "typing ends the pause at the next check")
+        idle = MotionPace.awayAfter
+        MotionPace.shared.look()
+        XCTAssertNotNil(MotionPace.shared.awayCheck)
+        ring.removeFromSuperview()
+        XCTAssertNil(MotionPace.shared.awayCheck, "no mark runs, so nothing waits")
+        idle = 0
+        MotionPace.shared.look()
+        trusted = true
+        window.contentView = ring
+        idle = MotionPace.awayAfter
+        MotionPace.shared.look()
+        XCTAssertNil(MotionPace.shared.awayCheck, "a trusted process hears the keys and sets no timer")
+    }
+
+    func testDotsWithNoStaggerPulseTogether() throws {
+        _ = NSApplication.shared
+        let (sees, shared) = (LoopingLayerView.sees, MotionPace.shared)
+        LoopingLayerView.sees = { _ in true }
+        MotionPace.shared = MotionPace(idleSeconds: { 0 })
+        defer { (LoopingLayerView.sees, MotionPace.shared) = (sees, shared) }
+        let window = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 40, height: 40),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let view = PulsingDots.DotsView(frame: CGRect(x: 0, y: 0, width: 20, height: 5))
+        view.configure(.init(color: NSColor.blue.cgColor, count: 3, diameter: 4.5, spacing: 3, period: 0.55, stagger: 0))
+        window.contentView = view
+        let values = try XCTUnwrap(view.layer?.sublayers).map {
+            ($0.animation(forKey: "opacity") as? CAKeyframeAnimation)?.values as? [Double]
+        }
+        XCTAssertEqual(values.count, 3)
+        XCTAssertNotNil(values.first ?? nil)
+        XCTAssertEqual(values[1], values[0])
+        XCTAssertEqual(values[2], values[0])
+    }
+
     func testAMarkNobodyCanSeeStandsStillAndMovesAgainWhenItIsSeen() throws {
         _ = NSApplication.shared
         let sees = LoopingLayerView.sees

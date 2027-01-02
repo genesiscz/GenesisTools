@@ -110,8 +110,9 @@ public struct PulsingDots: NSViewRepresentable {
                 dot.transform = style.period > 0 ? CATransform3DMakeScale(0.55, 0.55, 1) : CATransform3DIdentity
                 dot.opacity = style.period > 0 ? 0.4 : 0.8
                 guard runs else { continue }
-                // Every dot shares the clock; the stagger is a whole number of steps.
-                let shift = index * max(1, Int((style.stagger * perSecond).rounded())) % steps
+                // Every dot shares the clock; a stagger is a whole number of steps, at least one, and none stays none.
+                let apart = style.stagger > 0 ? max(1, Int((style.stagger * perSecond).rounded())) : 0
+                let shift = index * apart % steps
                 let rise = (0..<steps).map { (1 - cos(2 * .pi * Double(($0 + steps - shift) % steps) / Double(steps))) / 2 }
                 for (path, low) in [("transform.scale", 0.55), ("opacity", 0.4)] {
                     dot.add(LayerSteps.animation(keyPath: path, values: rise.map { low + (1 - low) * $0 }, perSecond: perSecond), forKey: path)
