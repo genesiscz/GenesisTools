@@ -1,7 +1,8 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as dirStatesModule from "@app/du/lib/growth/dir-states";
 import {
     type AutoReclaimDeps,
     armedAuto,
@@ -53,6 +54,28 @@ describe("runDaemonScan", () => {
             expect(report).toContain(`plan written: dry-run plan snapshot ${res.planKey}`);
             expect(report).toMatch(/time: /);
         } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+describe("runDaemonScan with folder states", () => {
+    it("writes no plan snapshot, so a later apply scans every folder itself", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "gt-cl-scan-states-"));
+        const states = spyOn(dirStatesModule, "dirStatesCovering").mockResolvedValue([join(dir, "none.dirs")]);
+        try {
+            const work = join(dir, "work");
+            mkdirSync(work);
+            writeFileSync(join(work, "a.bin"), Buffer.alloc(64_000, 7));
+            writeFileSync(join(work, "b.bin"), Buffer.alloc(64_000, 7));
+
+            const res = await runDaemonScan({ watchedDirs: [work], notify: false, minReal: 4096 });
+
+            expect(res.sets).toBe(1);
+            expect(res.planKey).toBeUndefined();
+            expect(formatScanReport(res).join("\n")).toContain("no plan snapshot");
+        } finally {
+            states.mockRestore();
             rmSync(dir, { recursive: true, force: true });
         }
     });

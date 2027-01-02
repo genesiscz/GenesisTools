@@ -46,7 +46,8 @@ export interface DaemonScanResult {
     roots: DaemonScanRoot[];
     sets: number;
     minReal: number;
-    /** The plan the scan wrote: the cache key of the 60 s plan snapshot `optimize` reuses. */
+    /** The plan the scan wrote: the cache key of the 60 s plan snapshot `optimize` reuses. Absent when the scan
+     *  skipped unchanged folders. */
     planKey?: string;
     /** One entry per plan marked auto; null when the scan ran with auto reclaim off. */
     auto: AutoReclaimOutcome[] | null;
@@ -112,7 +113,8 @@ export async function runDaemonScan(args: DaemonScanArgs = {}): Promise<DaemonSc
     return { ...scan, auto, elapsedMs: Math.round(performance.now() - scan.startedAt) };
 }
 
-/** Unattended dry-run scan of the watched folders (NEVER --apply). Writes the 60 s plan cache + a
+/** Unattended dry-run scan of the watched folders (NEVER --apply). Writes the 60 s plan cache (only after a scan
+ *  that listed every folder) + a
  *  dry-run ProcessReport meta line, emits ONE notification. */
 async function scanWatchedDirs(
     args: DaemonScanArgs
@@ -148,7 +150,11 @@ async function scanWatchedDirs(
     const reclaimable = sets.reduce((s, x) => s + x.reclaimable, 0);
     const params = planCacheParams({ roots, minSize: minReal, exclude, nodeModules: Boolean(cfg.nodeModules) });
 
-    await cachePlan(params, sets, rootStamps);
+    // A scan that skipped unchanged folders can miss a duplicate, so no later `optimize --apply` may take its plan for
+    // a listing: with folder states there is no cache entry.
+    if (dirStates.length === 0) {
+        await cachePlan(params, sets, rootStamps);
+    }
 
     const id = newProcessId();
     const now = new Date().toISOString();
@@ -178,7 +184,7 @@ async function scanWatchedDirs(
         roots: reclaimableByRoot(sets, roots),
         sets: sets.length,
         minReal,
-        planKey: planCacheKey(params),
+        ...(dirStates.length === 0 ? { planKey: planCacheKey(params) } : {}),
         startedAt,
     };
 }
@@ -204,7 +210,9 @@ export function formatScanReport(result: DaemonScanResult): string[] {
                 : `  ${root.root}: nothing reclaimable`
         ),
         `total: ${formatBytes(result.reclaimable)} reclaimable in ${result.sets} duplicate set${result.sets === 1 ? "" : "s"}`,
-        `plan written: dry-run plan snapshot ${result.planKey ?? "?"} (valid 60 s for ${toolCommand("macos clones optimize", "--apply")}), process log ${result.processId ?? "?"}`,
+        result.planKey
+            ? `plan written: dry-run plan snapshot ${result.planKey} (valid 60 s for ${toolCommand("macos clones optimize", "--apply")}), process log ${result.processId ?? "?"}`
+            : `no plan snapshot: unchanged folders were skipped, so ${toolCommand("macos clones optimize", "--apply")} scans again; process log ${result.processId ?? "?"}`,
         ...auto,
         `time: ${formatDuration(result.elapsedMs)}`,
     ];
