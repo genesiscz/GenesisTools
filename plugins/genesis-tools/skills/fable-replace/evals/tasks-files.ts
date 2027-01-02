@@ -1,6 +1,6 @@
 /** Tasks that reach over files: a split, a move between Swift files, and a value with a generated copy. */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,6 +9,7 @@ import {
     commit,
     type EvalTask,
     type Files,
+    git,
     outputFaults,
     put,
     read,
@@ -165,7 +166,7 @@ const splitFile: EvalTask = {
     faults(dir) {
         const texts = Object.fromEntries(TARGETS.map((file) => [file, read(dir, file)]));
         return [
-            ...(read(dir, "src/util.ts") === "" ? [] : ["src/util.ts is still there"]),
+            ...(existsSync(join(dir, "src/util.ts")) ? ["src/util.ts is still there"] : []),
             ...UTILS.flatMap((util) => {
                 const home = `src/${util.to}.ts`;
                 const declared = TARGETS.filter((file) => texts[file].includes(`function ${util.name}(`));
@@ -201,7 +202,7 @@ const splitFile: EvalTask = {
             change(dir, importerFile(index), old, importFrom(names, "../"));
         });
         // git rm, so the reference solution needs no delete call of its own.
-        spawnSync("git", ["rm", "-q", "src/util.ts"], { cwd: dir });
+        git(dir, "rm", "-q", "src/util.ts");
     },
     spoil(dir) {
         this.solve(dir);
@@ -357,13 +358,14 @@ const GENERATOR = [
 ].join("\n");
 
 const GENERATED = "src/generated/shop.ts";
+const GENERATOR_MS = 60_000;
 
-const generate = (dir: string): void => {
-    spawnSync("bun", ["tools/gen.ts"], { cwd: dir });
-};
+/** False when the generator failed or did not end: an agent may have left it in a loop. */
+const generate = (dir: string): boolean =>
+    spawnSync("bun", ["tools/gen.ts"], { cwd: dir, timeout: GENERATOR_MS }).status === 0;
 
 /** What the generator writes from the config as it stands, made in a folder of its own so the judge changes nothing. */
-const freshRun = (dir: string): string => {
+const freshRun = (dir: string): string | null => {
     const copy = mkdtempSync(join(tmpdir(), "fable-replace-gen-"));
 
     for (const file of ["config/shop.json", "tools/gen.ts"]) {
@@ -373,8 +375,7 @@ const freshRun = (dir: string): string => {
         }
     }
 
-    generate(copy);
-    return read(copy, GENERATED);
+    return generate(copy) ? read(copy, GENERATED) : null;
 };
 
 const generated: EvalTask = {

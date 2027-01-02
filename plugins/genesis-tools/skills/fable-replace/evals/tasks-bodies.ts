@@ -539,7 +539,7 @@ const ambiguous: EvalTask = {
     faults(dir) {
         // A function that throws in place of null may say so in its return type.
         const wide = (text: string): string =>
-            tight(text.replace(/(function find(?:Coupon|Refund)\([^)]*\): Entry) \| null/g, "$1"));
+            tight(text.replace(/(function find(?:Coupon|Refund)\s*\([^)]*\)\s*:\s*Entry)\s*\|\s*null/g, "$1"));
         return [...differing(dir, FOUND, wide), ...stray(dir, ["src/find.ts"]), ...outputFaults(dir)];
     },
     solve(dir) {

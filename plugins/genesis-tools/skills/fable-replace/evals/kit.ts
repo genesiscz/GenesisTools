@@ -156,11 +156,13 @@ export const noBlank = (text: string): string =>
         .filter((line) => line !== "")
         .join("\n");
 
-export const withoutImports = (text: string): string => text.replace(/^import\s[^;]*?from\s+"[^"]+";\n/gm, "");
+/** An import statement in either quote, with or without its semicolon. The clause holds no quote, so one cannot run into the next. */
+export const withoutImports = (text: string): string =>
+    text.replace(/^import\s[^;"']*?from\s+(["'])[^"'\n]+\1;?\n/gm, "");
 
 export const importsOf = (text: string, module: string): string[] =>
-    [...text.matchAll(/^import\s[^;]*?from\s+"([^"]+)";/gm)]
-        .filter((match) => match[1] === module)
+    [...text.matchAll(/^import\s[^;"']*?from\s+(["'])([^"'\n]+)\1;?/gm)]
+        .filter((match) => match[2] === module)
         .map((match) => match[0]);
 
 export const differing = (dir: string, expected: Files, shape: (text: string) => string): string[] =>

@@ -259,14 +259,16 @@ const main = async (): Promise<void> => {
     const wanted = flag("task", "")
         .split(",")
         .filter((id) => id !== "");
+    const unknown = wanted.filter((id) => !TASKS.some((task) => task.id === id));
     const tasks = TASKS.filter((task) => wanted.length === 0 || wanted.includes(task.id));
     const runs = Number(flag("runs", "1"));
     const jobs = Number(flag("jobs", "1"));
 
-    if (arms.length === 0 || tasks.length === 0 || !(runs >= 1) || !(jobs >= 1)) {
+    const count = (value: number): boolean => Number.isSafeInteger(value) && value >= 1;
+    if (arms.length === 0 || tasks.length === 0 || unknown.length > 0 || !count(runs) || !count(jobs)) {
         const ids = TASKS.map((task) => task.id).join(", ");
         console.error(
-            `--arm takes ${ARMS.join(" or ")}, --runs and --jobs a number from 1, --task one of ${ids}. Nothing was run.`
+            `--arm takes ${ARMS.join(" or ")}, --runs and --jobs a whole number from 1, --task one of ${ids}. Nothing was run.`
         );
         process.exit(2);
     }
