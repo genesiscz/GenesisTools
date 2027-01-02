@@ -99,9 +99,9 @@ struct LensControls: View {
         let lenses = model.project.lens?.items ?? []
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel(text: "Magnifier lens", value: lenses.isEmpty ? nil : Plural.count(lenses.count, "lens", "lenses"))
-            GhostButton("Add Lens at Playhead", symbol: "magnifyingglass.circle",
-                        tooltip: model.cursor == nil ? "A 2 s lens in the middle of the picture" : "A 2 s lens that follows the cursor",
-                        fullWidth: true, identifier: "recorder.style.addLens") { model.addLensAtPlayhead() }
+            WideButton(title: "Add Lens at Playhead", systemImage: "magnifyingglass.circle") { model.addLensAtPlayhead() }
+                .instantTooltip(model.cursor == nil ? "A 2 s lens in the middle of the picture" : "A 2 s lens that follows the cursor")
+                .accessibilityIdentifier("recorder.style.addLens")
             ForEach(Array(lenses.enumerated()), id: \.element.id) { index, lens in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {

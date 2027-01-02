@@ -66,13 +66,17 @@ struct WholeBar: View {
 
     @ViewBuilder private func part(_ name: String, @ViewBuilder control: () -> some View) -> some View {
         let label = Text(verbatim: name).font(ClipsFont.label(width < 1240 ? 11.5 : 12.5)).foregroundStyle(skin(.second)).fixedSize().accessibilityHidden(true)
-        if isStacked {
-            VStack(alignment: .leading, spacing: 3) { label.padding(.leading, 4); control() }
-        } else if Self.hasTwoRows(width) {
-            HStack(spacing: 7) { label; control() }
-        } else {
-            HStack(spacing: 9) { label; control() }
+        Group {
+            if isStacked {
+                VStack(alignment: .leading, spacing: 3) { label.padding(.leading, 4); control() }
+            } else if Self.hasTwoRows(width) {
+                HStack(spacing: 7) { label; control() }
+            } else {
+                HStack(spacing: 9) { label; control() }
+            }
         }
+        // The names come before the gaps between them.
+        .layoutPriority(1)
     }
 
     private func choice(_ name: String, _ title: String, symbol: String? = nil, items: @escaping () -> [MenuButtonItem]) -> some View {
@@ -82,9 +86,9 @@ struct WholeBar: View {
                 Text(verbatim: title).lineLimit(1).truncationMode(.tail)
                 Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(skin(.second))
             }
-            // Six of them share the bar, and a long name gives way at its end.
-            .frame(maxWidth: Self.hasTwoRows(width) ? 112 : max(76, (width - 32) / 6 - 30))
-            .fixedSize(horizontal: true, vertical: false)
+            // In one row a name has all the room that the others leave, and only then it gives way at its end.
+            .frame(maxWidth: Self.hasTwoRows(width) ? 112 : nil)
+            .fixedSize(horizontal: Self.hasTwoRows(width), vertical: false)
         }
         .disabled(!model.can(ClipsAPI.CompilationSet.name))
         .accessibilityLabel("\(name): \(title)")

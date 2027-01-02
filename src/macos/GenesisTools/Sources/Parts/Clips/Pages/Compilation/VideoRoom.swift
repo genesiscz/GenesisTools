@@ -326,7 +326,7 @@ struct VideoRoom: View {
         let forPicture = CGSize(width: size.width, height: size.height * (ratio >= 1.2 ? 1 : 0.72))
         VStack(alignment: .leading, spacing: 0) {
             RoomHead(title: ClipsTime.clock(video.durationSec), fact: Self.fact(of: video, hasMovie: model.movie(of: video) != nil, isOld: model.card(video.clipId)?.previewIsNow == false, isWide: isWide))
-            RoomPicture(model: model, ratio: ratio, size: forPicture, still: first.map(model.face), words: video.entries.isEmpty ? "Put a clip on the board." : model.isWorking ? "It plays here as soon as it is drawn." : "Draw it once, and it plays here.").padding(.top, 10)
+            RoomPicture(model: model, ratio: ratio, size: forPicture, still: first.map(model.face), words: video.entries.isEmpty ? "Put a clip on the board." : model.isWorking ? "It plays here as soon as it is drawn." : video.made?.kind == .finished ? "Its movie is not on this Mac any more." : "Draw it once, and it plays here.").padding(.top, 10)
             VideoBar(model: model, parts: VideoBar.parts(video) { model.card($0)?.reason }, seconds: video.durationSec).padding(.top, 20)
             RoomTransport(model: model, seconds: video.durationSec).padding(.top, 14)
             ChapterList(model: model, video: video, title: "Chapters for YouTube", height: size.height > 800 ? 31 : 27).padding(.top, size.height > 800 ? 26 : 12)

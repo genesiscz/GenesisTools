@@ -229,6 +229,9 @@ final class PictureOrder {
         return limit.usd > 0 ? "Off, because your spending limit is used up." : "Off, because your spending limit is $0."
     }
 
+    /// Only the limit stands in the way, and the person can raise it.
+    func isLimit(_ limit: ClipsStudio.Limit?) -> Bool { stop(limit: nil) == nil && stop(limit: limit) != nil }
+
     /// Why the bill on the sheet cannot be paid.
     func refusal(_ bill: ClipsAPI.StudioMake.Bill, limit: ClipsStudio.Limit?) -> String? {
         if bill.parts.contains(where: { $0.costs == "money" && $0.maxUsd == nil }) { return "Nobody knows the price, so nothing is ordered." }

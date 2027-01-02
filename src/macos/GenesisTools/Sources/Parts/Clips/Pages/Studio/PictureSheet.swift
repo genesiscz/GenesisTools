@@ -122,8 +122,9 @@ private struct PictureCell: View {
     var body: some View {
         let _ = RenderProbe.hit("clips.pictureCell")
         VStack(alignment: .leading, spacing: 5) {
-            SmallPicture(address: picture.thumbnail)
-                .frame(height: 110).frame(maxWidth: .infinity)
+            // Over an empty place: a wide picture that fills its height would make the whole column wider than the sheet.
+            Color.clear.frame(height: 110).frame(maxWidth: .infinity)
+                .overlay { SmallPicture(address: picture.thumbnail).allowsHitTesting(false) }
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             Text(verbatim: picture.title).font(ClipsFont.strong(12.5)).lineLimit(2, reservesSpace: true)
             Text(verbatim: "\(PictureFinder.licenceName(picture.licence)), \(picture.archive)\(picture.author.map { $0 == picture.archive ? "" : ", \($0)" } ?? "")")

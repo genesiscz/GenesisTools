@@ -40,7 +40,7 @@ struct PostWords: View {
                 Button("Copy the text") { Clipboard.copy(page.text) }.buttonStyle(.clipsKey(.room))
                 Spacer(minLength: 0)
                 if page.title != post.made.title || page.text != post.made.text {
-                    Button("As made", action: page.asMade).buttonStyle(.clipsKey()).instantTooltip("Your words go away, and the title and the text follow the clips again")
+                    Button("Reset", action: page.asMade).buttonStyle(.clipsKey()).instantTooltip("Your words go away, and the title and the text follow the clips again")
                 }
             }
         }

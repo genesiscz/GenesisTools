@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { jsonItems, jsonMembers, skipJsonSpace } from "@genesiscz/utils/json-spans";
@@ -269,7 +269,14 @@ describe("the clips service on its socket", () => {
 
         const cut = await call("clip.cut", { vodId: "twitch-1000001", candidateId: "twitch-1000001-1" });
         expect((await settled(cut.job.id)).result?.clipId).toBe(clip.id);
-        expect((await call("clip.get", { clipId: clip.id })).transcript).toBe(true);
+        expect(await call("clip.get", { clipId: clip.id })).toMatchObject({ transcript: true, words: null });
+        const heard = readFileSync(transcriptPathFor(movie));
+        const text = [...Array.from({ length: 55 }, () => "slovo"), "j", "č", "h", "js"].join(" ");
+        writeFileSync(transcriptPathFor(movie), SafeJSON.stringify({ text, segments: [{ start: 0, end: 9, text }] }));
+        // The page of the captions says it, and offers to hear the clip again.
+        const { words: lost } = await call("clip.get", { clipId: clip.id });
+        expect(lost).toMatchObject({ broken: 4, of: 59, hearAgain: { sec: expect.any(Number) } });
+        writeFileSync(transcriptPathFor(movie), heard);
         expect((await call("prepare.status", {})).runs).toEqual([]);
 
         // A bare cut is prepared by itself, as a clip from Browse is.

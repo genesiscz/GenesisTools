@@ -85,22 +85,25 @@ struct MakeSheet: View {
     }
 
     private var line: String {
-        if let stop = order.stop(limit: model.studio?.limit) { return stop }
+        if let stop = order.stop(limit: model.studio?.limit) { return order.isLimit(model.studio?.limit) ? "\(stop) \(Self.raise)" : stop }
         switch order.state {
         case .typing: return "You see the price before anything is sent."
         case .asking: return "Working out the price. Nothing is sent."
         case .said(let words): return words
         case .failed(let failure): return "\(failure.sentence) \(failure.detail)"
         case .priced(let bill):
-            if let refusal = order.refusal(bill, limit: model.studio?.limit) { return "\(refusal) Nothing is ordered." }
+            if let refusal = order.refusal(bill, limit: model.studio?.limit) { return "\(refusal) Nothing is ordered. \(Self.raise)" }
             let plan = bill.quotaAccounts.isEmpty ? "" : " It uses your plan at \(bill.quotaAccounts.joined(separator: ", "))."
             let price = bill.maxUsd > 0 ? ", \(StudioRow.dollars(bill.maxUsd)) at most" : ""
             return "\(Plural.count(bill.parts.count, "part"))\(price).\(plan) Nothing is sent before you press the key."
         }
     }
 
+    private static let raise = "You raise it in a terminal: tools ai media limit <dollars>."
+
     private func menu(_ title: String, _ row: ClipsWho.Row?, _ chosen: Binding<String?>) -> some View {
         Picker(title, selection: chosen) {
+            if let row, row.choices.isEmpty { Text("None of your services does it").tag(String?.none) }
             ForEach(row?.choices ?? []) { Text(verbatim: "\($0.name), \($0.price)").tag(Optional($0.id)) }
         }
         .disabled((row?.choices.isEmpty ?? true))
