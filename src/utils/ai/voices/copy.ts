@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { aiGpuSetupCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { gpuCompanyOf } from "../gpu/account";
 import { readDeployment } from "../gpu/deployments";
 import type { GpuModelId } from "../gpu/models";
@@ -63,7 +64,7 @@ export async function planGpuCopy({
     const company = deployment ? await companyOf(deployment.accountId) : null;
 
     if (!deployment || !company) {
-        throw new Error(`Set up the rented GPU first: "tools ai gpu setup ${model}".`);
+        throw new Error(`Set up the rented GPU first: "${aiGpuSetupCommand(model)}".`);
     }
 
     assertMayUseRecording(kept, { sendsTo: company.site });

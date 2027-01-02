@@ -1,3 +1,4 @@
+import { aiGpuSetupCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { logger } from "@genesiscz/utils/logger";
 import { type GpuAccount, gpuAccount, gpuCompanyOf } from "./account";
 import { type DeploymentFile, isAwake, monthUsd, readDeployment, updateDeployment } from "./deployments";
@@ -55,7 +56,7 @@ const LIVE: GpuDoor = {
 };
 
 const notSetUp = (model: GpuModel): string =>
-    `${model.title} has no rented GPU on this Mac. Set one up with "tools ai gpu setup ${model.id}".`;
+    `${model.title} has no rented GPU on this Mac. Set one up with "${aiGpuSetupCommand(model.id)}".`;
 
 function overLimit(file: DeploymentFile, spent: number, add: number): GpuNotReady {
     return new GpuNotReady(

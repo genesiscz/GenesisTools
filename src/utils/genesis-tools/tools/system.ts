@@ -249,6 +249,16 @@ export function voiceListCommand(): string {
     return toolCommand("say voice list");
 }
 
+/** Speaks a text with a saved voice. */
+export function sayVoiceCommand(voice: string): string {
+    return `${toolCommand("say --voice", voice)} <text>`;
+}
+
+/** Copies an exact voice to a rented GPU. */
+export function sayVoiceCopyCommand(): string {
+    return `${toolCommand("say voice copy")} <voice> --to gpu --name <name>`;
+}
+
 /** The cues that a text for a voice may hold, and which of them one voice performs. */
 export function voiceSyntaxCommand(): string {
     return toolCommand("say syntax");

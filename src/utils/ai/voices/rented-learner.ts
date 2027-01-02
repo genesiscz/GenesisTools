@@ -1,6 +1,7 @@
+import { sayVoiceCopyCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import type { VoiceLearner } from "./types";
 
-const HOW = 'A copy of an exact voice is made with "tools say voice copy <voice> --to gpu --name <name>".';
+const HOW = `A copy of an exact voice is made with "${sayVoiceCopyCommand()}".`;
 
 /** It learns nothing: a copy of an exact voice speaks on a rented GPU. It is here for the names in lists. */
 export const rentedLearner: VoiceLearner = {

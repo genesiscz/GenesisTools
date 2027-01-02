@@ -1,3 +1,4 @@
+import { aiGpuSetupCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { logger } from "@genesiscz/utils/logger";
 import { gpuCompanyOf } from "./account";
 import { GPU_COMPANIES, GPU_COMPANY_IDS } from "./companies";
@@ -80,14 +81,14 @@ export function gpuStateWords({ model, title, company, file, state, usedUsd, wak
     const head = `${model} (${title})`;
 
     if (!state) {
-        return `${head}: not set up. Set it up with "tools ai gpu setup ${model} --account <name> --month-limit <usd>".`;
+        return `${head}: not set up. Set it up with "${aiGpuSetupCommand(model, "flags")}".`;
     }
 
     const where = company ? ` at ${company.title}` : "";
     const now = state.kind === "unknown" ? `the state${where} cannot be read: ${state.why}` : `${state.kind}${where}`;
 
     if (!file) {
-        return `${head}: ${now}. It is not set up on this Mac: tools ai gpu setup ${model} --account <name> --month-limit <usd>`;
+        return `${head}: ${now}. It is not set up on this Mac: ${aiGpuSetupCommand(model, "flags")}`;
     }
 
     const parts = [`${head}: ${now}.`];

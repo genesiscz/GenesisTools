@@ -1,5 +1,5 @@
 import { AiConfigStore } from "@genesiscz/utils/ai/config/AiConfigStore";
-import { toolCommand } from "@genesiscz/utils/cli/tool-command";
+import { aiGpuSetupCommand } from "@genesiscz/utils/genesis-tools/tools/ai";
 import { withVaultPurpose } from "@genesiscz/utils/security/vault-purpose";
 import { resolveCredential } from "../providers/credentials";
 import { registerBuiltInPlugins } from "../providers/plugins";
@@ -27,9 +27,7 @@ export async function gpuAccount(accountId: string, model: GpuModelId): Promise<
     const spec = account ? tryProviderPlugin(account.provider)?.credential : undefined;
 
     if (!account || !spec || !isGpuCompanyId(account.provider)) {
-        throw new Error(
-            `The AI account of the rented GPU is gone. Set it up again: ${toolCommand("ai gpu setup")} ${model}`
-        );
+        throw new Error(`The AI account of the rented GPU is gone. Set it up again: ${aiGpuSetupCommand(model)}`);
     }
 
     const company = GPU_COMPANIES[account.provider];

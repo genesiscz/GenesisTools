@@ -6,7 +6,7 @@ import { refuseWithoutPerson } from "@genesiscz/utils/cli/person";
 import { saidYes } from "@genesiscz/utils/cli/person-yes";
 import { formatTimecode } from "@genesiscz/utils/format";
 import { gt } from "@genesiscz/utils/genesis-tools";
-import { voiceForgetCommand, voicePartCommand } from "@genesiscz/utils/genesis-tools/tools/system";
+import { sayVoiceCommand, voiceForgetCommand, voicePartCommand } from "@genesiscz/utils/genesis-tools/tools/system";
 import { out } from "@genesiscz/utils/logger";
 import * as p from "@genesiscz/utils/prompts/p";
 import { createBoxTable } from "@genesiscz/utils/table";
@@ -340,7 +340,7 @@ export function registerVoiceCopy(parent: Command): void {
             const consent = personConsent({ kind: plan.voice.consent.kind, sendsTo: plan.site });
             const copy = copyToGpu({ plan, name, consent });
             out.println(
-                `The copy "${copy.name}" is made. "tools say --voice ${copy.name} <text>" speaks with "${plan.voice.name}" while the GPU sleeps, and --wake starts it.`
+                `The copy "${copy.name}" is made. "${sayVoiceCommand(copy.name)}" speaks with "${plan.voice.name}" while the GPU sleeps, and --wake starts it.`
             );
         });
 }
