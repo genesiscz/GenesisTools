@@ -482,6 +482,11 @@ const SETTINGS_CASES: { name: string; doc: unknown; project?: string }[] = [
             global: { time: { text: "absolute", tones: 0, soonDays: "5", staleDays: 366 }, labels: { fill: null } },
         },
     },
+    {
+        name: "the calm severity colours",
+        doc: { global: { labels: { fill: "solid", severityColors: "calm" } } },
+    },
+    { name: "severity colours nobody knows", doc: { global: { labels: { severityColors: "loud" } } } },
     { name: "keys that are null", doc: { global: { time: null, labels: {}, staleDays: null, activityTime: null } } },
     ...["atlas-web", "beacon", "nobody"].map((project) => ({
         name: `a project's own settings over the global ones (${project})`,
@@ -507,6 +512,7 @@ function settingsTable() {
             ...(entry.project === undefined ? {} : { project: entry.project }),
             time: settings.time,
             labelFill: settings.labels.fill,
+            severityColors: settings.labels.severityColors,
             historyTime: settings.activityTime,
             stateDays: settings.staleDays,
         };

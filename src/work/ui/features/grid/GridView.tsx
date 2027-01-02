@@ -5,6 +5,7 @@
  */
 import { ReadError } from "@app/work/ui/components/Failure";
 import { type PathStep, pathSteps } from "@app/work/ui/components/item-path";
+import { useSeverityColors } from "@app/work/ui/components/LabelChip";
 import { LoadingRows } from "@app/work/ui/components/notes";
 import { useSessions } from "@app/work/ui/components/pickers/data";
 import { workerFace, workerText } from "@app/work/ui/components/worker-face";
@@ -335,6 +336,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
     const words = useMemo(() => queryWords(search.q ?? ""), [search.q]);
     const scope = allProjects ? ALL_PROJECTS_SCOPE : project;
     const [settings, writeSettings] = useWorkSettings(scope);
+    const severityColors = useSeverityColors();
     const projectNames = useProjectNames();
     const fetched = outline.data?.nodes ?? EMPTY_NODES;
     // The open item keeps its row when a change elsewhere takes it out of the read (W2-18): at its old place, until
@@ -726,7 +728,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             reportError: (error) => setWriteError(error),
             words,
             severityWording: settings.severityWording,
-            severityEdge: grouping.includes("severity"),
+            severityEdge: severityColors === "shared" && grouping.includes("severity"),
             ...(settings.changes.mark && settings.changes.seen !== null ? { seenTs: settings.changes.seen.ts } : {}),
             ...(settings.tagClick === "filter" ? { onTagFilter: filterByTag } : {}),
             ...(waitBadge ? { waitBadge } : {}),
@@ -739,6 +741,7 @@ export function GridView({ project, search, mode, onSearchChange, onOpenItem, al
             settings.staleDays,
             settings.time,
             settings.severityWording,
+            severityColors,
             grouping,
             words,
             settings.changes,

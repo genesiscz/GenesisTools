@@ -539,6 +539,7 @@ public final class WorkScreenModel: ObservableObject {
         var doc: WorkLabelsDoc
         var projects: Set<String>
         var fill: WorkLabelFill
+        var severityColors: WorkSeverityColors = .shared
     }
 
     /// Shows only the items of one worker: a whole session id, the store's worker label ("claude-code 3f4e9da4") or a
@@ -630,10 +631,12 @@ public final class WorkScreenModel: ObservableObject {
     }
 
     private func updateLabelWorld() {
-        let inputs = WorldInputs(doc: savedLooks, projects: Set(projects), fill: webSettings.labelFill)
+        let inputs = WorldInputs(doc: savedLooks, projects: Set(projects), fill: webSettings.labelFill,
+                                 severityColors: webSettings.severityColors)
         if inputs != worldInputs {
             worldInputs = inputs
-            let next = WorkLabelWorld(doc: savedLooks, projects: projects, fill: webSettings.labelFill)
+            let next = WorkLabelWorld(doc: savedLooks, projects: projects, fill: webSettings.labelFill,
+                                      severityColors: webSettings.severityColors)
             if labelWorld != next { labelWorld = next }
         }
         updateRowLooks()

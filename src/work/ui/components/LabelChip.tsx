@@ -19,10 +19,12 @@ import {
     labelChipStyle,
     labelGlyph,
     labelLetters,
+    labelMarkPaint,
     labelPaint,
     labelWords,
     parseLabelsDoc,
     resolveLabelStyle,
+    type SeverityColors,
     subscribeKnownProjects,
     WEB_LABELS_KEY,
 } from "@app/work/ui/lib/labels";
@@ -51,6 +53,11 @@ export function labelsStore(): UiDocStore<LabelsDoc> {
 
 export function useLabelsDoc(): LabelsDoc {
     return useUiDoc(labelsStore()).value;
+}
+
+/** How severities are coloured, as the Labels group of the settings sets it. */
+export function useSeverityColors(): SeverityColors {
+    return useWorkSettings().settings.labels.severityColors;
 }
 
 /** The look a value shows now: its saved look over the generated one, with the fill the settings give a new label. */
@@ -148,7 +155,7 @@ export interface LabelChipProps {
 /** The label of a type, a severity or a project, in its saved or generated look. */
 export function LabelChip({ kind, value, className, words }: LabelChipProps) {
     const style = useLabelStyle(kind, value);
-    const paint = labelPaint(useLabelsDoc(), kind, value, style.color);
+    const paint = labelPaint(useLabelsDoc(), kind, value, style.color, useSeverityColors());
 
     return (
         <span className="inline-flex min-w-0 max-w-full" data-label={`${kind}:${value}`}>
@@ -167,9 +174,10 @@ export function LabelChip({ kind, value, className, words }: LabelChipProps) {
 export function LabelIcon({ kind, value, className = "size-3.5" }: LabelChipProps) {
     const style = useLabelStyle(kind, value);
 
-    const paint = labelPaint(useLabelsDoc(), kind, value, style.color);
+    const paint = labelPaint(useLabelsDoc(), kind, value, style.color, useSeverityColors());
+    const mark = labelMarkPaint(paint, style.color);
 
-    return <LabelMark style={style} value={value} color={paint} glyphClass={className} fallback />;
+    return <LabelMark style={style} value={value} color={mark} glyphClass={className} fallback />;
 }
 
 /** A link to the value's row in the settings' Labels group, where its colour, icon and fill change. */

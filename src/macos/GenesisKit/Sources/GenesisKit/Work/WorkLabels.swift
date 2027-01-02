@@ -16,6 +16,11 @@ public enum WorkLabelFill: String, Sendable, CaseIterable {
     case plain, outline, soft, solid
 }
 
+/// How severities are coloured (the web's `SEVERITY_COLORINGS`): one colour per severity, or the generated label looks.
+public enum WorkSeverityColors: String, Sendable, CaseIterable {
+    case shared, calm
+}
+
 /// The look a value shows: ids of the web's colours and icons, and its fill.
 public struct WorkLabelLook: Equatable, Sendable {
     public let color: String
@@ -91,6 +96,7 @@ public struct WorkLabelsDoc: Equatable, Sendable {
 public struct WorkLabelWorld: Equatable, Sendable {
     let doc: WorkLabelsDoc
     let fill: WorkLabelFill
+    let severityColors: WorkSeverityColors
     /// A project's generated colour by its key (trimmed, lower case), for the projects the store named.
     let projectColors: [String: String]
     /// The project colours no type and no severity wears; a project nobody named hashes into these.
@@ -98,9 +104,11 @@ public struct WorkLabelWorld: Equatable, Sendable {
 
     public static let empty = WorkLabelWorld(doc: .empty, projects: [], fill: .soft)
 
-    public init(doc: WorkLabelsDoc, projects: [String], fill: WorkLabelFill) {
+    public init(doc: WorkLabelsDoc, projects: [String], fill: WorkLabelFill,
+                severityColors: WorkSeverityColors = .shared) {
         self.doc = doc
         self.fill = fill
+        self.severityColors = severityColors
         let worn = WorkLabelRules.colorsOfKinds(doc)
         projectPool = WorkLabelRules.projectPool(worn)
         projectColors = WorkLabelRules.projectColors(projects, pool: projectPool)
@@ -114,10 +122,12 @@ public struct WorkLabelWorld: Equatable, Sendable {
                              fill: saved?.fill ?? fill)
     }
 
-    /// The colour a label is drawn in. A severity nobody gave a colour wears its own tone, so Critical is red and High is
-    /// orange as in the web; the calm colour of its look still decides which colours the projects may take.
+    /// The colour a label is drawn in. With `shared` a severity nobody gave a colour wears its own tone, so Critical is red
+    /// and High is orange as in the web; the calm colour of its look still decides which colours the projects may take.
     public func paint(_ kind: WorkLabelKind, _ value: String) -> String {
-        guard kind == .severity, doc.saved(kind, value)?.color == nil else { return look(kind, value).color }
+        guard kind == .severity, severityColors == .shared, doc.saved(kind, value)?.color == nil else {
+            return look(kind, value).color
+        }
         return WorkLabelVocab.severityFace(value).tone
     }
 

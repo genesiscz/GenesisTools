@@ -5,7 +5,7 @@
  * sets (`--grid-col-<id>`).
  */
 
-import { LabelChip, LabelIcon, useLabelsDoc } from "@app/work/ui/components/LabelChip";
+import { LabelChip, LabelIcon, useLabelsDoc, useSeverityColors } from "@app/work/ui/components/LabelChip";
 import { TimeCell } from "@app/work/ui/components/TimeCell";
 import { WorkerFaceView, WorkerName } from "@app/work/ui/components/WorkerName";
 import { type WorkerFace, workerText } from "@app/work/ui/components/worker-face";
@@ -231,6 +231,7 @@ export function SeverityBars({ severity }: { severity: Severity | undefined }) {
     const face = severityFace(severity);
     const label = face === undefined ? "No severity" : `Severity ${face.label.toLowerCase()}`;
     const labels = useLabelsDoc();
+    const calm = useSeverityColors() === "calm";
 
     if (severity === "critical") {
         return (
@@ -238,8 +239,8 @@ export function SeverityBars({ severity }: { severity: Severity | undefined }) {
                 role="img"
                 aria-label={label}
                 title={label}
-                className="flex size-3.5"
-                style={{ color: severityColorCss(labels, severity) }}
+                className={calm ? "work-tone-danger flex size-3.5" : "flex size-3.5"}
+                style={calm ? undefined : { color: severityColorCss(labels, severity) }}
                 data-severity={severity}
             >
                 <svg viewBox="0 0 14 14" className="size-3.5" aria-hidden="true">

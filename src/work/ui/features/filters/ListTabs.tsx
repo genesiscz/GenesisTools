@@ -10,7 +10,8 @@ import { Link } from "@tanstack/react-router";
  * rows. A read cut at its limit says so with a "+".
  */
 function TabCount({ project, search }: { project: string; search: WorkSearch }) {
-    const { settings } = useWorkSettings(project);
+    // The list reads the setting of every project (p.$project.index), so the count reads the same one.
+    const { settings } = useWorkSettings();
     // The address leaves `closed` out where the setting decides it.
     const shown = search.closed === undefined && settings.showClosed ? { ...search, closed: true } : search;
     const read = useGridOutline(project, shown, project === "");

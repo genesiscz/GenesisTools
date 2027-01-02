@@ -260,6 +260,7 @@ final class WorkLooksTests: XCTestCase {
             let project: String?
             let time: Options
             let labelFill: String
+            let severityColors: String
             let historyTime: String
             let stateDays: [String: Int]
         }
@@ -273,9 +274,9 @@ final class WorkLooksTests: XCTestCase {
             let settings = WorkWebSettings(jsonData: raw, project: entry.project)
             let time = settings.time
             let got = "\(time.text) \(time.tones) \(time.soonDays) \(time.staleDays) \(settings.labelFill.rawValue) "
-                + "\(settings.historyTime.rawValue) \(settings.stateDays.sorted { $0.key < $1.key })"
+                + "\(settings.severityColors.rawValue) \(settings.historyTime.rawValue) \(settings.stateDays.sorted { $0.key < $1.key })"
             let want = "\(entry.time.text) \(entry.time.tones) \(entry.time.soonDays) \(entry.time.staleDays) "
-                + "\(entry.labelFill) \(entry.historyTime) \(entry.stateDays.sorted { $0.key < $1.key })"
+                + "\(entry.labelFill) \(entry.severityColors) \(entry.historyTime) \(entry.stateDays.sorted { $0.key < $1.key })"
             if got != want { mismatches.append("\(entry.name): web \(want), here \(got)") }
         }
         assertNoMismatch(mismatches, of: table.cases.count, "settings")

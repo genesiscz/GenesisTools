@@ -41,6 +41,7 @@ public enum WorkHistoryTime: String, Sendable, CaseIterable {
 public struct WorkWebSettings: Equatable, Sendable {
     public let time: WorkTimeOptions
     public let labelFill: WorkLabelFill
+    public let severityColors: WorkSeverityColors
     public let historyTime: WorkHistoryTime
     /// The whole days an item may stay in a state before it is stale (the web's `staleDays`).
     public let stateDays: [String: Int]
@@ -68,6 +69,8 @@ public struct WorkWebSettings: Equatable, Sendable {
         time = Self.time(fields["time"])
         labelFill = WorkUIJSON.object(fields["labels"]).flatMap { WorkUIJSON.string($0["fill"]) }
             .flatMap(WorkLabelFill.init(rawValue:)) ?? .soft
+        severityColors = WorkUIJSON.object(fields["labels"]).flatMap { WorkUIJSON.string($0["severityColors"]) }
+            .flatMap(WorkSeverityColors.init(rawValue:)) ?? .shared
         historyTime = WorkUIJSON.string(fields["activityTime"]).flatMap(WorkHistoryTime.init(rawValue:)) ?? .dayTime
         stateDays = Self.stateDays(fields["staleDays"])
         claimsAtOnce = WorkUIJSON.string(fields["assignKey"]) == "claim"

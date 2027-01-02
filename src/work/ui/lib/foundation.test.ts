@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { numberPickIndex } from "@app/work/ui/components/pickers/number-pick";
+import { listTabPatch } from "@app/work/ui/features/filters/filters";
+import { ListTabs } from "@app/work/ui/features/filters/ListTabs";
 import { createViewsStore } from "@app/work/ui/features/filters/views-store";
 import { gateView, mineQuery, personChanged, personJoined } from "@app/work/ui/features/people/AccountSettings";
 import {
@@ -35,7 +37,15 @@ import {
     verbField,
 } from "@app/work/ui/lib/drafts";
 import { Term } from "@app/work/ui/lib/glossary";
-import { CONNECTION_KEY, editInverse, MINE_KEY, signedOut, workKeys, workQueryClient } from "@app/work/ui/lib/hooks";
+import {
+    CONNECTION_KEY,
+    editInverse,
+    MINE_KEY,
+    signedOut,
+    workKeys,
+    workQuery,
+    workQueryClient,
+} from "@app/work/ui/lib/hooks";
 import { itemLinkOpensPage } from "@app/work/ui/lib/item-link";
 import { keyHint, matchKeys, WORK_KEYS } from "@app/work/ui/lib/keys";
 import {
@@ -47,9 +57,11 @@ import {
     labelAnchor,
     labelChipStyle,
     labelLetters,
+    labelMarkPaint,
     labelPaint,
     nameHash,
     parseLabelsDoc,
+    pickedColor,
     projectColors,
     putLabelOverride,
     resolveLabelStyle,
@@ -69,6 +81,7 @@ import {
 } from "@app/work/ui/lib/list-order";
 import { accessFollower } from "@app/work/ui/lib/live";
 import { createOtherTabs, type StoredText } from "@app/work/ui/lib/other-tabs";
+import { outlineParams } from "@app/work/ui/lib/outline";
 import { decodedSegment, patchWorkSearch } from "@app/work/ui/lib/search";
 import {
     adoptStoredChange,
@@ -78,6 +91,7 @@ import {
     parseSettings,
     parseSettingsDoc,
     patchDoc,
+    resetWorkSettings,
     type SettingsStorage,
     settingsFor,
     type WebSettings,
@@ -92,6 +106,8 @@ import { workMethods } from "@genesiscz/utils/work/api";
 import type { WorkResults } from "@genesiscz/utils/work/handlers";
 import { ITEM_TYPES, SEVERITIES } from "@genesiscz/utils/work/model/vocab";
 import { NOT_SIGNED_IN, WorkCallError } from "@genesiscz/utils/work/remote/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -449,7 +465,7 @@ describe("settings from another tab", () => {
             calendar: { showBy: "created", listSort: "created" },
             blocks: { ...before.global.blocks, search: [], rows: 8 },
             workload: { view: "unplanned" },
-            labels: { fill: "solid" },
+            labels: { fill: "solid", severityColors: "calm" },
             time: { text: "relative", tones: false, soonDays: 5, staleDays: 21 },
             texts: { linkRefs: false, closeNotesInComments: false },
         };
@@ -699,6 +715,41 @@ describe("small readers of typed and addressed text", () => {
 
     test("a glossary term takes keyboard focus", () => {
         expect(renderToStaticMarkup(createElement(Term, { word: "rank" }))).toContain('tabindex="0"');
+    });
+});
+
+describe("the counts of the list tabs", () => {
+    afterAll(() => resetWorkSettings());
+
+    test("a tab counts with the show closed setting the list reads, not with a project's own", async () => {
+        resetWorkSettings();
+        const global = { ...WORK_SETTINGS_DEFAULTS, showClosed: false };
+        workSettingsStore().adopt({ v: 2, global, projects: { demo: { showClosed: true } } });
+
+        const client = new QueryClient();
+        const active = listTabPatch({}, "active");
+        const node = { ref: "w_a", state: "active", type: "task", title: "Demo", depth: 0, match: true, tags: [] };
+
+        // The read without closed items holds one row, the read with them holds two.
+        for (const [search, rows] of [
+            [active, 1],
+            [{ ...active, closed: true }, 2],
+        ] as const) {
+            const { queryKey } = workQuery("outline", outlineParams("demo", search), { project: "demo" });
+            const nodes = Array.from({ length: rows }, (_, at) => ({ ...node, ref: `w_${at}`, key: `w_${at}` }));
+            client.setQueryData(queryKey, { nodes, truncated: false } as unknown as WorkResults["outline"]);
+        }
+
+        const root = createRootRoute({
+            component: () => createElement(ListTabs, { project: "demo", search: {}, onApply: () => undefined }),
+        });
+        const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+        await router.load();
+        const html = renderToStaticMarkup(
+            createElement(QueryClientProvider, { client }, createElement(RouterProvider, { router }))
+        );
+
+        expect(html).toMatch(/Active<span class="work-count">1<\/span>/);
     });
 });
 
@@ -1087,12 +1138,30 @@ describe("labels", () => {
         expect(severityColorCss(recoloured, "high")).toBe(first.css);
         expect(severityColorCss(recoloured, "low")).toBe("var(--work-severity-low)");
 
-        // A chip wears the colour of the list: its own token for high until you save one. Low keeps its readable grey.
-        const calm = generatedLabelStyle("severity", "high", "soft").color;
-        expect(labelPaint(empty, "severity", "high", calm)).toBe("var(--work-severity-high)");
-        expect(labelPaint(recoloured, "severity", "high", first.id)).toBe(first.css);
-        expect(labelPaint(empty, "severity", "low", first.id)).toBe(first.css);
-        expect(labelPaint(empty, "type", "high", first.id)).toBe(first.css);
+        // A chip wears the colour of the list: the token of each severity until you save one.
+        const generated = generatedLabelStyle("severity", "high", "soft").color;
+        for (const severity of SEVERITIES) {
+            expect(labelPaint(empty, "severity", severity, generated, "shared")).toBe(
+                `var(--work-severity-${severity})`
+            );
+        }
+
+        expect(labelPaint(recoloured, "severity", "high", first.id, "shared")).toBe(first.css);
+        expect(labelPaint(empty, "severity", "low", first.id, "calm")).toBe(first.css);
+        expect(labelPaint(empty, "type", "high", first.id, "shared")).toBe(first.css);
+
+        // The picker shows as picked what is drawn: the theme's own severity colour is none of the label colours.
+        expect(pickedColor(empty, "severity", "low", "shared")).toBe("theme");
+        expect(pickedColor(empty, "severity", "low", "calm")).toBe("muted");
+        expect(pickedColor(recoloured, "severity", "high", "shared")).toBe(first.id);
+        expect(pickedColor(empty, "type", "bug", "shared")).toBe("chart-4");
+
+        // A quiet colour keeps its words and its lone glyph readable.
+        const quiet = labelChipStyle({ color: "muted", icon: "dot", fill: "solid" }, "var(--work-severity-low)");
+        expect(quiet.box.color).toBeUndefined();
+        expect(quiet.box.borderColor).toBe("var(--work-severity-low)");
+        expect(labelMarkPaint("var(--work-severity-low)", "muted")).toBe("var(--muted-foreground)");
+        expect(labelMarkPaint("var(--work-severity-high)", "progress")).toBe("var(--work-severity-high)");
 
         const back = putLabelOverride(both, "type", "bug", undefined);
         expect(back.kinds.type).toEqual({});
@@ -1133,7 +1202,12 @@ describe("labels", () => {
         expect(labelChipStyle({ color: "danger", icon: "bug", fill: "solid" }).box.background).toBe(
             "var(--work-tone-danger)"
         );
-        expect(WORK_SETTINGS_DEFAULTS.labels.fill).toBe("soft");
+        expect(WORK_SETTINGS_DEFAULTS.labels).toEqual({ fill: "soft", severityColors: "shared" });
+        // A document saved before the severity colouring had a name reads with the shared one.
+        expect(parseSettings({ labels: { fill: "solid" } }).labels).toEqual({
+            fill: "solid",
+            severityColors: "shared",
+        });
         expect(labelAnchor("project", "Atlas Web")).toBe("label-project-atlas-web");
     });
 });

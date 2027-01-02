@@ -11,6 +11,7 @@
                 "staleDays": 14
             },
             "labelFill": "soft",
+            "severityColors": "shared",
             "historyTime": "dayTime",
             "stateDays": {
                 "active": 3,
@@ -28,6 +29,7 @@
                 "staleDays": 14
             },
             "labelFill": "soft",
+            "severityColors": "shared",
             "historyTime": "dayTime",
             "stateDays": {
                 "active": 3,
@@ -45,6 +47,7 @@
                 "staleDays": 14
             },
             "labelFill": "soft",
+            "severityColors": "shared",
             "historyTime": "dayTime",
             "stateDays": {
                 "active": 3,
@@ -67,6 +70,7 @@
                 "staleDays": 14
             },
             "labelFill": "soft",
+            "severityColors": "shared",
             "historyTime": "time",
             "stateDays": {
                 "active": 3,
@@ -104,6 +108,7 @@
                 "staleDays": 7
             },
             "labelFill": "solid",
+            "severityColors": "shared",
             "historyTime": "relative",
             "stateDays": {
                 "active": 4,
@@ -138,6 +143,7 @@
                 "staleDays": 14
             },
             "labelFill": "soft",
+            "severityColors": "shared",
             "historyTime": "dayTime",
             "stateDays": {
                 "active": 3,
@@ -167,6 +173,56 @@
                 "staleDays": 14
             },
             "labelFill": "soft",
+            "severityColors": "shared",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "the calm severity colours",
+            "doc": {
+                "global": {
+                    "labels": {
+                        "fill": "solid",
+                        "severityColors": "calm"
+                    }
+                }
+            },
+            "time": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "labelFill": "solid",
+            "severityColors": "calm",
+            "historyTime": "dayTime",
+            "stateDays": {
+                "active": 3,
+                "fixed": 7,
+                "reopened": 2
+            }
+        },
+        {
+            "name": "severity colours nobody knows",
+            "doc": {
+                "global": {
+                    "labels": {
+                        "severityColors": "loud"
+                    }
+                }
+            },
+            "time": {
+                "text": "auto",
+                "tones": true,
+                "soonDays": 3,
+                "staleDays": 14
+            },
+            "labelFill": "soft",
+            "severityColors": "shared",
             "historyTime": "dayTime",
             "stateDays": {
                 "active": 3,
@@ -191,6 +247,7 @@
                 "staleDays": 14
             },
             "labelFill": "soft",
+            "severityColors": "shared",
             "historyTime": "dayTime",
             "stateDays": {
                 "active": 3,
@@ -235,6 +292,7 @@
                 "staleDays": 14
             },
             "labelFill": "outline",
+            "severityColors": "shared",
             "historyTime": "time",
             "stateDays": {
                 "active": 3,
@@ -279,6 +337,7 @@
                 "staleDays": 14
             },
             "labelFill": "soft",
+            "severityColors": "shared",
             "historyTime": "dayTime",
             "stateDays": {
                 "active": 1,
@@ -323,6 +382,7 @@
                 "staleDays": 14
             },
             "labelFill": "outline",
+            "severityColors": "shared",
             "historyTime": "dayTime",
             "stateDays": {
                 "active": 3,

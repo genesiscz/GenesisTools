@@ -76,6 +76,16 @@ export const LABEL_COLORS = [
 export type LabelColor = (typeof LABEL_COLORS)[number]["id"];
 
 /**
+ * How severities are coloured. "shared": one colour per severity on the chip, the dot, the row edge, the column and the
+ * board. "calm": the look before that, where a label wears its generated colour and a row has no edge.
+ */
+export const SEVERITY_COLORINGS = ["shared", "calm"] as const;
+export type SeverityColors = (typeof SEVERITY_COLORINGS)[number];
+
+/** The shared colours too faint to draw words or a lone glyph in (styles.css mixes them with transparent). */
+const QUIET_PAINT: ReadonlySet<string> = new Set(["var(--work-severity-medium)", "var(--work-severity-low)"]);
+
+/**
  * A project's generated colours (Y-13): calm hues that are no alarm in any look (the first chart slot is the amber the
  * warning tone mixes from, the fifth is red in the default look) and that no generated type or severity look takes
  * (the info tone, which the work styles paint with the second chart slot, the danger's calm purple of the fourth, and
@@ -481,13 +491,42 @@ export function severityColorCss(doc: LabelsDoc, severity: Severity): string {
 }
 
 /**
- * The colour a label is drawn in. Critical and high are drawn as the list draws them: the saved colour, else their own
- * token, not the calm colour of their generated look.
+ * The colour a label is drawn in. With "shared" a severity is drawn as the list draws it: the saved colour, else its own
+ * token, not the calm colour of its generated look.
  */
-export function labelPaint(doc: LabelsDoc, kind: LabelKind, value: string, color: LabelColor): string {
-    return kind === "severity" && (value === "critical" || value === "high")
-        ? severityColorCss(doc, value)
+export function labelPaint(
+    doc: LabelsDoc,
+    kind: LabelKind,
+    value: string,
+    color: LabelColor,
+    severityColors: SeverityColors
+): string {
+    const severity = kind === "severity" ? SEVERITIES.find((name) => name === value) : undefined;
+    return severity !== undefined && severityColors === "shared"
+        ? severityColorCss(doc, severity)
         : labelColorCss(color);
+}
+
+/** The colour of a glyph drawn with no words beside it: a quiet shared colour gives way to the look's readable one. */
+export function labelMarkPaint(paint: string, color: LabelColor): string {
+    return QUIET_PAINT.has(paint) ? labelColorCss(color) : paint;
+}
+
+/** The swatch the settings show as picked: the theme's own severity colour ("theme"), or one of the label colours. */
+export function pickedColor(
+    doc: LabelsDoc,
+    kind: LabelKind,
+    value: string,
+    severityColors: SeverityColors
+): LabelColor | "theme" {
+    const saved = savedLabel(doc, kind, value)?.color;
+
+    if (saved !== undefined) {
+        return saved;
+    }
+
+    const themed = kind === "severity" && severityColors === "shared" && SEVERITIES.some((name) => name === value);
+    return themed ? "theme" : generatedLabelStyle(kind, value, "plain").color;
 }
 
 /** The chip's box and words for a fill, from theme tokens; the icon takes `mark`. */
@@ -509,7 +548,13 @@ export function labelChipStyle(
                 mark: color,
             };
         case "solid":
-            return { box: { background: color, borderColor: color, color: "var(--background)" }, mark: "currentColor" };
+            // Neither the page colour nor the text colour reads at 4.5:1 on a solid quiet grey, so it fills by half.
+            return QUIET_PAINT.has(color)
+                ? {
+                      box: { background: `color-mix(in oklab, ${color} 50%, transparent)`, borderColor: color },
+                      mark: "currentColor",
+                  }
+                : { box: { background: color, borderColor: color, color: "var(--background)" }, mark: "currentColor" };
         default: {
             const never: never = style.fill;
             return never;

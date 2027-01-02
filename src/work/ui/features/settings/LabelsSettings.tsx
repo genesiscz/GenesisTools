@@ -15,6 +15,7 @@ import {
 } from "@app/work/ui/features/settings/parts";
 import { workQuery } from "@app/work/ui/lib/hooks";
 import {
+    emptyLabelsDoc,
     LABEL_COLORS,
     LABEL_FILL_LABEL,
     LABEL_FILLS,
@@ -32,10 +33,14 @@ import {
     labelPaint,
     labelWords,
     parseOverride,
+    pickedColor,
     putLabelOverride,
     resolveLabelStyle,
+    SEVERITY_COLORINGS,
+    type SeverityColors,
     savedLabel,
     setLabelOverride,
+    severityColorCss,
 } from "@app/work/ui/lib/labels";
 import { useWorkSettings, WORK_SETTING_DETAILS } from "@app/work/ui/lib/settings";
 import { pushUndo, putBack } from "@app/work/ui/lib/undo";
@@ -46,6 +51,8 @@ import { IconButton } from "@ui/vitrinka/atoms/button";
 import { cn } from "@ui/vitrinka/core/cn";
 import { ChevronDown, RotateCcw } from "lucide-react";
 import { type ReactNode, useState } from "react";
+
+const SEVERITY_COLORS_LABEL: Record<SeverityColors, string> = { shared: "One colour each", calm: "Calm, no edges" };
 
 /** The values a kind lists: the known ones, then any other value that has a saved look (a project gone since). */
 function valuesOf(known: readonly string[], doc: LabelsDoc, kind: LabelKind): string[] {
@@ -64,7 +71,7 @@ export function LabelsSettings() {
     const words = useSettingsSearch();
     // A label's link ("change the look") lands on its row once the rows are drawn (the projects come later).
     const anchor = useLandOnAnchor("label-", !projects.isPending);
-    const fill = settings.labels.fill;
+    const { fill, severityColors } = settings.labels;
     const values: Record<LabelKind, string[]> = {
         type: valuesOf(ITEM_TYPES, doc, "type"),
         severity: valuesOf(SEVERITIES, doc, "severity"),
@@ -80,6 +87,19 @@ export function LabelsSettings() {
                     labels={LABEL_FILL_LABEL}
                     value={fill}
                     onChange={(next) => updateSettings({ labels: { ...settings.labels, fill: next } })}
+                />
+            </Setting>
+            <Setting
+                name="labels.severityColors"
+                label="Severity colours"
+                detail="One colour per severity on the chip, the dot, the row edge, the column and the board, or the calm labels with no row edges."
+            >
+                <Choice
+                    label="Severity colours"
+                    list={SEVERITY_COLORINGS}
+                    labels={SEVERITY_COLORS_LABEL}
+                    value={severityColors}
+                    onChange={(next) => updateSettings({ labels: { ...settings.labels, severityColors: next } })}
                 />
             </Setting>
             {LABEL_KINDS.map((kind) => {
@@ -113,6 +133,7 @@ export function LabelsSettings() {
                                     value={value}
                                     doc={doc}
                                     fill={fill}
+                                    severityColors={severityColors}
                                     current={anchor === labelAnchor(kind, value)}
                                 />
                             ))}
@@ -129,17 +150,23 @@ function LabelRow({
     value,
     doc,
     fill,
+    severityColors,
     current,
 }: {
     kind: LabelKind;
     value: string;
     doc: LabelsDoc;
     fill: LabelFill;
+    severityColors: SeverityColors;
     current: boolean;
 }) {
     const saved = savedLabel(doc, kind, value);
     const style = resolveLabelStyle(doc, kind, value, fill);
-    const paint = labelPaint(doc, kind, value, style.color);
+    const paint = labelPaint(doc, kind, value, style.color, severityColors);
+    const picked = pickedColor(doc, kind, value, severityColors);
+    // The theme's own colour of this severity is none of the label colours, so it gets a swatch of its own.
+    const severity =
+        kind === "severity" && severityColors === "shared" ? SEVERITIES.find((name) => name === value) : undefined;
     const words = labelWords(kind, value);
     const change = (patch: LabelOverride): void => {
         void labelsStore().update((now) => setLabelOverride(now, kind, value, patch));
@@ -181,6 +208,24 @@ function LabelRow({
             <Pick label={`The colour of ${words}`} face={<Swatch css={paint} />}>
                 {(close) => (
                     <div className="grid grid-cols-6 gap-1" role="group" aria-label={`Colours for ${words}`}>
+                        {severity !== undefined && (
+                            <button
+                                type="button"
+                                className={OPTION}
+                                aria-label="Severity colour"
+                                title="Severity colour"
+                                aria-pressed={picked === "theme"}
+                                onClick={() => {
+                                    close();
+                                    void labelsStore().update((now) => {
+                                        const kept = { ...savedLabel(now, kind, value), color: undefined };
+                                        return putLabelOverride(now, kind, value, parseOverride(kept));
+                                    });
+                                }}
+                            >
+                                <Swatch css={severityColorCss(emptyLabelsDoc(), severity)} large />
+                            </button>
+                        )}
                         {LABEL_COLORS.map((color) => (
                             <button
                                 key={color.id}
@@ -188,8 +233,7 @@ function LabelRow({
                                 className={OPTION}
                                 aria-label={color.label}
                                 title={color.label}
-                                // A severity that nobody gave a colour wears a tone of its own, which is none of these.
-                                aria-pressed={(kind === "severity" ? saved?.color : style.color) === color.id}
+                                aria-pressed={picked === color.id}
                                 onClick={() => {
                                     close();
                                     change({ color: color.id });

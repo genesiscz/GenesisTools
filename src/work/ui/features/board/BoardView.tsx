@@ -8,7 +8,7 @@
 import { InlineError, ReadError, refusalWords } from "@app/work/ui/components/Failure";
 import { ItemLink } from "@app/work/ui/components/ItemLink";
 import { parentOf } from "@app/work/ui/components/item-path";
-import { LabelChip, useKnownProjects, useLabelsDoc } from "@app/work/ui/components/LabelChip";
+import { LabelChip, useKnownProjects, useLabelsDoc, useSeverityColors } from "@app/work/ui/components/LabelChip";
 import { useSessions } from "@app/work/ui/components/pickers/data";
 import { WorkerName } from "@app/work/ui/components/WorkerName";
 import { faceWords, workerFace } from "@app/work/ui/components/worker-face";
@@ -32,10 +32,10 @@ import {
     type LabelFill,
     type LabelKind,
     type LabelsDoc,
-    labelColorCss,
+    labelPaint,
     labelWords,
     resolveLabelStyle,
-    severityColorCss,
+    type SeverityColors,
 } from "@app/work/ui/lib/labels";
 import { publishListOrder } from "@app/work/ui/lib/list-order";
 import {
@@ -116,12 +116,14 @@ const STATE_DOT: Partial<Record<string, string>> = {
     reopened: "var(--work-tone-warn)",
 };
 
-/** The lead dot of a column by type, severity or project. A severity wears the colour its group head and edge have. */
-function labelDot(labels: LabelsDoc, kind: LabelKind, id: string, fill: LabelFill): string {
-    const severity = kind === "severity" ? SEVERITIES.find((name) => name === id) : undefined;
-    return severity === undefined
-        ? labelColorCss(resolveLabelStyle(labels, kind, id, fill).color)
-        : severityColorCss(labels, severity);
+/** The lead dot of a column by type, severity or project: the colour of its label. */
+function labelDot(
+    labels: LabelsDoc,
+    kind: LabelKind,
+    id: string,
+    { fill, severityColors }: { fill: LabelFill; severityColors: SeverityColors }
+): string {
+    return labelPaint(labels, kind, id, resolveLabelStyle(labels, kind, id, fill).color, severityColors);
 }
 
 const COLUMN_TITLE: Record<BoardGroup, (id: string) => string> = {
@@ -356,6 +358,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
     const labels = useLabelsDoc();
     useKnownProjects();
     const labelFill = settings.labels.fill;
+    const severityColors = useSeverityColors();
     const workerWords = useCallback(
         (id: string): string => {
             if (id === NO_VALUE) {
@@ -759,7 +762,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
                             ? "var(--work-tone-warn)"
                             : STATE_DOT[column.id]
                         : labelKind !== undefined && column.id !== NO_VALUE
-                          ? labelDot(labels, labelKind, column.id, labelFill)
+                          ? labelDot(labels, labelKind, column.id, { fill: labelFill, severityColors })
                           : undefined,
                 items: column.cards,
                 // An empty lane says how many are hidden under its head (LaneTail), so the narrow head keeps its count.
@@ -798,6 +801,7 @@ export function BoardView({ project, search, onSearchChange, onOpenItem }: Board
         titleOf,
         labels,
         labelFill,
+        severityColors,
     ]);
     // The CSV of the board holds what a card shows (its fields, its title and its state), in the card's order.
     const shareColumns = useMemo(() => {

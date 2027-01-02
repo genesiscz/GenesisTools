@@ -300,6 +300,10 @@ final class WorkScreenTests: XCTestCase {
         XCTAssertEqual(model.labelWorld.paint(.severity, "high"), "chart-3", "a saved colour is the one drawn")
         XCTAssertEqual(WorkLabelWorld.empty.paint(.severity, "critical"), "danger", "critical is red, not its calm look")
         XCTAssertEqual(WorkLabelWorld.empty.paint(.type, "bug"), WorkLabelWorld.empty.look(.type, "bug").color)
+        let calm = Data(#"{"global":{"labels":{"severityColors":"calm"}}}"#.utf8)
+        XCTAssertEqual(WorkLabelWorld(doc: .empty, projects: [], fill: .soft,
+                                      severityColors: WorkWebSettings(jsonData: calm).severityColors)
+                           .paint(.severity, "critical"), "chart-4", "the calm colouring draws the generated look")
         XCTAssertEqual(model.labelWorld.look(.type, "bug").fill, .outline, "a value with no saved look takes the web's fill")
         XCTAssertEqual(model.labelWorld, WorkLabelWorld(doc: WorkLabelsDoc(jsonData: Self.savedLooks),
                                                         projects: ["App", "Other"], fill: .outline))

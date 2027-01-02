@@ -13,7 +13,7 @@ import { WORKLOAD_VIEWS } from "@app/work/ui/features/views/workload-model";
 import { callWorkLoose, isMissingMethod, unwrapWork } from "@app/work/ui/lib/api";
 import { CALENDAR_DAY_KINDS, CALENDAR_LIST_SORTS, calendarDayKind } from "@app/work/ui/lib/calendar";
 import { connect, WORK_CLIENT_MODE } from "@app/work/ui/lib/connection";
-import { LABEL_FILLS } from "@app/work/ui/lib/labels";
+import { LABEL_FILLS, SEVERITY_COLORINGS } from "@app/work/ui/lib/labels";
 import { followOtherTabs } from "@app/work/ui/lib/other-tabs";
 import { WORK_VIEWS } from "@app/work/ui/lib/search";
 import { TIME_DEFAULTS, TIME_TEXTS } from "@app/work/ui/lib/time-tone";
@@ -271,8 +271,14 @@ const settingsShape = {
         }),
         { ...TIME_DEFAULTS }
     ),
-    /** The labels of types, severities and projects (point 11): the fill a label takes until it has its own. */
-    labels: z.catch(z.object({ fill: z.catch(z.enum(LABEL_FILLS), "soft") }), { fill: "soft" }),
+    /** The labels of types, severities and projects (point 11): the fill a new label takes, and how severities colour. */
+    labels: z.catch(
+        z.object({
+            fill: z.catch(z.enum(LABEL_FILLS), "soft"),
+            severityColors: z.catch(z.enum(SEVERITY_COLORINGS), "shared"),
+        }),
+        { fill: "soft", severityColors: "shared" }
+    ),
     /** The calendar (round 4): the day a cell shows items by when the address names none, and the list's order. */
     calendar: z.catch(
         z.object({
