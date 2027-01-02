@@ -365,6 +365,22 @@ describe("the layout of a card", () => {
         }
     });
 
+    test("an outline alone never breaks a line that fits, and has its room all the same", () => {
+        const text = "Bereš auto";
+        const rimmed = textLookSchema.parse({ outline: [{ color: "#000000", width: 0.1 }] });
+        // The block is as wide as the letters, so there is no room left for an outline.
+        const blockOf = (look: typeof rimmed) => set(text, look, 2000).lines[0].width + 1;
+        const wrapPx = blockOf(rimmed);
+        const card = set(text, rimmed, wrapPx);
+        expect(lines(card)).toEqual([text]);
+        expect(card.px).toBeLessThan(90);
+        expect(card.px).toBeGreaterThan(90 * 0.95);
+        expect(card.box.right - card.box.left).toBeLessThanOrEqual(wrapPx + 0.01);
+
+        const heavy = textLookSchema.parse({ outline: [{ color: "#000000", width: 0.4 }] });
+        expect(lines(set(text, heavy, blockOf(heavy)))).toEqual(["Bereš", "auto"]);
+    });
+
     test("no look breaks a word or lets a line leave its block, however large the letters are", () => {
         for (const { id } of LOOKS) {
             for (const text of ["se na to podivejte", "nejneobhospodařovávatelnějšími", "Trojúhelníkem nastupuješ"]) {

@@ -41,6 +41,8 @@ struct TextCardLayout: Equatable {
     private static let lineGap = 0.06
     private static let stackMost = 1.7
     private static let stackLeast = 4
+    /// A card gets smaller by this much at most to keep a line whole beside its outline. Above that the line breaks.
+    private static let eases = 1.05
     /// A short word such as "na" or "se" belongs to the next one. A line that ends with it costs this share of the wrap.
     private static let hanging = 0.2
     /// The air between a word and the box of the word beside it.
@@ -70,8 +72,11 @@ struct TextCardLayout: Equatable {
         let rowAt = paragraphs.indices.flatMap { row in paragraphs[row].map { _ in row } }
         let px = asked * look.type.size * (shouts ? look.shout?.size ?? 1 : 1)
         let bar = { (side: TextLook.BarSide) -> Double in Self.barRoom(look, side) }
-        let side = Self.reach(look).x
-        let wrap = max(px, wrapPx - (2 * side + bar(.left) + bar(.right)) * px)
+        let bars = bar(.left) + bar(.right)
+        let wrap = max(px, wrapPx - (2 * Self.reach(look).x + bars) * px)
+        // An outline lies beside the letters. It makes a line that just fits a little smaller, and never breaks it.
+        let letters = max(px, wrapPx - (2 * Self.padBeside(look) + bars) * px)
+        let breaksAt = min(letters, wrap * Self.eases)
         // Boxes of two lines touch at most, and rows stand on each other.
         let boxed = look.box.map { $0.around != .text } ?? false
         let boxedPad: Double = boxed ? 2 * (look.box?.padY ?? 0) + bar(.top) + bar(.bottom) : 0
@@ -95,10 +100,10 @@ struct TextCardLayout: Equatable {
         for paragraph in paragraphs {
             let groups = Self.glued(paragraph).map { $0.map { $0 + first } }
             first += paragraph.count
-            lines += look.card.stack ? Self.stacked(groups, words) : Self.broken(groups, words, width: widthOf, wrap: wrap)
+            lines += look.card.stack ? Self.stacked(groups, words) : Self.broken(groups, words, width: widthOf, wrap: breaksAt)
         }
         let widest = max(0, lines.map(widthOf).max() ?? 0)
-        // No word is broken, so one that is wider than the picture makes all of them smaller.
+        // No word is broken, so one that is wider than its room makes all of them smaller.
         let shrink = widest > wrap ? wrap / widest : 1
         let grown = lines.map { look.card.stack ? min(Self.stackMost, widest / widthOf($0)) : 1 }
         // The furthest that a letter of a line reaches, in pixels.
@@ -232,6 +237,11 @@ struct TextCardLayout: Equatable {
             end = start
         }
         return lines
+    }
+
+    /// The room that a box keeps beside the letters, in shares of the letter size.
+    private static func padBeside(_ look: TextLook) -> Double {
+        max(0, look.box?.padX ?? 0, look.said?.box?.padX ?? 0, look.accent?.box?.padX ?? 0)
     }
 
     /// How far the outline, or a box with its edge, reaches beyond the letters, in shares of the letter size.

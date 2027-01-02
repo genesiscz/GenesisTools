@@ -53,6 +53,8 @@ const LINE_GAP = 0.06;
 const STACK_MOST = 1.7;
 /** A line of a stack has at least so many letters, as long as there are words. */
 const STACK_LEAST = 4;
+/** A card gets smaller by this much at most to keep a line whole beside its outline. Above that the line breaks. */
+const EASES = 1.05;
 
 /** A no-break space holds a number and its unit together, so it does not part two words. */
 export const wordsOfText = (text: string): string[] => text.split(/[^\S\u00a0]+/u).filter(Boolean);
@@ -188,8 +190,11 @@ export function layoutCard({ text, look, px: asked, wrapPx, align = "center", ac
     const rowAt = paragraphs.flatMap((paragraph, row) => paragraph.map(() => row));
     const accentSize = look.accent?.size ?? 1;
     const px = asked * look.type.size * (voice === "shout" ? (look.shout?.size ?? 1) : 1);
-    const side = reachBeyond(look).x;
-    const wrap = Math.max(px, wrapPx - (2 * side + barRoom(look, "left") + barRoom(look, "right")) * px);
+    const bars = barRoom(look, "left") + barRoom(look, "right");
+    const wrap = Math.max(px, wrapPx - (2 * reachBeyond(look).x + bars) * px);
+    // An outline lies beside the letters. It makes a line that just fits a little smaller, and never breaks it.
+    const letters = Math.max(px, wrapPx - (2 * padBeside(look) + bars) * px);
+    const breaksAt = Math.min(letters, wrap * EASES);
     // Boxes of two lines touch at most, and rows stand on each other.
     const boxed = look.box !== undefined && look.box.around !== "text";
     const boxedPad = boxed ? 2 * (look.box?.padY ?? 0) + barRoom(look, "top") + barRoom(look, "bottom") : 0;
@@ -210,10 +215,10 @@ export function layoutCard({ text, look, px: asked, wrapPx, align = "center", ac
     const lines = paragraphs.flatMap((paragraph) => {
         const groups = glued(paragraph).map((group) => group.map((index) => index + first));
         first += paragraph.length;
-        return look.card.stack ? stackedLines(groups, words) : brokenLines(groups, words, widthOf, wrap);
+        return look.card.stack ? stackedLines(groups, words) : brokenLines(groups, words, widthOf, breaksAt);
     });
     const widest = Math.max(0, ...lines.map(widthOf));
-    // No word is broken, so one that is wider than the picture makes all of them smaller.
+    // No word is broken, so one that is wider than its room makes all of them smaller.
     const shrink = widest > wrap ? wrap / widest : 1;
     const grown = lines.map((line) => (look.card.stack ? Math.min(STACK_MOST, widest / widthOf(line)) : 1));
     const rowOn = (at: number) => rowAt[lines[at][0]];
@@ -282,6 +287,11 @@ export function layoutCard({ text, look, px: asked, wrapPx, align = "center", ac
 function barRoom(look: TextLook, side: NonNullable<NonNullable<TextLook["box"]>["bar"]>["side"]): number {
     const bar = look.box?.bar;
     return bar?.side === side ? bar.width : 0;
+}
+
+/** The room that a box keeps beside the letters, in shares of the letter size. */
+function padBeside(look: TextLook): number {
+    return Math.max(0, look.box?.padX ?? 0, look.said?.box?.padX ?? 0, look.accent?.box?.padX ?? 0);
 }
 
 /** How far the outline, or a box with its edge, reaches beyond the letters, in shares of the letter size. */
