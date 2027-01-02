@@ -158,7 +158,7 @@ private struct LayerNumbers: View {
             if layer.shape == nil { slider("corner", "Round corners", layer.corner ?? 0, 0...0.5) { $0.corner = $1 } }
             slider("shadow", "Shadow", layer.shadow ?? 0, 0...1) { $0.shadow = $1 }
             slider("opacity", "Seen", layer.opacity, 0...1) { $0.opacity = $1 }
-            ToolSlider("Turned", layer.turn ?? 0, in: -180...180, step: 1, id: "recorder.layers.turn", help: "Degrees, to the right", words: NumberWords.degrees) { value in
+            ToolSlider("Turn", layer.turn ?? 0, in: -180...180, step: 1, id: "recorder.layers.turn", help: "Degrees, to the right", words: NumberWords.degrees) { value in
                 model.changeLayer(layer.id) { $0.turn = value == 0 ? nil : value }
             }
             slider("soft", "Out of focus", layer.soft ?? 0, 0...1) { $0.soft = $1 }

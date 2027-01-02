@@ -121,7 +121,7 @@ public extension LookField {
         number("card.letters", "Letters", "Letters that stand together", 0...90, step: 1, fine: 1, .limit),
         number("card.lines", "Lines", "Lines that stand together", 0...4, step: 1, fine: 1, .limit),
         .init("card.stack", "One word a line, all as wide", "Each word on a line of its own, and each line as wide as the widest", .flag),
-        number("card.turn", "Turn", "Turn of the text", -15...15, .degrees),
+        number("card.turn", "Tilt", "How far the style tilts its words. An element has a turn of its own beside it", -15...15, .degrees),
         .init("show", "Words", "When the words show", .choice(options("all:All at once", "said:As he says them"))),
         .init("come.how", "Comes in", "How it comes in", .choice(options("none:At once", "fade:Fades", "pop:Pops", "rise:Rises", "drop:Drops", "slide:Slides", "zoom:Zooms", "blur:Blurs", "type:Types"))),
         .init("come.by", "By", "What comes in one after the other", .choice(options("text:The whole", "line:Line by line", "word:Word by word", "letter:Letter by letter"))),
