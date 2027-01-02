@@ -35,6 +35,7 @@ import { genesisToolsDirIn } from "@genesiscz/utils/storage/root";
 import { isMac, skip } from "@genesiscz/utils/test/skip";
 import { ClickyLibraryUnavailableError, ensureClickyLibrary, unpackClickyLibrary } from "../clicky-library";
 import {
+    adhocRefusal,
     appBuildLine,
     appBuildSdkProblem,
     appBuildSlotWait,
@@ -2028,6 +2029,17 @@ describe("a GENESIS_TOOLS_HOME sandbox and the installed app", () => {
         }
     });
 
+    it("refuses an ad-hoc build over a signed app, and no other", () => {
+        const signed = { authority: "Developer ID Application: Example", adhoc: false };
+        const ask = (change: Partial<Parameters<typeof adhocRefusal>[0]>) =>
+            adhocRefusal({ identity: { kind: "adhoc" }, installed: signed, bundlePath: "/x/App.app", ...change });
+
+        expect(ask({})).toContain("/x/App.app is signed by Developer ID Application: Example");
+        expect(ask({ installed: undefined })).toBeNull();
+        expect(ask({ installed: { authority: "adhoc", adhoc: true } })).toBeNull();
+        expect(ask({ identity: { kind: "developer-id" } })).toBeNull();
+    });
+
     it("the list says who has the slot and who is next", () => {
         const now = 1_000_000;
         const caller = { at: now - 120_000, until: now + 1, isNext: false, cwd: "/shop", command: "bun run app:test" };
@@ -2046,6 +2058,12 @@ describe("a GENESIS_TOOLS_HOME sandbox and the installed app", () => {
         const alone = { holder: { pid: 4, command: "bun run app" }, callers: [] };
         expect(appBuildLineText({ ...alone, trees: [{ tree: "/shop/app", ...alone }] }, now)).toEqual([
             "Has the slot: process 4: bun run app",
+        ]);
+        // A caller stands in the line before it has the lock: nobody holds, and it is still shown.
+        const queued = { tree: "/shop/app", holder: null, callers: [callers[1]] };
+        expect(appBuildLineText({ holder: null, callers: [], trees: [queued] }, now)).toEqual([
+            "The app build slot is free.",
+            "1. process 5, waits 2m 0s in /shop: bun run app:test",
         ]);
         // With the pool on a tree is held while the slot of the Mac is free.
         const test = { tree: "/shop/app", holder: { pid: 8, command: "bun run app:test" }, callers: [] };

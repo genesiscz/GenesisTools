@@ -6,7 +6,9 @@ const placeOf = (cwd: string | undefined): string => (cwd ? ` in ${shortenHomePa
 
 /** One row for each job of one line: who has it, then the ones that wait, the next one first. */
 function slotText({ holder, callers }: SlotLine, has: string, now: number): string[] {
-    const running = callers.find((caller) => caller.pid === holder?.pid);
+    const own = callers.filter((caller) => caller.pid === holder?.pid);
+    // One process can stand in the line twice: the ticket that holds is the running one.
+    const running = own.find((caller) => caller.holds) ?? own[0];
     const waiting = callers.filter((caller) => caller !== running);
     const rows = waiting.map(({ pid, at, isNext, cwd, command }, index) => {
         const mark = isNext ? " (put in front)" : "";
@@ -26,7 +28,8 @@ export const APP_BUILD_SLOT_FREE = "The app build slot is free.";
  */
 export function appBuildLineText({ holder, callers, trees }: AppBuildLine, now: number): string[] {
     const slot = slotText({ holder, callers }, "Has the slot", now);
-    const busy = trees.filter((tree) => tree.holder?.pid !== holder?.pid || tree.callers.length > 1);
+    // Without a holder of the slot nothing is said yet, so every tree stays, also one with a lone waiter.
+    const busy = trees.filter((tree) => !holder || tree.holder?.pid !== holder.pid || tree.callers.length > 1);
     const free = slot.length === 0 ? [APP_BUILD_SLOT_FREE] : [];
 
     return [

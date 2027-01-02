@@ -835,6 +835,31 @@ const PARTS_ADDED = "parts-added";
  * Whether the swap would take a part off the installed app that was not there when this build chose its parts: another
  * checkout installed it meanwhile. A caller who named the exact set of parts means it.
  */
+/**
+ * Why this build must not replace the installed app, or null. No identity usually means the keychain was out of reach
+ * (a sandboxed shell), not that the certificate is gone. An ad-hoc build over a Developer ID one is a new app to macOS:
+ * every grant would stop matching.
+ */
+export function adhocRefusal({
+    identity,
+    installed,
+    bundlePath,
+}: {
+    identity: Pick<CodesignIdentity, "kind">;
+    installed: SignatureInfo | undefined;
+    bundlePath: string;
+}): string | null {
+    if (identity.kind !== "adhoc" || env.tools.getCodesignIdentity() || !installed || installed.adhoc) {
+        return null;
+    }
+
+    return (
+        `No code-signing identity is visible, but ${bundlePath} is signed by ${installed.authority}. ` +
+        "An ad-hoc build would lose every privacy grant. Build from a shell that can read the login keychain " +
+        "(not a sandboxed one), or set the signing identity to '-' to force ad-hoc on purpose."
+    );
+}
+
 export function swapWouldDropParts({
     building,
     installed,
@@ -1741,15 +1766,11 @@ async function stageAndInstall(options: StageAndInstallOptions): Promise<BuildRe
         installed && !installed.adhoc ? installed.authority : undefined
     );
 
-    // No identity usually means the keychain was out of reach (a sandboxed shell), not that the
-    // certificate is gone. An ad-hoc build over a Developer ID one is a new app to macOS: every
-    // grant would stop matching, so refuse instead of installing it.
-    if (identity.kind === "adhoc" && !env.tools.getCodesignIdentity() && installed && !installed.adhoc) {
-        throw new Error(
-            `No code-signing identity is visible, but ${bundlePath} is signed by ${installed.authority}. ` +
-                "An ad-hoc build would lose every privacy grant. Build from a shell that can read the login keychain " +
-                "(not a sandboxed one), or set the signing identity to '-' to force ad-hoc on purpose."
-        );
+    // Asked here so that the build fails early, and again at the swap.
+    const refusal = adhocRefusal({ identity, installed, bundlePath });
+
+    if (refusal) {
+        throw new Error(refusal);
     }
 
     if (identity.kind !== "adhoc" && !codesignTrustAnswered() && isInteractive()) {
@@ -1791,6 +1812,13 @@ async function stageAndInstall(options: StageAndInstallOptions): Promise<BuildRe
 
         if (swapWouldDropParts({ building: parts, installed: installedNow, exactly })) {
             return PARTS_ADDED;
+        }
+
+        // Read again: with the pool on, a build of another checkout can have installed a signed app meanwhile.
+        const lateRefusal = adhocRefusal({ identity, installed: readSignature(bundlePath), bundlePath });
+
+        if (lateRefusal) {
+            throw new Error(lateRefusal);
         }
 
         step("install bundle");
