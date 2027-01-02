@@ -5,6 +5,7 @@ import { growthSnapshot, sizeIndex } from "@app/du/power";
 import { watchedWorktrees } from "@app/git/power";
 import { morningBrief, pullRequestNotices, turnEnded, voiceMemos } from "@app/hub/power";
 import { duplicateCache, duplicateSearch, transcriptCompression } from "@app/macos/power";
+import { poolLook } from "@app/pool/power";
 import { oldDecisions } from "@app/question/power";
 import { idleServers } from "@app/services/power";
 import { wakeServer } from "@app/wakeup/power";
@@ -64,6 +65,7 @@ export const GATE_NAMES: readonly PowerGateName[] = [
     idleServers,
     morningBrief,
     oldDecisions,
+    poolLook,
     publishedNotes,
     pullRequestNotices,
     sizeIndex,
