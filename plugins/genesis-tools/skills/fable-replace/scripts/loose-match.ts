@@ -30,6 +30,7 @@ const LINE_SIGNS: [RegExp, RegExp | null][] = [
     ],
     [/\.(?:c|h|cc|cpp|cxx|hh|hpp|m|mm)$/i, /\/\/|^\s*#/m],
     [/\.(?:sh|bash|zsh|fish|rb|pl|pm|r|ex|exs|ps1|toml|properties|env|cmake|nix)$/i, /#/],
+    [/(?:^|\/)(?:Dockerfile|Containerfile)(?:\.\w+)?$|\.dockerfile$/i, /^\s*#/m],
     [/\.(?:tf|hcl)$/i, /#|\/\//],
     [/\.sql$/i, /--|#/],
     [/\.(?:lua|hs|elm|ada|adb|ads)$/i, /--/],
@@ -103,8 +104,7 @@ const meansSpace = ({
         }
 
         // Up to the character behind the gap, which may be the sign itself.
-        const inLine = content.slice(content.lastIndexOf("\n", a) + 1, b + 2).replace(SHORT_LITERALS, "");
-        if (lineEnd && sign?.test(inLine)) {
+        if (lineEnd && sign?.test(content.slice(content.lastIndexOf("\n", a) + 1, b + 2).replace(SHORT_LITERALS, ""))) {
             return true;
         }
 

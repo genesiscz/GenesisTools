@@ -498,6 +498,8 @@ describe("text that is no code", () => {
         expect(reindent(generator, "", "    ", "/repo/a.ts")).toBe("    * lines() {\n      yield `a\n      b`;\n    }");
         const tail = "  * ends here. */ const t = `a\n  b`;";
         expect(reindent(tail, "  ", "", "/repo/a.ts")).toBe("* ends here. */ const t = `a\n  b`;");
+        const bare = "   * keeps `x\n   and ends. */\n  run();";
+        expect(reindent(bare, "  ", "", "/repo/a.ts")).toBe(" * keeps `x\n and ends. */\nrun();");
     });
 });
 

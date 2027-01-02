@@ -102,6 +102,7 @@ describe("a comment keeps its line end", () => {
         expect(miss('call("http://x", a,\n    b)\n', 'call("http://x", a, b)', "a.go")).toBe("OK");
         expect(miss("a {\n    width: var(--w);\n}\n", "width: var(--w); }", "a.css")).toBe("OK");
         expect(miss("#[derive(Debug)]\nstruct A;\n", "#[derive(Debug)] struct A;", "a.rs")).toBe("OK");
+        expect(miss("RUN apt-get --yes \\\n  install\n", "--yes \\ install", "Dockerfile")).toBe("OK");
     });
 
     test("a string that goes on behind a backslash and CR LF keeps its white space", () => {

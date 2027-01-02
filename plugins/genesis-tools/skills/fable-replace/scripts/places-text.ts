@@ -14,7 +14,8 @@ export const indentOf = (line: string): string => /^[ \t]*/.exec(line)?.[0] ?? "
  */
 const withoutCommentTail = (lines: string[]): string[] => {
     const code = lines.findIndex((line) => line.trim() !== "" && !/^\s*\*(?:[\s/]|$)/.test(line));
-    const run = code === -1 ? lines : lines.slice(0, code);
+    // The comment may also end on a line without a `*` in front, as its last characters.
+    const run = code === -1 ? lines : lines.slice(0, lines[code].trimEnd().endsWith("*/") ? code + 1 : code);
     // A `*/` with its `/*` in front of it on the same line closes nothing from above.
     const closer = run.findIndex((line) => line.includes("*/") && !line.slice(0, line.indexOf("*/")).includes("/*"));
     if (closer === -1 && code !== -1) {
