@@ -134,15 +134,15 @@ async function printAgent(flags: AgentsFlags & { agent: string }, deps: AgentsCo
 
 /** The cross-session tree, printed. Shared by `tools hub agents` and `tools ai sessions subagents --all`. */
 export async function printAgentsTree(flags: AgentsFlags, deps: AgentsCommandDeps = DEFAULT_DEPS): Promise<void> {
-    if (flags.agent) {
-        await printAgent({ ...flags, agent: flags.agent }, deps);
-        return;
-    }
-
     if (flags.workers && !flags.session) {
         out.log.error("--workers needs --session <lead session>");
         out.log.info(WORKERS_COMMAND);
         process.exitCode = 1;
+        return;
+    }
+
+    if (flags.agent) {
+        await printAgent({ ...flags, agent: flags.agent }, deps);
         return;
     }
 
