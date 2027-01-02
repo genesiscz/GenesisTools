@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -198,6 +198,21 @@ describe("the mode", () => {
         expect(modeOf({ ...calm, battery, presence: presence(11 * 60) })).toBe("low");
     });
 
+    test("a term that is known to be false keeps a mode out, whatever nobody knows about the person", () => {
+        const policy = {
+            state: "on" as const,
+            modes: { mine: { when: { holdWhen: [{ on: "battery" as const, inUse: 10 }] }, cores: 4, felt: 2 } },
+        };
+        const pick = (battery: PowerSnapshot["signals"]["battery"]): string => {
+            const signals = { ...calm, battery, presence: { ok: false as const, reason: "no answer" } };
+            return roomNow({ policy, power: emptyPolicy(), mac: { at: now, signals }, chosen: null, now }).mode.name;
+        };
+
+        expect(pick(ac)).toBe("here");
+        expect(pick({ ...ac, value: { ...ac.value, source: "battery" } })).toBe("mine");
+        expect(pick({ ok: false, reason: "no answer" })).toBe("mine");
+    });
+
     test("a mode and a gate with one preset of the owner hold at the same moment", () => {
         const power = {
             ...emptyPolicy(),
@@ -365,7 +380,8 @@ describe("tickets and waiting", () => {
         expect(await waitForTurn(request(sleeper().pid, suite), deps(dir, "yield"))).toMatchObject({ cores: null });
         const callers = await waitForTurn(request(sleeper().pid, { ...suite, callers: 14 }), deps(dir, "on"));
         expect(callers).toMatchObject({ cores: null });
-        expect(readLine(Date.now(), dir).running.map(({ cores }) => cores)).toEqual([6, 2, 2, 14]);
+        // The one of `yield` got no number, so it counts with its own 10.
+        expect(readLine(Date.now(), dir).running.map(({ cores }) => cores)).toEqual([6, 2, 10, 14]);
     });
 
     test("a waiter goes on without a turn when the pool is switched off", async () => {
@@ -447,6 +463,21 @@ describe("tickets and waiting", () => {
         expect(await waitForTurn(appTest("/two"), deps(dir, "on"))).toMatchObject({ cores: 2 });
         const signal = AbortSignal.timeout(1_300);
         await expect(waitForTurn(appTest("/one"), { ...deps(dir, "on"), signal })).rejects.toThrow();
+    });
+
+    test("two jobs of one process that ask in the same millisecond have two tickets", async () => {
+        const dir = freshDir();
+        const now = spyOn(Date, "now").mockReturnValue(Date.now());
+
+        try {
+            const suite = { kind: "test-suite", row: POOL_KINDS["test-suite"] };
+            const grants = await Promise.all(
+                [1, 2].map(() => waitForTurn(request(process.pid, suite), deps(dir, "yield")))
+            );
+            expect(new Set(grants.map((grant) => grant?.id)).size).toBe(2);
+        } finally {
+            now.mockRestore();
+        }
     });
 
     test("what a job starts needs no turn of its own", async () => {

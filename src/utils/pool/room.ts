@@ -1,7 +1,8 @@
+import { conditionKeys, evaluateCondition } from "@genesiscz/utils/power/conditions";
 import { firstMatch, ruleConditions, signalsOf } from "@genesiscz/utils/power/rule";
 import type { PowerSignalName } from "@genesiscz/utils/power/signals";
 import type { PowerSnapshot } from "@genesiscz/utils/power/snapshot";
-import type { PowerPolicy } from "@genesiscz/utils/power/types";
+import type { PowerCondition, PowerPolicy } from "@genesiscz/utils/power/types";
 import { modesOf, type PoolMode, type PoolPolicy } from "./policy";
 import type { Room } from "./turns";
 
@@ -46,6 +47,21 @@ function chosenMode(modes: readonly PoolMode[], chosen: ChosenMode | null, now: 
     return mode ? { mode, because: chosen?.by === "agent" ? "an agent asked for it" : "chosen by hand" } : null;
 }
 
+/** Whether one of the terms of a condition has an answer, and the answer is no. */
+function hasFalseTerm(condition: PowerCondition, mac: PowerSnapshot): boolean {
+    const keys = conditionKeys(condition);
+    return keys.some((key) => {
+        const term = { ...condition };
+
+        for (const other of keys.filter((name) => name !== key)) {
+            delete term[other];
+        }
+
+        const result = evaluateCondition(term, mac);
+        return !result.match && result.unknown.length === 0;
+    });
+}
+
 function fittingMode(modes: readonly PoolMode[], power: PowerPolicy, mac: PowerSnapshot): Omit<RoomNow, "room"> {
     for (const mode of modes) {
         if (!mode.when) {
@@ -59,7 +75,9 @@ function fittingMode(modes: readonly PoolMode[], power: PowerPolicy, mac: PowerS
         }
 
         // A Mac that does not say whether somebody is there is treated as if somebody were.
-        const unsure = result.unknown.find(({ condition }) => condition.inUse !== undefined);
+        const unsure = result.unknown.find(
+            ({ condition }) => condition.inUse !== undefined && !hasFalseTerm(condition, mac)
+        );
 
         if (unsure) {
             return { mode, because: unsure.reasons.join(" and ") };

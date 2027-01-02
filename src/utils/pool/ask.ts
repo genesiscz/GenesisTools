@@ -57,6 +57,8 @@ const LOOK_MS = 1_000;
 /** The end of the job in front is one kernel read away, so a waiter sees it at once and looks again. */
 const WATCH_MS = 200;
 const SAY_AFTER_MS = 2_000;
+/** Two jobs of one process that ask in the same millisecond need two tickets. */
+let asked = 0;
 /** Several jobs can stand behind one key. After this the command runs without a turn, into the tool's own lock. */
 const LONGEST_WAIT_MS = 3 * 60 * 60_000;
 const LOCK_MS = 10_000;
@@ -80,7 +82,8 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
     const dir = deps.dir ?? ticketsDir();
     const { row, kind } = request;
     const askedAt = Date.now();
-    const id = `${String(askedAt).padStart(15, "0")}-${request.ownerPid}`;
+    asked += 1;
+    const id = `${String(askedAt).padStart(15, "0")}-${String(asked).padStart(6, "0")}-${request.ownerPid}`;
     const wanted = typeof request.callers === "number" ? request.callers : row.cores;
     const ticket: Ticket = {
         v: 1,
@@ -145,7 +148,8 @@ export async function waitForTurn(request: TurnRequest, deps: AskDeps): Promise<
                 }
 
                 const isGiven = deps.state === "on" && ticket.sized;
-                Object.assign(ticket, { cores: turn.cores, startedAt: at, mode: mode.name });
+                // A number that nobody passes on is not what the program runs with: the ticket keeps its estimate.
+                Object.assign(ticket, { cores: isGiven ? turn.cores : wanted, startedAt: at, mode: mode.name });
                 writeTicket(ticket, dir);
                 metrics.record(POOL_METRICS_PROJECT, "pool.ask", ticket.waitedMs, {
                     kind,

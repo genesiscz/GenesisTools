@@ -97,13 +97,18 @@ export const POOL_KINDS = {
         cores: 10,
         class: "normal",
         workers: { flag: null, own: ["--parallel"] },
-        starts: ["bun *scripts/test.ts --parallel", "bun *scripts/test.ts * --parallel"],
+        starts: [
+            "bun *scripts/test.ts --parallel",
+            "bun *scripts/test.ts * --parallel",
+            "bun *scripts/test.ts --parallel=*",
+            "bun *scripts/test.ts * --parallel=*",
+        ],
     },
     "bun-parallel": {
         title: "parallel bun tests",
         cores: 10,
         class: "normal",
-        starts: ["bun test --parallel", "bun test * --parallel"],
+        starts: ["bun test --parallel", "bun test * --parallel", "bun test --parallel=*", "bun test * --parallel=*"],
     },
     "js-tests": {
         title: "jest or vitest",
