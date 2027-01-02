@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { moduleDir } from "@genesiscz/utils/fs/module-dir";
+import {
+    awayFromDesk,
+    isAgentInput,
+    parseInputSource,
+    personIdle,
+    readDeskPresence,
+} from "@genesiscz/utils/macos/desk-presence";
 import {
     batterySignalFromPmset,
     ioregSigned,
@@ -14,6 +21,7 @@ import {
     readBatterySignal,
     readPowerSignals,
 } from "@genesiscz/utils/macos/power";
+import { toolDataDir } from "@genesiscz/utils/storage/root";
 
 const fixtures = join(moduleDir(import.meta), "fixtures", "power");
 
@@ -203,5 +211,61 @@ describe("desk presence", () => {
             expect((await new Response(child.stdout).text()).trim()).toMatch(/^\d+$/);
         },
         30_000
+    );
+
+    const TICKLE =
+        '   pid 419(WindowServer): [0x002855950009a3e6] 00:07:47 UserIsActive named: "com.apple.iohideventsystem.queue';
+    const KEYBOARD = `${TICKLE}.tickle serviceID:1003dac25 service:AppleHIDKeyboardEventDriverV2 product:Apple Internal Keyboard / Trackpad eventType:3"  `;
+    const POSTED = `${TICKLE}.tickle.nxevent service:IOHIDSystem pid:94055 process:click tool"  `;
+
+    test("macOS names the program of a posted event, the device of a real key, or neither", () => {
+        expect(parseInputSource(`   UserIsActive                   1\n${POSTED}\n`)).toEqual({
+            pid: 94055,
+            program: "click tool",
+        });
+        expect(parseInputSource(KEYBOARD)).toBe("device");
+        expect(
+            parseInputSource('   pid 77(VLC): [0x1] 00:01:00 UserIsActive named: "VLC media playback"  ')
+        ).toBeNull();
+    });
+
+    test("a tool that is gone and ax-tool are an agent, an app that runs posts for its person", () => {
+        const at = (path: string | null, program = "click") => isAgentInput({ pid: 7, program }, () => path);
+        expect(at(null)).toBe(true);
+        expect(at("/private/tmp/work/click")).toBe(true);
+        expect(at("/Users/alice/Applications/Shop.app/Contents/MacOS/ax-tool", "ax-tool")).toBe(true);
+        expect(at("/Applications/Remote Desk.app/Contents/MacOS/RemoteDesk")).toBe(false);
+        expect(at("/System/Library/CoreServices/RemoteManagement/screensharingd")).toBe(false);
+    });
+
+    test("an agent's click leaves the person's own last input as it was", async () => {
+        const now = Date.now();
+        const agent = { source: async () => ({ pid: 7, program: "click" }), isAgent: () => true };
+        const person = { source: async () => "device" as const };
+        rmSync(toolDataDir("power", "last-input.json"), { force: true });
+        // Nobody knows the last real input yet, so the click counts as before.
+        expect(await personIdle(3, { ...agent, now })).toBe(3);
+        expect(await personIdle(20, { ...person, now })).toBe(20);
+        expect(await personIdle(2, { ...agent, now: now + 600_000 })).toBe(620);
+        // The person is back, and the next click changes nothing of that.
+        expect(await personIdle(1, { ...person, now: now + 700_000 })).toBe(1);
+        expect(await personIdle(0, { ...agent, now: now + 760_000 })).toBe(61);
+        // An event without a name counts as a person for now, and is not remembered as one.
+        expect(await personIdle(5, { source: async () => null, now: now + 800_000 })).toBe(5);
+        expect(await personIdle(0, { ...agent, now: now + 810_000 })).toBe(111);
+        // A remote desktop is its person.
+        expect(await personIdle(4, { source: agent.source, isAgent: () => false, now: now + 900_000 })).toBe(4);
+        expect(awayFromDesk({ locked: false, idleSeconds: 620 }, 5)).toBe(true);
+    });
+
+    test.skipIf(process.platform !== "darwin")(
+        "the presence counts from the person and not from the click",
+        async () => {
+            const now = Date.now();
+            await personIdle(0, { source: async () => "device", now: now - 50 * 60_000 });
+            const click = { source: async () => ({ pid: 7, program: "click" }), isAgent: () => true };
+            const { idleSeconds } = await readDeskPresence(click);
+            expect(idleSeconds).toBeGreaterThanOrEqual(50 * 60);
+        }
     );
 });
