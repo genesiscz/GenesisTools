@@ -504,7 +504,7 @@ let isPressed = false;
 const touchedAt = new Map<string, number>();
 
 /** Notes the worktrees a call can have changed: the ones it names, else the one it runs in. */
-export function noteTouched(e: ToolCallInput, trees: readonly string[], cwd: string): void {
+export function noteTouched(e: ToolCallInput, trees: readonly string[], cwd: string, at = Date.now()): void {
     if (trees.length === 0 || !canChangeFiles(e)) {
         return;
     }
@@ -512,7 +512,7 @@ export function noteTouched(e: ToolCallInput, trees: readonly string[], cwd: str
     const named = namedPaths(e, trees);
 
     for (const path of named.length > 0 ? named : trees.filter((tree) => cwd === tree || cwd.startsWith(`${tree}/`))) {
-        touchedAt.set(path, Date.now());
+        touchedAt.set(path, at);
     }
 }
 
@@ -589,6 +589,37 @@ async function worktreesOf(host: Host, scratch: string, main: string): Promise<S
     return trees.sort((a, b) => (b.kb ?? 0) - (a.kb ?? 0));
 }
 
+/** Calls that ran during the first reading, before it named the worktrees. The reading notes them when it lands. */
+const earlyCalls: Array<{ e: ToolCallInput; cwd: string; at: number }> = [];
+
+/** What a call did to the folders of a reading: which statuses are old now, and which sizes need a walk. */
+function applyCall(host: Host, held: TmpReading, e: ToolCallInput, cwd: string, at: number): void {
+    noteTouched(
+        e,
+        held.worktrees.map((tree) => tree.path),
+        cwd,
+        at
+    );
+
+    if (e.tool !== "Bash" || !changesSize(e.command)) {
+        return;
+    }
+
+    // The folders the command names, else the one it ran in; the task output folder counts in the total too.
+    const known = [
+        held.scratch.path,
+        ...(held.tasks.path ? [held.tasks.path] : []),
+        ...held.worktrees.map((tree) => tree.path),
+    ];
+    const named = namedPaths(e, known);
+    const touched = named.length > 0 ? named : known.filter((path) => cwd === path || cwd.startsWith(`${path}/`));
+
+    if (touched.length > 0) {
+        markSizeStale(touched, at);
+        host.redraw("tmp-usage");
+    }
+}
+
 async function measure(host: Host): Promise<void> {
     const settings = (await settingsOf(host)).tmpUsage;
 
@@ -619,6 +650,11 @@ async function measure(host: Host): Promise<void> {
     };
 
     usage = reading;
+
+    for (const call of earlyCalls.splice(0)) {
+        applyCall(host, reading, call.e, call.cwd, call.at);
+    }
+
     host.redraw("tmp-usage");
     await logReading(host, "tmp", {
         folder: scratch,
@@ -655,33 +691,17 @@ export const tmpUsage: Feature = {
         void measureOnce(host);
     },
     async afterTool(host, e) {
-        if (!usage) {
+        if (!usage && !measuring) {
             return;
         }
 
-        noteTouched(
-            e,
-            usage.worktrees.map((tree) => tree.path),
-            await host.cwd()
-        );
-
-        if (e.tool !== "Bash" || !changesSize(e.command)) {
-            return;
-        }
-
-        // The folders the command names, else the one it ran in; the task output folder counts in the total too.
-        const known = [
-            usage.scratch.path,
-            ...(usage.tasks.path ? [usage.tasks.path] : []),
-            ...usage.worktrees.map((tree) => tree.path),
-        ];
-        const named = namedPaths(e, known);
+        const at = Date.now();
         const cwd = await host.cwd();
-        const touched = named.length > 0 ? named : known.filter((path) => cwd === path || cwd.startsWith(`${path}/`));
 
-        if (touched.length > 0) {
-            markSizeStale(touched);
-            host.redraw("tmp-usage");
+        if (usage) {
+            applyCall(host, usage, e, cwd, at);
+        } else {
+            earlyCalls.push({ e, cwd, at });
         }
     },
     sidebars: [{ id: TMP_PANE, title: "Session files", draw: tmpPane }],

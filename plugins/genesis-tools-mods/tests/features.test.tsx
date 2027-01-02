@@ -167,6 +167,7 @@ import {
     statusMaxAge,
     statusOf,
     takeDueStale,
+    tmpUsage,
     worktreeMaxAgeS,
     worktreeSize,
 } from "../hooks/tmp-usage";
@@ -486,6 +487,64 @@ test("session files restore measured sizes, persist new sizes and pace known wor
         expect(isRecord(measured) && measured.kb).toBe(200);
     } finally {
         forgetGenesisProbe();
+    }
+});
+
+test("session files: a call during the first reading still makes its worktree's status old", async () => {
+    forgetSettings();
+    const base = checkoutHost();
+    const scratch = "/tmp/cc/main/sess-1";
+    const tree = `${scratch}/worktrees/early-wt`;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let drawn = () => {};
+    const reading = new Promise<void>((resolve) => {
+        drawn = resolve;
+    });
+    const host: Host = {
+        ...base,
+        async run(argv, init) {
+            if (argv.includes("worktree")) {
+                await held;
+            }
+
+            return base.run(argv, init);
+        },
+        async read(path) {
+            return path.endsWith("/hooks.json")
+                ? JSON.stringify({ mods: { tmpUsage: { enabled: true } } })
+                : base.read(path);
+        },
+        async list(path) {
+            return path === `${scratch}/worktrees`
+                ? [{ name: "early-wt", kind: "dir", size: 0, mtimeMs: 0, isLink: false }]
+                : [];
+        },
+        async exists(path) {
+            return path === `${tree}/.git`;
+        },
+        redraw(reason) {
+            if (reason === "tmp-usage") {
+                drawn();
+            }
+        },
+    };
+
+    try {
+        await tmpUsage.start?.(host);
+        await tmpUsage.afterTool?.(host, {
+            tool: "Bash",
+            command: `touch ${tree}/new.ts`,
+        } as Parameters<typeof noteTouched>[0]);
+        expect(statusMaxAge(tree)).toBe(30 * 60_000);
+        release();
+        await reading;
+        expect(statusMaxAge(tree)).toBeLessThan(60_000);
+    } finally {
+        release();
+        forgetSettings();
     }
 });
 

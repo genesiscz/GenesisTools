@@ -473,9 +473,17 @@ function recordFiles(sessionId: string, sessionFile: string, filePaths: string[]
     // such an edit only moves its time, which the clean-up of old sessions reads.
     if (added.length === 0 && existsSync(sessionFile)) {
         const now = new Date();
-        utimesSync(sessionFile, now, now);
-        dropSpool(sessionFile, spool.spoolFiles);
-        return;
+
+        try {
+            utimesSync(sessionFile, now, now);
+            dropSpool(sessionFile, spool.spoolFiles);
+            return;
+        } catch (error) {
+            // The clean-up of old sessions can remove the file after the check. The write below makes it again.
+            if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+                throw error;
+            }
+        }
     }
 
     sessionData.files.push(...new Set(added));
