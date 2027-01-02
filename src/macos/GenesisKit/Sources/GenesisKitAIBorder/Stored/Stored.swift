@@ -77,6 +77,16 @@ extension ChatMessage {
     public var chosenProvider: String? { providerID.map { staysHere ? String($0.dropFirst(Self.mark.count)) : $0 } }
 }
 
+/// An answer that code wrote keeps the name of its plug-in as its model, marked, so no new column is needed.
+extension ChatMessage {
+    private static let codeMark = "code:"
+    public static func byCode(_ plugin: String) -> String { codeMark + plugin }
+    public static func codedBy(_ modelName: String) -> String? {
+        modelName.hasPrefix(codeMark) ? String(modelName.dropFirst(codeMark.count)) : nil
+    }
+    public var writtenByCode: String? { modelName.flatMap(Self.codedBy) }
+}
+
 public struct ChatSummary: Identifiable, Hashable, Sendable {
     public let id: ChatID
     public var title: String

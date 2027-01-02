@@ -1233,6 +1233,7 @@ public actor ChatEngine {
                         result.isUnchecked = true
                         result.turn = turn
                         turn.board.change { $0.text = self.switchedOff(found, desk.rules()) }
+                        byCode(plugin, turn.board, &result)
                         return true
                     }
                     about = found
@@ -1248,6 +1249,7 @@ public actor ChatEngine {
                 turn.numbers(of: reply.items)
                 result.isUnchecked = true
                 result.turn = turn
+                byCode(plugin, turn.board, &result)
                 if let about, let card = reply.card {
                     let doing = try await doing(turn.asking, in: turn)
                     _ = await offer(about, app: nil, targets: card.targets, isChoice: card.isChoice, byPerson: true, doing)
@@ -1262,6 +1264,15 @@ public actor ChatEngine {
             }
         }
         return false
+    }
+
+    /// No model wrote it, so the answer names the plug-in, also in the stored message.
+    private func byCode(_ plugin: AssistantPlugin, _ board: Board, _ result: inout Result) {
+        result.model = ChatMessage.byCode(plugin.name)
+        board.change {
+            $0.work.model = nil
+            $0.work.byPlugin = plugin.name
+        }
     }
 
     /// An answer that code wrote holds only what its items say. When each of them that stays can be asked for, a later card

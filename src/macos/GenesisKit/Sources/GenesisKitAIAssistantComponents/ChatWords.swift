@@ -121,6 +121,11 @@ public nonisolated enum ChatWords {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    static var noModel: String { String(localized: "no model") }
+
+    /// The line under an answer that code wrote.
+    static func codeLine(_ plugin: String) -> String { "\(plugin) · \(noModel)" }
+
     /// The one quiet line under an answer. "Nothing left this Mac" is said only when the place is known to be this Mac.
     static func footerLine(model: String?, seconds: TimeInterval?, usage: ChatUsage?, sent: ChatSent?,
                            destination: ChatDestination?, isDone: Bool,

@@ -21,6 +21,8 @@ nonisolated enum ChatCommandSteps {
             guard let target = its.first(where: { if case .done = $0.state { true } else { false } })
                     ?? its.first(where: { $0.state != .offered }) ?? its.first else { return step }
             var step = step
+            // The card says what happens, so the step is its title until the person opens it.
+            step.startsClosed = true
             let own = words(target.action)
             command.result = word(target, own: own)
             step.state = switch target.state {

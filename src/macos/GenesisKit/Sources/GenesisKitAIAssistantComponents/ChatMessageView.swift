@@ -201,14 +201,18 @@ public struct ChatAnswerView: View, Equatable {
 
     private var openSource: (ChatSource) -> Void { actions.openSource ?? { [screens] in screens.open($0) } }
 
-    private var model: String? { work?.model ?? modelName ?? destination.map(\.model) }
+    /// The plug-in whose code wrote the answer. Then no model is named.
+    private var byPlugin: String? { work?.byPlugin ?? modelName.flatMap(ChatMessage.codedBy) }
+
+    private var model: String? { byPlugin ?? work?.model ?? modelName ?? destination.map(\.model) }
 
     private var place: ChatWords.Place? {
         destination.map(ChatWords.place) ?? (providerID == "apple" ? .thisMac : nil)
     }
 
     private var symbol: String {
-        switch destination?.place {
+        if byPlugin != nil { return "puzzlepiece.extension" }
+        return switch destination?.place {
         case .thisMac: "apple.logo"
         case .program: "server.rack"
         case .internet: "cloud"
@@ -241,8 +245,9 @@ public struct ChatAnswerView: View, Equatable {
     public var body: some View {
         VStack(alignment: .leading, spacing: look.sizes.md) {
             if showsHead {
-                ChatTurnHead(model: model, symbol: symbol, place: place, activity: activity,
-                             began: state == .working ? work?.began : nil, seconds: work?.seconds)
+                ChatTurnHead(model: model, symbol: symbol, place: byPlugin == nil ? place : nil,
+                             isByCode: byPlugin != nil, activity: activity,
+                             began: state == .working ? work?.began : nil, seconds: byPlugin == nil ? work?.seconds : nil)
             }
             if !steps.isEmpty {
                 ChatStepsView(answer: id, steps: steps, sources: sources, detail: detail, folds: folds,
@@ -332,8 +337,9 @@ public struct ChatAnswerView: View, Equatable {
     }
 
     private var wholeFooter: some View {
-        let line = ChatWords.footerLine(model: model, seconds: work?.seconds, usage: usage, sent: sentSoFar,
-                                        destination: destination, isDone: state == .complete, words: words)
+        let line = byPlugin.map(ChatWords.codeLine)
+            ?? ChatWords.footerLine(model: model, seconds: work?.seconds, usage: usage, sent: sentSoFar,
+                                    destination: destination, isDone: state == .complete, words: words)
         let hasMore = !(work?.steps.isEmpty ?? true) || !sources.isEmpty
         let copyWithSteps: () -> String = { [question, text, sources, work, orders] in
             var read = work
@@ -351,7 +357,8 @@ public struct ChatAnswerView: View, Equatable {
                               reading: isDone && !text.isEmpty ? actions.readAloud.map {
                                   ChatReading(isReading: isSpeaking, missing: readAloudMissing, toggle: $0)
                               } : nil,
-                              branch: actions.branch, askWith: askWith, handOver: handOver)
+                              branch: actions.branch, askWith: askWith, handOver: handOver,
+                              extras: isDone ? screens.moreActions(of: id, sources: sources) : [])
     }
 }
 
@@ -361,6 +368,8 @@ private struct ChatTurnHead: View {
     let model: String?
     let symbol: String
     let place: ChatWords.Place?
+    /// Code wrote it: the place of the words "on this Mac" says that no model did.
+    var isByCode = false
     let activity: String?
     /// While it runs.
     let began: Date?
@@ -393,6 +402,13 @@ private struct ChatTurnHead: View {
                 .foregroundColor(look.colors.textPrimary)
                 .lineLimit(1)
                 .layoutPriority(2)
+            if isByCode {
+                Text(verbatim: ChatWords.noModel)
+                    .font(look.font(.caption, size: 12, weight: .regular))
+                    .foregroundColor(look.colors.textSecondary)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
             if let place {
                 Text(verbatim: ChatWords.placeWords(place))
                     .font(look.font(.caption, size: 12, weight: .regular))

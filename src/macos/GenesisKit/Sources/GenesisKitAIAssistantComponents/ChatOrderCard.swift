@@ -92,7 +92,7 @@ public struct ChatOrderCard: View {
                     ChatOrderRow(target: target, screens: screens, symbol: symbol, isChoice: isChoice,
                                  isNarrow: isNarrow, mixes: mixes, isSheet: isSheet,
                                  isTicked: hasBoxes ? chosen.contains(index) : nil, isWhole: isHandover,
-                                 continues: order.continues != nil,
+                                 continues: order.continues != nil, isCode: order.detailIsCode ?? about?.detailIsCode,
                                  tick: { toggle(index) },
                                  draft: draft, edit: edit, field: $field,
                                  run: { actions.perform(orderID, [index], .once) },
@@ -224,6 +224,30 @@ public struct ChatOrderCard: View {
         }
         .padding(.horizontal, look.sizes.md)
         .padding(.vertical, 10)
+    }
+
+    /// A command of an app gives its own symbol. Without one it says what the card does.
+    nonisolated static func symbol(of order: ChatOrder, about: CommandAbout?) -> String {
+        order.symbol ?? about?.symbol
+            ?? (order.mixesKinds ? "arrow.uturn.forward" : order.showsFiles ? "tablecells" : "bolt")
+    }
+
+    /// Typewriter letters are for what is read letter by letter: a path, a command, an address. Else it reads as text.
+    nonisolated static func isCode(_ target: CommandTarget, said: Bool? = nil) -> Bool {
+        if let said { return said }
+        let text = drawnDetail(of: target)
+        switch target.action {
+        case .save, .draft: return false
+        case .showFolder, .openTerminal, .openInEditor, .openFile: return true
+        default: break
+        }
+        guard !text.contains(where: \.isNewline) else { return false }
+        if text.hasPrefix("/") || text.hasPrefix("~/") { return true }
+        let isOneWord = !text.contains(" ")
+        if isOneWord, text.contains("://") || text.hasPrefix("mailto:") { return true }
+        // A copied name, such as a branch.
+        if case .copy = target.action { return isOneWord || text.hasPrefix("http") }
+        return false
     }
 
     /// The text under the title of a row. A row of an earlier question has the question as its title, so its text
@@ -403,7 +427,7 @@ extension ChatOrderCard {
     /// Nothing of it was wanted.
     private var isRefused: Bool { targets.allSatisfy { $0.state == .refused } }
     private var isFlagged: Bool { offered.contains { targets[$0].warning != nil } }
-    private var symbol: String { about?.symbol ?? (mixes ? "arrow.uturn.forward" : isSheet ? "tablecells" : "bolt") }
+    private var symbol: String { Self.symbol(of: order, about: about) }
     private var title: String {
         ChatOrderWords.title(of: order, takesSeveral: hasBoxes, catalog: catalog,
                              own: order.targets.first.flatMap { screens.words(for: $0.action) })
@@ -446,6 +470,8 @@ private struct ChatOrderRow: View {
     var isWhole = false
     /// The card hands to another model: its press sends nothing, so no row says "Sent".
     var continues = false
+    /// What the command says of the detail. Nil: read from the action and the text.
+    var isCode: Bool?
     let tick: () -> Void
     let draft: Draft?
     let edit: (Draft) -> Void
@@ -615,14 +641,7 @@ private struct ChatOrderRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Text to copy or to save reads as text. An address and a path read letter by letter.
-    private var isProse: Bool {
-        switch target.action {
-        case .copy(let words): !words.hasPrefix("http") && target.detail.contains(" ")
-        case .save, .draft: true
-        default: false
-        }
-    }
+    private var isProse: Bool { !ChatOrderCard.isCode(target, said: isCode) }
 
     /// An address or a path is never cut. Only a long text to copy is folded, and opens in full.
     @ViewBuilder

@@ -333,8 +333,10 @@ extension ChatEngine {
                        of answer: UUID? = nil, title: String? = nil, mixesKinds: Bool = false, showsFiles: Bool = false,
                        _ doing: Doing) async -> ChatOrder {
         let chat = doing.asking.chat, message = doing.board.reply.id
-        let order = ChatOrder(command: about.id, app: app, targets: targets, isChoice: isChoice, answer: answer, title: title,
-                              mixesKinds: mixesKinds, showsFiles: showsFiles)
+        var order = ChatOrder(command: about.id, app: app, targets: targets, isChoice: isChoice, answer: answer,
+                              title: title ?? about.head, mixesKinds: mixesKinds, showsFiles: showsFiles)
+        order.symbol = about.symbol
+        order.detailIsCode = about.detailIsCode
         keep(order, in: chat, message: message)
         var grant: CommandGrant?
         // An answer that is asked for again does nothing a second time by itself.

@@ -230,6 +230,128 @@ final class ChatCardsTests: XCTestCase {
         XCTAssertEqual(shown(.failed("x")).state, .failed)
     }
 
+    /// While a card stands there, it says what happens, so the step of its command is one line.
+    func testTheStepOfACardIsOneLine() {
+        var one = shown(.offered)
+        XCTAssertTrue(one.startsClosed)
+        XCTAssertFalse(ChatDetail.everything.isOpen(one, chosen: nil))
+        one = shown(.failed("x"))
+        XCTAssertTrue(ChatDetail.everything.isOpen(one, chosen: nil), "a failed step opens anyway")
+    }
+
+    func testAnAnswerByCodeSaysWhoItWasAndThatNoModelWrote() {
+        XCTAssertEqual(ChatWords.codeLine("Meetings"), "Meetings · no model")
+        XCTAssertEqual(ChatMessage(role: .model, text: "", created: Date(),
+                                   modelName: ChatMessage.byCode("Meetings")).writtenByCode, "Meetings")
+        XCTAssertNil(ChatMessage(role: .model, text: "", created: Date(), modelName: "opus").writtenByCode)
+    }
+
+    func testACommandOfAnAppGivesItsOwnHeadSymbolAndLettersOfItsDetail() {
+        var order = ChatOrder(command: "pull.pick", targets: [target(), target()], isChoice: true)
+        XCTAssertEqual(ChatOrderWords.title(of: order), "Which one?")
+        XCTAssertEqual(ChatOrderCard.symbol(of: order, about: nil), "bolt")
+        let about = CommandAbout(id: "pull.pick", preset: "pulls", title: "Open a pull request", words: "Opens it.",
+                                 model: "Opens it.", symbol: "arrow.triangle.pull", head: "Which pull request?")
+        struct Pick: ChatCommand {
+            let about: CommandAbout
+            func targets(for subject: CommandSubject, app: String?) async -> [CommandTarget] { [] }
+            func sentence(for target: CommandTarget, isDone: Bool) -> String? { nil }
+            func stepTitle(app: String?, isDone: Bool) -> String? { nil }
+            func switchedOffWords() -> String? { nil }
+            func repeats(_ value: String) -> Bool { true }
+        }
+        let catalog = CommandCatalog([(PluginID("pulls"), Pick(about: about))])
+        XCTAssertEqual(ChatOrderWords.title(of: order, catalog: catalog), "Which pull request?")
+        XCTAssertEqual(ChatOrderCard.symbol(of: order, about: about), "arrow.triangle.pull")
+        order.symbol = "envelope"
+        XCTAssertEqual(ChatOrderCard.symbol(of: order, about: nil), "envelope", "also for a screen without the catalog")
+        order.title = "Continue?"
+        XCTAssertEqual(ChatOrderWords.title(of: order, catalog: catalog), "Continue?")
+    }
+
+    func testTypewriterLettersAreOnlyForAPathACommandOrAnAddress() {
+        func isCode(_ action: CommandAction, _ detail: String) -> Bool {
+            ChatOrderCard.isCode(CommandTarget(title: "Lantern", detail: detail, action: action))
+        }
+        XCTAssertTrue(isCode(.openPage(page, browser: nil), "https://example.com/lantern"))
+        XCTAssertTrue(isCode(.own("row"), "~/Lanterns/list.md"))
+        XCTAssertTrue(isCode(.copy("feat/lantern"), "feat/lantern"))
+        XCTAssertTrue(isCode(.showFolder(page), "Lanterns"))
+        XCTAssertFalse(isCode(.own("row"), "Pull request of Priya, waits for a review"))
+        XCTAssertFalse(isCode(.own("row"), "Water the lamps\nTomorrow 10:00"))
+        XCTAssertFalse(isCode(.copy("two words"), "two words"))
+        XCTAssertFalse(isCode(.draft(Draft(kind: .mail, to: "alice@example.com", subject: "Lanterns")), "Lanterns"))
+        XCTAssertTrue(ChatOrderCard.isCode(CommandTarget(title: "Run", detail: "lantern list all", action: .own("line")),
+                                           said: true), "the command says that it is code")
+    }
+
+    /// A plug-in puts an action into the menu "More", which then stands also where nothing else is in it.
+    func testAPluginPutsAnActionIntoMore() {
+        struct Lamp: PluginScreen {
+            let plugin = PluginID("lantern")
+            func moreActions(of answer: UUID, sources: [ChatSource]) -> [ScreenAction] {
+                [ScreenAction(id: "lamp", title: "Light the Lamp", symbol: "lamp.desk") {}]
+            }
+        }
+        let screens = PluginScreens([Lamp()])
+        XCTAssertEqual(screens.moreActions(of: UUID(), sources: []).map(\.title), ["Light the Lamp"])
+        XCTAssertEqual(PluginScreens().moreActions(of: UUID(), sources: []).count, 0)
+        let answer = UUID()
+        func drawn(_ screens: PluginScreens) -> Data? {
+            draw(ChatAnswerView(id: answer, text: "Done.", screens: screens))
+        }
+        XCTAssertNotEqual(drawn(screens), drawn(PluginScreens()), "the button More is there")
+    }
+
+    /// `KIT_PICTURES` names a folder for the pictures.
+    func testPicturesOfAHandOverAChoiceACopyAndAnAnswerByCode() throws {
+        var hand = ChatOrder(command: HandoverCard.command, app: "Opus", targets: (1...3).map {
+            CommandTarget(title: "Lantern question \($0)", detail: "Lantern question \($0)\nAn invented answer of two short lines.",
+                          action: HandoverCard.turn)
+        }, title: "Continue with Opus?")
+        hand.continues = ChatID()
+        hand.notes = ["You asked.", "Account: work"]
+        var pulls = ChatOrder(command: "pull.pick", targets: ["Harbour lamps", "Orchard gate"].map { name in
+            CommandTarget(title: name, detail: "Pull request of Priya, waits for a review", action: .own(name))
+        }, isChoice: true, title: "Which pull request?")
+        pulls.symbol = "arrow.triangle.pull"
+        var copy = ChatOrder(command: "text.copy", targets: [CommandTarget(title: "The harbour note",
+            detail: "Water the lamps of the quay before the tide turns.", action: .copy("Water the lamps."))],
+                             title: "Copy the reminder")
+        copy.symbol = "checklist"
+        var work = ChatWork(began: Date())
+        work.byPlugin = "Meetings"
+        let byCode = ChatAnswerView(id: UUID(), text: "Two meetings tomorrow.", work: work,
+                                    destination: ChatDestination(place: .thisMac, model: "Apple Intelligence"))
+        for width: CGFloat in [320, 760] {
+            for dark in [false, true] {
+                let name = "\(Int(width))-\(dark ? "dark" : "light")"
+                try picture(ChatOrderCard(order: hand, about: nil), width, "handover-\(name)", dark)
+                try picture(ChatOrderCard(order: pulls, about: nil), width, "choice-\(name)", dark)
+                try picture(ChatOrderCard(order: copy, about: nil), width, "copy-\(name)", dark)
+                try picture(byCode, width, "bycode-\(name)", dark)
+            }
+        }
+    }
+
+    private func picture(_ view: some View, _ width: CGFloat, _ name: String, _ dark: Bool) throws {
+        let page = view.padding(12).frame(width: width).background(dark ? Color.black : Color.white)
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let host = NSHostingView(rootView: page)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: 10)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        host.frame.size = host.fittingSize
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertGreaterThan(host.fittingSize.height, 30, name)
+        guard let folder = ProcessInfo.processInfo.environment["KIT_PICTURES"],
+              let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: image)
+        try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
+    }
+
     func testCopiedStepsLeaveOutWhatAnOwnActionWrote() {
         var one = target(.own("lantern list"), state: .done(Date(), .once, undo: nil))
         one.said = CommandSaid(text: "water the Lanterna lamps")

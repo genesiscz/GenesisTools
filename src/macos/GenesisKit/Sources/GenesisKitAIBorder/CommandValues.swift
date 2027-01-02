@@ -93,6 +93,11 @@ public struct CommandAbout: Identifiable, Sendable, Equatable {
     /// One sentence for a model with tools.
     public var model: String
     public var symbol: String
+    /// The head of its cards, such as "Which pull request?". Nil: the card says what its action does.
+    public var head: String?
+    /// Its detail is a path, a command or an address, so it stands in typewriter letters. Nil: the card reads it from
+    /// the action and the text.
+    public var detailIsCode: Bool?
     public var takes: Takes
     /// Without a rule of the person.
     public var standard: CommandLevel
@@ -101,7 +106,10 @@ public struct CommandAbout: Identifiable, Sendable, Equatable {
     public var ceiling: CommandLevel
 
     public init(id: String, preset: String, title: String, words: String, model: String, symbol: String,
-                takes: Takes = .sources(most: 1), standard: CommandLevel = .ask, ceiling: CommandLevel = .always) {
+                takes: Takes = .sources(most: 1), standard: CommandLevel = .ask, ceiling: CommandLevel = .always,
+                head: String? = nil, detailIsCode: Bool? = nil) {
+        self.head = head
+        self.detailIsCode = detailIsCode
         self.id = id
         self.preset = preset
         self.title = title

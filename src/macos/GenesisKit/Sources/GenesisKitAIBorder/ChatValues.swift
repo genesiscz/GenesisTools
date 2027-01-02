@@ -98,6 +98,8 @@ public struct ChatWork: Sendable, Equatable {
     public var steps: [ChatStep]
     /// The model that wrote, as its service names it.
     public var model: String?
+    /// The name of the plug-in whose code wrote the answer. Then `model` is nil: none wrote.
+    public var byPlugin: String?
     public var effort: String?
     public var began: Date
     /// Nil while it runs.

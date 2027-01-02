@@ -407,6 +407,21 @@ final class EngineProtectionTests: XCTestCase {
         let stored = try await lastStored()
         XCTAssertTrue(stored.staysHere)
     }
+    /// No model wrote an answer by code, so it names the plug-in that did, also in the stored message.
+    func testAnAnswerByCodeNamesItsPluginAndNoModel() async throws {
+        var orchard = plugin(mayLeave)
+        orchard.answers = [PartAnswer { _ in CodedReply(text: "Priya on Friday.", items: []) }]
+        let reply = try await ask("Who comes?", engine(orchard))
+        XCTAssertEqual(reply.work.byPlugin, orchard.name)
+        XCTAssertNil(reply.work.model)
+        let stored = try await lastStored()
+        XCTAssertEqual(stored.writtenByCode, orchard.name)
+        script.plan([.say("Fine.")])
+        let written = try await ask("And you?", engine(plugin(mayLeave)))
+        XCTAssertNil(written.work.byPlugin)
+        let ofAModel = try await lastStored()
+        XCTAssertNil(ofAModel.writtenByCode)
+    }
     func testAnAnswerThatNamesASourceThatStaysHereIsMarked() async throws {
         var item = grove.add("review")
         item.staysHere = true
