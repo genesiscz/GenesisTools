@@ -33,6 +33,7 @@ import {
     OVERDUE_MS,
     PRESENT_INTERVAL_MS,
     planRefresh,
+    quietLoad,
 } from "./quiet";
 import { changeGrowthRoots, type GrowthRoot, growthRoots, rootDbPath } from "./roots";
 
@@ -105,6 +106,10 @@ describe("decideQuietRun", () => {
                 fullWalkAgeMs: FULL_WALK_EVERY_MS,
             })
         ).toMatchObject({ run: true, full: false });
+    });
+
+    it("counts the load of 5 minutes for each core, because a compile of one minute is no busy Mac", () => {
+        expect(quietLoad({ one: 160, five: 24, fifteen: 8, cores: 16, perCore: 10 })).toBe(1.5);
     });
 
     it("leaves someone at work alone while the last snapshot is fresh, and a busy Mac until it is a day old", () => {

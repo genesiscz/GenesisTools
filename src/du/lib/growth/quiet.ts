@@ -1,5 +1,7 @@
 /** When the background snapshot may run, and how much it may do. Pure, so every rule has a test. */
 
+import type { MachineLoad } from "@genesiscz/utils/system/load";
+
 export interface QuietInput {
     /** Nobody at the Mac: the screen is locked or there was no input for a while. */
     away: boolean;
@@ -36,6 +38,11 @@ export function combinedAges(ages: readonly RootAges[]): RootAges & { unwalked: 
 }
 
 export type QuietDecision = { run: true; full: boolean; reason: string } | { run: false; reason: string };
+
+/** The mean of 5 minutes: a compile of one minute is no busy Mac. */
+export function quietLoad({ five, cores }: MachineLoad): number {
+    return five / cores;
+}
 
 const HOUR_MS = 3_600_000;
 /** Above it the Mac has more work than cores, and a walk only makes that worse for the person in front of it. */
