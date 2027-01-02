@@ -335,20 +335,23 @@ describe("metrics keep pass", () => {
         expect(run(store).rows[0]?.values.count).toBe(all);
     });
 
-    test("an owner's forever set during a pass keeps the single events of every later day", async () => {
-        const store = seeded();
-        const all = count(store);
-        const result = await store.prune({
-            now: NOW,
-            beforeCheck: () => store.setKeep("shop", "burst.ms", "forever"),
-        });
-        const days = result.metrics[0]?.days ?? [];
-        const first = days.find((day) => day.action !== "total");
+    test.each(["forever", 30] as const)(
+        "an owner's rule of %p set during a pass keeps every later day",
+        async (rule) => {
+            const store = seeded();
+            const all = count(store);
+            const result = await store.prune({
+                now: NOW,
+                beforeCheck: () => store.setKeep("shop", "burst.ms", rule),
+            });
+            const days = result.metrics[0]?.days ?? [];
+            const first = days.find((day) => day.action !== "total");
 
-        expect(days.length).toBeGreaterThan(2);
-        expect(result.moved).toBe(first?.events ?? -1);
-        expect(count(store)).toBe(all - result.moved);
-    });
+            expect(days.length).toBeGreaterThan(2);
+            expect(result.moved).toBe(first?.events ?? -1);
+            expect(count(store)).toBe(all - result.moved);
+        }
+    );
 
     test("a context cannot change how it joins while removed days hold it", async () => {
         const store = seeded();

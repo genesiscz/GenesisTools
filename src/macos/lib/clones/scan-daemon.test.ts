@@ -12,6 +12,7 @@ import {
     mergeLimits,
     runAutoReclaims,
 } from "@app/macos/lib/clones/auto-reclaim";
+import * as planCache from "@app/macos/lib/clones/cache";
 import { parseByteSize } from "@app/macos/lib/clones/min-real";
 import type { Preset, PresetAuto } from "@app/macos/lib/clones/presets";
 import type { ReclaimPlan } from "@app/macos/lib/clones/reclaim";
@@ -63,6 +64,7 @@ describe("runDaemonScan with folder states", () => {
     it("writes no plan snapshot, so a later apply scans every folder itself", async () => {
         const dir = mkdtempSync(join(tmpdir(), "gt-cl-scan-states-"));
         const states = spyOn(dirStatesModule, "dirStatesCovering").mockResolvedValue([join(dir, "none.dirs")]);
+        const cachePlan = spyOn(planCache, "cachePlan");
         try {
             const work = join(dir, "work");
             mkdirSync(work);
@@ -73,9 +75,11 @@ describe("runDaemonScan with folder states", () => {
 
             expect(res.sets).toBe(1);
             expect(res.planKey).toBeUndefined();
+            expect(cachePlan).not.toHaveBeenCalled();
             expect(formatScanReport(res).join("\n")).toContain("no plan snapshot");
         } finally {
             states.mockRestore();
+            cachePlan.mockRestore();
             rmSync(dir, { recursive: true, force: true });
         }
     });
