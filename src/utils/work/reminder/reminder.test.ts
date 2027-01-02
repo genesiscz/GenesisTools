@@ -465,6 +465,21 @@ describe("reminderWrite", () => {
         expect(asked).toHaveLength(1);
     });
 
+    test("a refused account says how to repair it", async () => {
+        await waiting("Send the offer", "alice", 20);
+        const write = writer.write;
+        writer.write = async () => {
+            throw new AccountRefusal("No account can do this work.", "Run: tools ai config default set chat");
+        };
+
+        try {
+            const reply = await callWork("reminderWrite", { who: "alice" }, session(ctx(), false));
+            expect(SafeJSON.stringify(reply)).toContain("Run: tools ai config default set chat");
+        } finally {
+            writer.write = write;
+        }
+    });
+
     test("leaves the notes out of the prompt when there are none", () => {
         const { prompt } = reminderPrompt({
             entries: [{ title: "x", since: ago(1), days: 1 }],
@@ -580,6 +595,7 @@ describe("the model call", () => {
                         return { object: { text: "made up" } } as never;
                     },
                 });
+                expect(reply.by).toMatch(/^work, claude-opus/);
 
                 expect(reply.object).toEqual({ text: "made up" });
                 expect(model).toMatchObject({ account: { id: "acc_sub" }, binding });

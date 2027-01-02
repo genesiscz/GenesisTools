@@ -153,6 +153,16 @@ export const aiUsageResultSchema = z.object({
     held: z.array(heldSchema),
     sources: z.array(sourceSchema),
     accounts: z.array(accountSchema),
+    /** The filters that narrowed the log; absent when none did. The cells stay whole, so a reader narrows them. */
+    only: z
+        .object({
+            kind: z.enum(AI_RUN_KINDS).optional(),
+            source: z.string().optional(),
+            account: z.string().optional(),
+            model: z.string().optional(),
+            outcome: z.enum(AI_RUN_OUTCOMES).optional(),
+        })
+        .optional(),
     /** The whole window, whatever the filters of the log say. */
     cells: z.array(cellSchema),
     /** The newest runs that the filters let through. */

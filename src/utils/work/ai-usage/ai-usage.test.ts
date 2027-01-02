@@ -293,6 +293,28 @@ describe("the sums", () => {
         expect(new Set(seen).size).toBe(5);
     });
 
+    test("the text sums what the filters let through, and says which filter the sums cannot follow", async () => {
+        events = [call("09T08:00"), call("09T09:00", { app: "ask", meta: {} })];
+        const all = aiUsageText(await usage()).join("\n");
+        const mail = aiUsageText(await usage({ source: "integration:mail", outcome: "done" })).join("\n");
+
+        expect(all).toContain("1.2K tokens");
+        expect(mail).toContain("1.1K tokens");
+        expect(mail).not.toContain("Ask:");
+        expect(mail).toContain("The sums count the runs of every outcome.");
+    });
+
+    test("an integration run does not take an item that was filed after the window", async () => {
+        events = [call("09T08:00")];
+        item("w_in", "Inside the window");
+        item("w_after", "After the window");
+        change("w_in", "09T08:01", INTAKE, "created");
+        change("w_after", "09T23:00", INTAKE, "created");
+        const { runs } = await usage({ since: "2027-01-08", until: "2027-01-09T12:00:00Z" });
+
+        expect(runs.map(({ items }) => items.map(({ id }) => id))).toEqual([["w_in"]]);
+    });
+
     test("a window that cannot be read is refused with words", async () => {
         await expect(usage({ since: "soon" })).rejects.toThrow("soon");
     });

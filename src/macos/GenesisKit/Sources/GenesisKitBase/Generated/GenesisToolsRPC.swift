@@ -44819,6 +44819,52 @@ public struct WorkAiUsageResultOption0ValueDataAccountsItem: Codable, Sendable {
     }
 }
 
+public enum WorkAiUsageResultOption0ValueDataOnlyKind: String, Codable, Sendable {
+    case value0 = "integration"
+    case value1 = "agent"
+    case value2 = "answer"
+    case value3 = "tool"
+}
+
+public enum WorkAiUsageResultOption0ValueDataOnlyOutcome: String, Codable, Sendable {
+    case value0 = "done"
+    case value1 = "running"
+    case value2 = "failed"
+    case value3 = "waits"
+}
+
+public struct WorkAiUsageResultOption0ValueDataOnly: Codable, Sendable {
+    public var `kind`: WorkAiUsageResultOption0ValueDataOnlyKind?
+    public var `source`: String?
+    public var `account`: String?
+    public var `model`: String?
+    public var `outcome`: WorkAiUsageResultOption0ValueDataOnlyOutcome?
+    public init(`kind`: WorkAiUsageResultOption0ValueDataOnlyKind? = nil, `source`: String? = nil, `account`: String? = nil, `model`: String? = nil, `outcome`: WorkAiUsageResultOption0ValueDataOnlyOutcome? = nil) {
+        self.`kind` = `kind`
+        self.`source` = `source`
+        self.`account` = `account`
+        self.`model` = `model`
+        self.`outcome` = `outcome`
+    }
+    private enum CodingKeys: String, CodingKey { case `kind`; case `source`; case `account`; case `model`; case `outcome` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`kind` = try box.decodeIfPresent(WorkAiUsageResultOption0ValueDataOnlyKind.self, forKey: .`kind`)
+        self.`source` = try box.decodeIfPresent(String.self, forKey: .`source`)
+        self.`account` = try box.decodeIfPresent(String.self, forKey: .`account`)
+        self.`model` = try box.decodeIfPresent(String.self, forKey: .`model`)
+        self.`outcome` = try box.decodeIfPresent(WorkAiUsageResultOption0ValueDataOnlyOutcome.self, forKey: .`outcome`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encodeIfPresent(`kind`, forKey: .`kind`)
+        try box.encodeIfPresent(`source`, forKey: .`source`)
+        try box.encodeIfPresent(`account`, forKey: .`account`)
+        try box.encodeIfPresent(`model`, forKey: .`model`)
+        try box.encodeIfPresent(`outcome`, forKey: .`outcome`)
+    }
+}
+
 public struct WorkAiUsageResultOption0ValueDataCellsItemTokens: Codable, Sendable {
     public var `input`: Double
     public var `output`: Double
@@ -45138,24 +45184,26 @@ public struct WorkAiUsageResultOption0ValueData: Codable, Sendable {
     public var `held`: [WorkAiUsageResultOption0ValueDataHeldItem]
     public var `sources`: [WorkAiUsageResultOption0ValueDataSourcesItem]
     public var `accounts`: [WorkAiUsageResultOption0ValueDataAccountsItem]
+    public var `only`: WorkAiUsageResultOption0ValueDataOnly?
     public var `cells`: [WorkAiUsageResultOption0ValueDataCellsItem]
     public var `runs`: [WorkAiUsageResultOption0ValueDataRunsItem]
     public var `matching`: Int
     public var `next`: String?
     public var `notes`: [String]
-    public init(`window`: WorkAiUsageResultOption0ValueDataWindow, `pauses`: [WorkAiUsageResultOption0ValueDataPausesItem], `held`: [WorkAiUsageResultOption0ValueDataHeldItem], `sources`: [WorkAiUsageResultOption0ValueDataSourcesItem], `accounts`: [WorkAiUsageResultOption0ValueDataAccountsItem], `cells`: [WorkAiUsageResultOption0ValueDataCellsItem], `runs`: [WorkAiUsageResultOption0ValueDataRunsItem], `matching`: Int, `next`: String? = nil, `notes`: [String]) {
+    public init(`window`: WorkAiUsageResultOption0ValueDataWindow, `pauses`: [WorkAiUsageResultOption0ValueDataPausesItem], `held`: [WorkAiUsageResultOption0ValueDataHeldItem], `sources`: [WorkAiUsageResultOption0ValueDataSourcesItem], `accounts`: [WorkAiUsageResultOption0ValueDataAccountsItem], `only`: WorkAiUsageResultOption0ValueDataOnly? = nil, `cells`: [WorkAiUsageResultOption0ValueDataCellsItem], `runs`: [WorkAiUsageResultOption0ValueDataRunsItem], `matching`: Int, `next`: String? = nil, `notes`: [String]) {
         self.`window` = `window`
         self.`pauses` = `pauses`
         self.`held` = `held`
         self.`sources` = `sources`
         self.`accounts` = `accounts`
+        self.`only` = `only`
         self.`cells` = `cells`
         self.`runs` = `runs`
         self.`matching` = `matching`
         self.`next` = `next`
         self.`notes` = `notes`
     }
-    private enum CodingKeys: String, CodingKey { case `window`; case `pauses`; case `held`; case `sources`; case `accounts`; case `cells`; case `runs`; case `matching`; case `next`; case `notes` }
+    private enum CodingKeys: String, CodingKey { case `window`; case `pauses`; case `held`; case `sources`; case `accounts`; case `only`; case `cells`; case `runs`; case `matching`; case `next`; case `notes` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`window` = try box.decode(WorkAiUsageResultOption0ValueDataWindow.self, forKey: .`window`)
@@ -45163,6 +45211,7 @@ public struct WorkAiUsageResultOption0ValueData: Codable, Sendable {
         self.`held` = try box.decode([WorkAiUsageResultOption0ValueDataHeldItem].self, forKey: .`held`)
         self.`sources` = try box.decode([WorkAiUsageResultOption0ValueDataSourcesItem].self, forKey: .`sources`)
         self.`accounts` = try box.decode([WorkAiUsageResultOption0ValueDataAccountsItem].self, forKey: .`accounts`)
+        self.`only` = try box.decodeIfPresent(WorkAiUsageResultOption0ValueDataOnly.self, forKey: .`only`)
         self.`cells` = try box.decode([WorkAiUsageResultOption0ValueDataCellsItem].self, forKey: .`cells`)
         self.`runs` = try box.decode([WorkAiUsageResultOption0ValueDataRunsItem].self, forKey: .`runs`)
         self.`matching` = try box.decode(Int.self, forKey: .`matching`)
@@ -45176,6 +45225,7 @@ public struct WorkAiUsageResultOption0ValueData: Codable, Sendable {
         try box.encode(`held`, forKey: .`held`)
         try box.encode(`sources`, forKey: .`sources`)
         try box.encode(`accounts`, forKey: .`accounts`)
+        try box.encodeIfPresent(`only`, forKey: .`only`)
         try box.encode(`cells`, forKey: .`cells`)
         try box.encode(`runs`, forKey: .`runs`)
         try box.encode(`matching`, forKey: .`matching`)

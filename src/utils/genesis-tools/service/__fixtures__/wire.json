@@ -25238,6 +25238,13 @@
           "held": [],
           "sources": [],
           "accounts": [],
+          "only": {
+            "kind": "integration",
+            "source": "fixture",
+            "account": "fixture",
+            "model": "fixture",
+            "outcome": "done"
+          },
           "cells": [],
           "runs": [],
           "matching": -9007199254740991,
@@ -25333,6 +25340,13 @@
               "costs": "plan"
             }
           ],
+          "only": {
+            "kind": "integration",
+            "source": "fixture",
+            "account": "fixture",
+            "model": "fixture",
+            "outcome": "done"
+          },
           "cells": [
             {
               "calls": -9007199254740991,
@@ -25498,6 +25512,13 @@
           "held": [],
           "sources": [],
           "accounts": [],
+          "only": {
+            "kind": "integration",
+            "source": "fixture",
+            "account": "fixture",
+            "model": "fixture",
+            "outcome": "done"
+          },
           "cells": [],
           "runs": [
             {
@@ -25609,6 +25630,13 @@
           "held": [],
           "sources": [],
           "accounts": [],
+          "only": {
+            "kind": "integration",
+            "source": "fixture",
+            "account": "fixture",
+            "model": "fixture",
+            "outcome": "done"
+          },
           "cells": [],
           "runs": [
             {
