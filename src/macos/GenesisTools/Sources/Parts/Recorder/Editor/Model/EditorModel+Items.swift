@@ -11,6 +11,11 @@ extension EditorModel {
         if let outUs = Self.look(into: span, from: clock.outUs, comesInUs: comesInUs, in: project) { seek(outUs) }
     }
 
+    /// The same for a new zoom: at its first picture nothing is closer yet.
+    func goInto(_ span: (startUs: Int64, endUs: Int64), zoom id: String, of project: EditProject) {
+        goInto(span, comesInUs: Int64(project.zooms.first { $0.id == id }?.easeInMs ?? 0) * 1000)
+    }
+
     /// The first time in the movie as it plays at which an element stands there whole: a mark at its first picture is only a
     /// dot, and a text is not there yet. Nil: nothing of it plays.
     func wholeAt(_ selection: EditorSelection, _ span: (start: Int64, end: Int64)) -> Int64? {
@@ -51,7 +56,7 @@ extension EditorModel {
             guard let self, let id = Self.addedID(before, after, { $0.zooms.map(\.id) }) else { return }
             self.selection = .zoom(id)
             self.tool = .zoom
-            if outUs == nil { self.goInto(span) }
+            if outUs == nil { self.goInto(span, zoom: id, of: after) }
         }
     }
 
@@ -63,6 +68,7 @@ extension EditorModel {
         edit([.text(op)]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { ($0.texts ?? []).map(\.id) }) else { return }
             self.selectedText = id
+            self.textToType = id
             self.tool = .text
             if outUs == nil { self.goInto(span, comesInUs: lead ? ZoomState.textFadeUs(lengthUs: durationUs) : 0) }
         }

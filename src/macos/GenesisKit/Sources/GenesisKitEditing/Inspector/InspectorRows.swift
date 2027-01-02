@@ -277,14 +277,18 @@ public struct InspectorRow: Identifiable {
     public var spoken: String?
     public var help: String?
     public var isOff: Bool
+    /// The words of a thing that was just made: their field takes the keys at once, all words chosen, and then says so.
+    public var wantsKeys: (() -> Void)?
 
-    public init(_ id: String, _ title: String, _ control: Control, spoken: String? = nil, help: String? = nil, isOff: Bool = false) {
+    public init(_ id: String, _ title: String, _ control: Control, spoken: String? = nil, help: String? = nil, isOff: Bool = false,
+                wantsKeys: (() -> Void)? = nil) {
         self.id = id
         self.title = title
         self.control = control
         self.spoken = spoken
         self.help = help
         self.isOff = isOff
+        self.wantsKeys = wantsKeys
     }
 }
 

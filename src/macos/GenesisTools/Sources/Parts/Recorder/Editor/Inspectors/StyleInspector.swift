@@ -106,10 +106,11 @@ struct FrameValues: View {
         }
         HStack(spacing: 8) {
             PageKey("Desktop picture", symbol: "photo", tooltip: "The picture of the main display's desktop",
-                    identifier: "recorder.style.desktopPicture") { model.useDesktopPicture() }
-            PageKey("Choose an image…", symbol: "folder", tooltip: "A picture file for the frame's background",
-                    identifier: "recorder.style.chooseImage") { model.chooseBackgroundImage() }
+                    fullWidth: true, identifier: "recorder.style.desktopPicture") { model.useDesktopPicture() }
+            PageKey("An image…", symbol: "folder", tooltip: "A picture file for the frame's background",
+                    fullWidth: true, identifier: "recorder.style.chooseImage") { model.chooseBackgroundImage() }
         }
+        .padding(.vertical, 4)
         if frame.background.kind == .image {
             // The picture in use, as a selected tile, so the swatches above read as "not chosen".
             if let image = frame.background.image {

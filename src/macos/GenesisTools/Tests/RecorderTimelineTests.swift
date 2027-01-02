@@ -826,6 +826,8 @@ final class RecorderTimelineTests: XCTestCase {
         let note = try XCTUnwrap(model.project.texts?.first)
         XCTAssertEqual(ZoomState.texts(atSourceUs: 2_000_000, project: model.project).first?.opacity, 1)
         XCTAssertEqual(note.endUs - note.startUs, 3_000_000, "it keeps its 3 s")
+        // Regression test: the first word typed after it went to the keys of the window, and "A" drew an arrow.
+        XCTAssertEqual(model.textToType, note.id, "its field takes the keys")
     }
 
     // Regression test: deep test 2026-11-06 RE2 and RE3 — ⌥← stepped the playhead instead of moving the selection, B

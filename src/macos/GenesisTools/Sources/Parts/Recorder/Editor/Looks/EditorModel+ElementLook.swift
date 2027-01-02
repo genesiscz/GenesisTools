@@ -92,6 +92,7 @@ extension EditorModel {
         edit([.look(EditOp.Look(id: id, look: look)), .text(text)]) { [weak self] before, after in
             guard let self, let id = Self.addedID(before, after, { ($0.texts ?? []).map(\.id) }) else { return }
             self.selectedText = id
+            self.textToType = id
             self.goInto(span, comesInUs: comesInUs)
         }
     }

@@ -230,7 +230,7 @@ private struct TextRows {
     func rows(_ place: LookPlace) -> [InspectorRow] {
         switch place {
         case .words:
-            isNote ? lines : [InspectorRow("recorder.text.words", "", .text(note.text, move: { _ in }, settle: keep), spoken: "Text")]
+            isNote ? lines : [InspectorRow("recorder.text.words", "", .text(note.text, move: { _ in }, settle: keep), spoken: "Text", wantsKeys: wantsKeys)]
         case .size: [InspectorRow("recorder.text.size", "Size", .number(size), spoken: "Text size")]
         case .letters:
             [InspectorRow("recorder.text.width", "Wide", .number(percent(note.block?.width ?? 0.8, 0.15...0.95) { value in set { $0.block = .init(width: value, align: $0.block?.align) } }), spoken: "Where the lines break"),
@@ -256,9 +256,11 @@ private struct TextRows {
                 next[place] = words.replacingOccurrences(of: "\n", with: " ")
                 while next.count > 1, next.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { next.removeLast() }
                 keep(next.joined(separator: "\n"))
-            }))
+            }), wantsKeys: place == 0 ? wantsKeys : nil)
         }
     }
+
+    private var wantsKeys: (() -> Void)? { model.textToType == id ? { [model] in model.textToType = nil } : nil }
 
     private func keep(_ words: String) {
         if let refusal = EditLimits.text.refusal(words) { return model.show(refusal, error: true) }

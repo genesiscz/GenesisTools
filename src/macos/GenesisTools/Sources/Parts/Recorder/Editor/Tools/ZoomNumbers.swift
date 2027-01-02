@@ -105,7 +105,7 @@ extension EditorModel {
         edit([.zoom(op)]) { [weak self] before, after in
             guard let id = Self.addedID(before, after, { $0.zooms.map(\.id) }) else { return }
             self?.selection = .zoom(id)
-            self?.goInto(span)
+            self?.goInto(span, zoom: id, of: after)
         }
     }
 

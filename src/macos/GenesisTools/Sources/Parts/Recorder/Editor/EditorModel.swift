@@ -183,6 +183,8 @@ final class EditorModel {
     var screenTextKnown: Bool?
     /// The moment last clicked in the Find tab.
     var selectedScreenHit: Int?
+    /// A text that was just added, or double-clicked in the picture: what is typed next are its words, not keys of the window.
+    var textToType: String?
     @ObservationIgnored var screenSearchRevision = 0
     /// Edit ops this window runs through `tools recorder apply`: their saved edit is this window's own change, so it is
     /// adopted without the banner of an outside edit.
