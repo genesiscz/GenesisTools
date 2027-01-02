@@ -49,6 +49,8 @@ export const voiceModelSchema = z.object({
     here: sizeSchema.nullable(),
     /** One sentence for a person when it cannot work here, whatever is loaded. */
     why: z.string().nullable(),
+    /** The line for a terminal that builds its missing program, and what that needs. Null: nothing has to be built. */
+    build: z.object({ command: z.string(), about: z.string() }).nullable(),
     parts: z.array(
         z.object({
             id: z.string(),

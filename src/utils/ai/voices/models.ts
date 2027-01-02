@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { everyPercent, modelSize } from "@genesiscz/utils/ai/local/artifacts/model-files";
+import { shellQuote } from "@genesiscz/utils/shell/quote";
 import { voiceLearner } from "./learners";
 import { assertLoads, type LearnerOf, localLearners, NO_LEARNER_PROGRAM } from "./own-voice";
 import type { VoiceModelState } from "./schemas";
@@ -30,11 +31,14 @@ export async function voiceModels(learnerOf: LearnerOf = voiceLearner): Promise<
             const { id, maker, licence, parameters, languages, about, page } = model;
             const sizes = new Map(model.parts.map((part) => [part.id, model.size(part.id)]));
             const here = [...sizes.values()].reduce((sum, size) => sum + size.here, 0);
+            const { blocked } = await learner.needs();
+            const isBuilt = !blocked || !model.build || !existsSync(model.build.script);
             return {
                 ...{ id, title: learner.title, maker, licence, parameters, languages, about, page },
                 folder: existsSync(model.dir()) ? model.dir() : null,
                 here: here > 0 ? sizeOf(here) : null,
-                why: (await learner.needs()).blocked ? NO_LEARNER_PROGRAM : null,
+                why: blocked ? NO_LEARNER_PROGRAM : null,
+                build: isBuilt ? null : { command: `sh ${shellQuote(model.build.script)}`, about: model.build.about },
                 parts: model.parts.map((part) => {
                     const { whole, missing } = model.size(part.id);
                     return {

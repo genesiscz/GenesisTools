@@ -1,5 +1,6 @@
+import { fileURLToPath } from "node:url";
 import type { VoiceModel, VoiceModelPart } from "../../../voices/types";
-import { ZONOS3_MODEL, type Zonos3Set, type Zonos3Store, zonos3Store } from "./files";
+import { ZONOS3_BUILD_SCRIPT, ZONOS3_MODEL, type Zonos3Set, type Zonos3Store, zonos3Store } from "./files";
 
 /** What a person reads about ZONOS3-Mini before he loads a part of it. Read on its page on 2026-12-31. */
 
@@ -50,6 +51,10 @@ export const createZonos3Model = (store: Zonos3Store = zonos3Store): VoiceModel 
     languages: "43, with Czech, Slovak and English",
     page: "https://huggingface.co/Zyphra/ZONOS3-Mini",
     about: "Learns a voice from one recording and speaks with it. Nothing leaves this Mac.",
+    build: {
+        script: fileURLToPath(new URL(`../../../../../../${ZONOS3_BUILD_SCRIPT}`, import.meta.url)),
+        about: "It is built once on each Mac, in about 9 minutes. That needs git, cmake and Rust.",
+    },
     parts: SETS.map((id) => ({ id, ...PARTS[id] })),
     dir: () => store.dir(),
     size: (part) => {

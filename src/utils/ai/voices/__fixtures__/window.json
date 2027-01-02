@@ -144,6 +144,7 @@
                 "size": "1.2 GB"
             },
             "why": null,
+            "build": null,
             "parts": [
                 {
                     "id": "speak",

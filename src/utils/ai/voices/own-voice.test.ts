@@ -601,9 +601,10 @@ describe("the Voices window", () => {
             return model?.parts.find((part) => part.id === id);
         };
         const [model] = await voiceModels(learnerOf);
-        expect([model?.title, model?.here?.size, model?.folder, model?.why]).toEqual([
+        expect([model?.title, model?.here?.size, model?.folder, model?.why, model?.build]).toEqual([
             "ZONOS3-Mini",
             "1.1 GB",
+            null,
             null,
             null,
         ]);
@@ -637,7 +638,9 @@ describe("the Voices window", () => {
         expect((await row("speak"))?.missing?.size).toBe("1.1 GB");
 
         state.blocked = true;
-        expect((await voiceModels(learnerOf))[0]?.why).toContain("not on this Mac yet");
+        const [without] = await voiceModels(learnerOf);
+        expect(without?.why).toContain("not on this Mac yet");
+        expect(without?.build?.command).toMatch(/^sh .*test-voice\.ts'?$/);
         await expect(loadPartAtDesk({ args: { ...speak, loadsBytes: 2e9 }, learnerOf })).rejects.toThrow(
             "not on this Mac"
         );

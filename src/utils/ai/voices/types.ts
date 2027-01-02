@@ -112,6 +112,8 @@ export interface VoiceModel {
     /** Where its maker describes it. */
     readonly page: string;
     readonly about: string;
+    /** The script that builds its programs on this Mac, and what that needs, for a person. */
+    readonly build?: { script: string; about: string };
     readonly parts: readonly VoiceModelPart[];
     dir(): string;
     /** In bytes: the whole part, what of it is on this Mac, and what a load would bring. */

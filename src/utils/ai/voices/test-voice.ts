@@ -98,6 +98,7 @@ export function fakeLearner({
             languages: "43",
             page: "https://example.com/zonos3",
             about: "Learns and speaks.",
+            build: { script: import.meta.path, about: "It takes a while." },
             parts: [
                 { id: "speak", title: "Speaks", about: "", role: "speaks" },
                 { id: "full-sound", title: "Full-size sound", about: "", role: "choice" },

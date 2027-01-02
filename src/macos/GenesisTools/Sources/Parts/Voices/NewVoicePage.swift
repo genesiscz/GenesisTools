@@ -106,7 +106,7 @@ private struct RecordingRow: View {
                     .buttonStyle(.kit(.primary, hue: .danger))
                 MicrophoneMenu(model: model)
                 Spacer(minLength: 0)
-                Button("Choose a recording…") { choosesFile = true }.buttonStyle(.kit(.soft)).fixedSize()
+                Button("Choose a file…") { choosesFile = true }.buttonStyle(.kit(.soft)).fixedSize()
                 Button("From your meetings…") { Task { await model.showMeetings() } }.buttonStyle(.kit(.soft)).fixedSize()
             }
         }

@@ -124,7 +124,11 @@ struct VoicesState: Decodable, Equatable {
         let folder: String?
         let here: Size?
         var why: String?
+        /// The line for a terminal that builds its missing program, and what that needs.
+        var build: Build?
         var parts: [Part]
+
+        struct Build: Decodable, Equatable { let command: String; let about: String }
     }
 
     /// The part of a model that is being loaded.

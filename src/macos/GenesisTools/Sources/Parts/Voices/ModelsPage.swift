@@ -67,6 +67,13 @@ private struct ModelFacts: View {
     var body: some View {
         let _ = RenderProbe.hit("voices.facts")
         if let why = one.why { VoiceNoteLine(note: .init(words: why, isProblem: true)) }
+        if let build = one.build {
+            HStack(spacing: 12) {
+                Text(verbatim: build.about).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Copy the command") { Clipboard.copy(build.command, what: "the command for a terminal") }.buttonStyle(.kit(.soft)).fixedSize()
+            }
+        }
         Text(verbatim: one.about)
         LabeledContent("Made by") {
             HStack(spacing: 8) {
