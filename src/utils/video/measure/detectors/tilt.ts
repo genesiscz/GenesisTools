@@ -1,10 +1,17 @@
 import { detector } from "../detector";
 import { unusualOf, windowsOf } from "./curves";
 
+/**
+ * Where the eyes are placed in a face changes with its lean and with what the file lost, in every picture of the lean alike,
+ * so that the middle of many pictures does not take it out. With the noise beside it, this holds the largest miss, which was
+ * 0.88 deg, on 6 faces in 6 conditions (the tune half of the set "heads", version 1 of the clue).
+ */
+const EYES_DEG = 0.85;
+
 export const tilt = detector({
     id: "tilt",
     title: "Head tilt",
-    version: 1,
+    version: 2,
     group: "face",
     about: "face",
     science: "tilt",
@@ -21,6 +28,7 @@ export const tilt = detector({
             of,
             quantity: "tilt",
             error: read.noise,
+            also: () => [{ from: "where the eyes are placed", size: EYES_DEG }],
             say: (_, difference) =>
                 `the head leans ${Math.abs(difference).toFixed(1)} deg to the ${difference < 0 ? "left" : "right"} of its usual place in the picture`,
         });

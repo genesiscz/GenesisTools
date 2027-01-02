@@ -482,6 +482,15 @@ describe("tilt", () => {
         });
     });
 
+    test("has an error that many pictures do not make smaller: the eyes stand wrong in all of them", () => {
+        const [{ outcome }] = tilts(head((sec) => (sec >= 36 && sec < 37 ? 24.7 : null))).readings;
+        expect(outcome).toMatchObject({
+            state: "measured",
+            error: { parts: [{ from: "where the eyes are placed" }, {}] },
+        });
+        expect(outcome.state === "measured" && "plus" in outcome.error ? outcome.error.plus : 0).toBeGreaterThan(0.85);
+    });
+
     test("does not read a face that jumps from frame to frame: the finder took a picture of an eye for one", () => {
         const jumps = head((sec) => (sec >= 36 && sec < 37 ? (Math.round(sec * 25) % 2 ? 57 : 4) : null));
         expect(values(standing(tilts(jumps)))).toEqual([]);
