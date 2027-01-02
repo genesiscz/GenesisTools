@@ -84,9 +84,15 @@ function isChosen(value: unknown): value is ChosenMode {
     );
 }
 
-/** The mode of this moment and what it gives away. */
-export async function readRoom(config: PoolConfig = readPoolConfig()): Promise<RoomNow> {
+/**
+ * The mode of this moment and what it gives away. A command that only shows passes `keep: false`: the reading that the
+ * waiters share stays as it was.
+ */
+export async function readRoom(
+    config: PoolConfig = readPoolConfig(),
+    { keep = true }: { keep?: boolean } = {}
+): Promise<RoomNow> {
     const signals = modeSignals(modesOf(config.policy), config.power);
-    const mac = await readSharedSnapshot(signals, { path: poolDir("mac.json"), maxAgeMs: READING_MS });
-    return roomNow({ policy: config.policy, power: config.power, mac, chosen: readChosen() });
+    const mac = await readSharedSnapshot(signals, { path: poolDir("mac.json"), maxAgeMs: READING_MS, keep });
+    return roomNow({ policy: config.policy, power: config.power, mac, chosen: readChosen(), now: Date.now() });
 }

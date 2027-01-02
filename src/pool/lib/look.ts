@@ -37,11 +37,21 @@ const HEAVY_CORES = 2;
 const HEAVY_AGE_MS = 20_000;
 /** A job with a turn or a row is recorded from here on. */
 const COUNTED_CORES = 0.3;
-const KEEP_MS = 30 * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+const KEEP_DAYS = 30;
+
+/** What the looks of one day saw of one command or kind. */
+interface SeenOnDay {
+    times: number;
+    cores?: number;
+}
 
 export interface Seen {
+    /** In the last 30 days, as `cores` of a program is: both are counted again from `days` at each read. */
     times: number;
     lastAt: number;
+    /** By the number of the day since 1970. A file of before 2027-01-02 has none: its count stands at `lastAt`. */
+    days?: Record<string, SeenOnDay>;
 }
 
 export interface MissedProgram extends Seen {
@@ -61,12 +71,36 @@ export interface LookMemory {
 
 const memoryPath = (): string => poolDir("looks.json");
 
-export function readMemory(): LookMemory {
+const dayOf = (at: number): number => Math.floor(at / DAY_MS);
+
+const daysOf = (entry: Seen & { cores?: number }): Record<string, SeenOnDay> =>
+    entry.days ?? { [dayOf(entry.lastAt)]: { times: entry.times, cores: entry.cores } };
+
+/** The count, and the most cores, of these days alone. */
+function totalOf<T extends Seen & { cores?: number }>(entry: T, days: Record<string, SeenOnDay>): T {
+    const seen = Object.values(days);
+    const times = seen.reduce((sum, day) => sum + day.times, 0);
+    const cores = entry.cores === undefined ? {} : { cores: Math.max(...seen.map((day) => day.cores ?? 0)) };
+    return { ...entry, ...cores, times, days };
+}
+
+/** Each entry with what the last 30 days saw of it, and none of one that nobody saw in them. It writes nothing. */
+function lastMonth<T extends Seen & { cores?: number }>(entries: Record<string, T>, now: number): Record<string, T> {
+    return Object.fromEntries(
+        Object.entries(entries).flatMap(([name, entry]) => {
+            const kept = Object.entries(daysOf(entry)).filter(([day]) => dayOf(now) - Number(day) < KEEP_DAYS);
+            return kept.length > 0 ? [[name, totalOf(entry, Object.fromEntries(kept))]] : [];
+        })
+    );
+}
+
+export function readMemory(now = Date.now()): LookMemory {
     const empty: LookMemory = { last: null, missed: {}, skipped: {} };
 
     try {
         const value: Partial<LookMemory> = SafeJSON.parse(readFileSync(memoryPath(), "utf8"), { strict: true });
-        return { ...empty, ...value };
+        const { last, missed, skipped } = { ...empty, ...value };
+        return { last, missed: lastMonth(missed, now), skipped: lastMonth(skipped, now) };
     } catch (error) {
         if (!isMissingFileError(error)) {
             logger.debug({ error }, "pool: the memory of the looks could not be read");
@@ -148,31 +182,48 @@ export async function sampleJobs(running: readonly Ticket[], sampleMs = SAMPLE_M
     });
 }
 
-/** Adds what this look saw, and drops what nobody saw for a month. */
+/** The entry with one more look at `at`. A name such as `constructor` is no entry until it was seen. */
+function seenAgain<T extends Seen & { cores?: number }>(
+    entries: Record<string, T>,
+    name: string,
+    fresh: T,
+    at: number
+): T {
+    const old = Object.hasOwn(entries, name) ? entries[name] : undefined;
+    const days = { ...(old ? daysOf(old) : {}) };
+    const today = days[dayOf(at)];
+    const cores = fresh.cores === undefined ? {} : { cores: Math.max(today?.cores ?? 0, fresh.cores) };
+    days[dayOf(at)] = { times: (today?.times ?? 0) + 1, ...cores };
+    return totalOf(fresh, days);
+}
+
+/** Adds what this look saw, and drops what is older than a month. */
 export function remember(
     memory: LookMemory,
     seen: { at: number; jobs: readonly JobSeen[]; skipped: readonly string[] }
 ): LookMemory {
-    const missed = { ...memory.missed };
-    const skipped = { ...memory.skipped };
+    const missed = lastMonth(memory.missed, seen.at);
+    const skipped = lastMonth(memory.skipped, seen.at);
 
     for (const job of seen.jobs.filter(isMissed)) {
-        const old = missed[job.shown];
-        missed[job.shown] = {
-            kind: job.kind,
-            times: (old?.times ?? 0) + 1,
-            cores: Math.max(old?.cores ?? 0, Math.round(job.cores * 10) / 10),
-            lastAt: seen.at,
-        };
+        const cores = Math.round(job.cores * 10) / 10;
+        const fresh = { kind: job.kind, times: 1, cores, lastAt: seen.at };
+        missed[job.shown] = seenAgain(missed, job.shown, fresh, seen.at);
     }
 
     for (const kind of seen.skipped) {
-        skipped[kind] = { times: (skipped[kind]?.times ?? 0) + 1, lastAt: seen.at };
+        skipped[kind] = seenAgain(skipped, kind, { times: 1, lastAt: seen.at }, seen.at);
     }
 
-    const young = <T extends Seen>(entries: Record<string, T>): Record<string, T> =>
-        Object.fromEntries(Object.entries(entries).filter(([, { lastAt }]) => seen.at - lastAt < KEEP_MS));
-    return { ...memory, missed: young(missed), skipped: young(skipped) };
+    return { ...memory, missed, skipped };
+}
+
+/** Adds a look to the file. The look of the daemon and one by hand can run at once: each adds to what the other wrote. */
+export async function keepLook(seen: Parameters<typeof remember>[1], last: LookMemory["last"]): Promise<void> {
+    await withFileLock(`${memoryPath()}.lock`, async () => {
+        const memory = { ...remember(readMemory(seen.at), seen), last };
+        atomicWriteFileSync(memoryPath(), SafeJSON.stringify(memory));
+    });
 }
 
 export function isMissed(job: JobSeen): boolean {
@@ -247,8 +298,7 @@ export async function look(): Promise<LookResult> {
         metrics.record(POOL_METRICS_PROJECT, "pool.skipped", 1, { kind });
     }
 
-    const memory = { ...remember(readMemory(), { at, jobs, skipped }), last: { at, mode: mode.name, felt } };
-    atomicWriteFileSync(memoryPath(), SafeJSON.stringify(memory));
+    await keepLook({ at, jobs, skipped }, { at, mode: mode.name, felt });
     logger.debug({ felt, mode: mode.name, jobs: jobs.length, home: env.paths.getHome() }, "pool: one look");
     return { felt, mode: mode.name, jobs };
 }

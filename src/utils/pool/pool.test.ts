@@ -179,7 +179,7 @@ describe("the mode", () => {
         signals: PowerSnapshot["signals"],
         chosen: Parameters<typeof roomNow>[0]["chosen"] = null
     ): string =>
-        roomNow({ policy: { state: "on" }, power: emptyPolicy(), mac: { at: now, signals }, chosen }).mode.name;
+        roomNow({ policy: { state: "on" }, power: emptyPolicy(), mac: { at: now, signals }, chosen, now }).mode.name;
 
     test("a person at the Mac is here, a Mac that nobody used for 11 minutes is away", () => {
         expect(modeOf({ ...calm, presence: presence(12) })).toBe("here");
@@ -223,7 +223,7 @@ describe("the mode", () => {
                 overrides: { force: false, ci: false, outer: null },
                 now,
             });
-            const { mode } = roomNow({ policy, power, mac: snapshot, chosen: null });
+            const { mode } = roomNow({ policy, power, mac: snapshot, chosen: null, now: snapshot.at });
             expect({ percent, idle, gate: !verdict.run, pool: mode.name === "careful" }).toEqual({
                 percent,
                 idle,
@@ -245,6 +245,25 @@ describe("the mode", () => {
         expect(modeOf(signals, { mode: "low", until: now + 1_000, by: "owner" })).toBe("low");
         expect(modeOf(signals, { mode: "low", until: now - 1_000, by: "owner" })).toBe("away");
         expect(modeOf(signals, { mode: "gone", until: null, by: "owner" })).toBe("away");
+    });
+
+    test("a choice that ended after the shared reading was made is over", () => {
+        const input = {
+            policy: { state: "on" },
+            power: emptyPolicy(),
+            mac: { at: now - 4_000, signals: calm },
+        } as const;
+        const chosen = { mode: "low", until: now - 2_000, by: "owner" } as const;
+        expect(roomNow({ ...input, chosen, now }).mode.name).not.toBe("low");
+        expect(roomNow({ ...input, chosen, now: now - 3_000 }).mode.name).toBe("low");
+    });
+
+    test("a command that only shows reads the Mac and leaves the shared reading alone", async () => {
+        const path = join(mkdtempSync(join(tmpdir(), "pool-mac-")), "mac.json");
+        await readSharedSnapshot(["presence"], { path, maxAgeMs: 60_000, keep: false });
+        expect(existsSync(path)).toBe(false);
+        await readSharedSnapshot(["presence"], { path, maxAgeMs: 60_000 });
+        expect(existsSync(path)).toBe(true);
     });
 });
 

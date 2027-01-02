@@ -32,10 +32,11 @@ export function roomNow(input: {
     power: PowerPolicy;
     mac: PowerSnapshot;
     chosen: ChosenMode | null;
+    /** The time at which a choice is over or not: a shared reading of the Mac can be some seconds old. */
+    now: number;
 }): RoomNow {
     const modes = modesOf(input.policy);
-    const { mode, because } =
-        chosenMode(modes, input.chosen, input.mac.at) ?? fittingMode(modes, input.power, input.mac);
+    const { mode, because } = chosenMode(modes, input.chosen, input.now) ?? fittingMode(modes, input.power, input.mac);
     return { mode, because, room: { cores: mode.cores, felt: Math.min(mode.felt, mode.cores) } };
 }
 

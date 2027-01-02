@@ -23,7 +23,11 @@ export function registerShowCommands(program: Command): void {
         const config = readPoolConfig();
         const now = Date.now();
         const isOff = !isPoolSupported() || isSwitchedOff();
-        const [room, line, memory] = [await readRoom(config), readLine(now, ticketsDir()), readMemory()];
+        const [room, line, memory] = [
+            await readRoom(config, { keep: false }),
+            readLine(now, ticketsDir()),
+            readMemory(),
+        ];
 
         if (options.json) {
             const { state } = config.policy;

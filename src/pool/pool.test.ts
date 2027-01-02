@@ -22,13 +22,14 @@ import {
 } from "@genesiscz/utils/pool";
 import { COMMAND_LINES } from "@genesiscz/utils/pool/__fixtures__/command-lines";
 import { ownerRecord, type Ticket, writeTicket } from "@genesiscz/utils/pool/tickets";
+import { withFileLock } from "@genesiscz/utils/storage/file-lock";
 import { persistentFixture } from "@genesiscz/utils/test/persistent-fixture";
 import { isMac } from "@genesiscz/utils/test/skip";
 import { front } from "./front";
 import { type ShimSandbox, STAND_IN, shimSandbox } from "./lib/check";
 import { folderOf, lineOfProcess, shownCommand } from "./lib/command-line";
 import { buildFront, installPool, uninstallPool, writeShims } from "./lib/install";
-import { type JobSeen, measuredState, remember } from "./lib/look";
+import { type JobSeen, keepLook, measuredState, readMemory, remember } from "./lib/look";
 import { BLOCK_START, renderBlock, withBlock } from "./lib/shim";
 import { chooseMode, forgetChoice, setPoolState } from "./lib/state-change";
 import { trialLines } from "./lib/status-text";
@@ -225,6 +226,51 @@ describe("what the lists show", () => {
     });
 });
 
+test("a look waits for the one that is writing, and adds to what it wrote", async () => {
+    const at = Date.now();
+    mkdirSync(poolDir(), { recursive: true });
+    let second: Promise<void> | undefined;
+
+    try {
+        await withFileLock(poolDir("looks.json.lock"), async () => {
+            second = keepLook(
+                { at, jobs: [], skipped: ["tests"] },
+                { at, mode: "low", felt: { loopMs: 1, lateMs: 0 } }
+            );
+            await Bun.sleep(50);
+            const first = { last: null, missed: {}, skipped: { tests: { times: 4, lastAt: at } } };
+            writeFileSync(poolDir("looks.json"), SafeJSON.stringify(first));
+        });
+        await second;
+        expect(readMemory(at).skipped.tests.times).toBe(5);
+    } finally {
+        rmSync(poolDir("looks.json"), { force: true });
+    }
+});
+
+test("the counts of a look hold the last 30 days only, also those of a file without days", () => {
+    const day = 24 * 60 * 60_000;
+    const now = 100 * day;
+    const old = { last: null, missed: {}, skipped: { tests: { times: 100, lastAt: now - 20 * day } } };
+    const again = remember(old, { at: now, jobs: [], skipped: ["tests", "constructor"] });
+    expect(again.skipped.tests.times).toBe(101);
+    expect(again.skipped.constructor).toMatchObject({ times: 1, lastAt: now });
+
+    // 15 days later the hundred are 35 days old, and the one of today is not.
+    const later = remember(again, { at: now + 15 * day, jobs: [], skipped: ["tests"] });
+    expect(later.skipped.tests.times).toBe(2);
+
+    mkdirSync(poolDir(), { recursive: true });
+    writeFileSync(poolDir("looks.json"), SafeJSON.stringify(old));
+
+    try {
+        expect(readMemory(now).skipped.tests.times).toBe(100);
+        expect(readMemory(now + 15 * day).skipped).toEqual({});
+    } finally {
+        rmSync(poolDir("looks.json"), { force: true });
+    }
+});
+
 test("a look remembers heavy work without a turn, and forgets it after a month", () => {
     const job = (change: Partial<JobSeen>): JobSeen => ({
         pid: 1,
@@ -246,7 +292,7 @@ test("a look remembers heavy work without a turn, and forgets it after a month",
         ],
         skipped: ["tests"],
     });
-    expect(first.missed).toEqual({ esbuild: { kind: null, times: 1, cores: 5, lastAt: 1_000 } });
+    expect(first.missed).toMatchObject({ esbuild: { kind: null, times: 1, cores: 5, lastAt: 1_000 } });
     const second = remember(first, { at: 2_000, jobs: [job({ cores: 3 })], skipped: ["tests"] });
     expect(second.missed.esbuild).toMatchObject({ times: 2, cores: 5, lastAt: 2_000 });
     expect(second.skipped.tests.times).toBe(2);

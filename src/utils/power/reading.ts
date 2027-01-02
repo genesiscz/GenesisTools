@@ -44,10 +44,13 @@ function isSnapshot(value: unknown): value is PowerSnapshot {
     );
 }
 
-/** One reading for many processes: the first reads the Mac (about 60 ms), the others take its file for `maxAgeMs`. */
+/**
+ * One reading for many processes: the first reads the Mac (about 60 ms), the others take its file for `maxAgeMs`. With
+ * `keep: false` the file is read and not written, for a command that only shows.
+ */
 export async function readSharedSnapshot(
     signals: readonly PowerSignalName[],
-    { path, maxAgeMs }: { path: string; maxAgeMs: number }
+    { path, maxAgeMs, keep = true }: { path: string; maxAgeMs: number; keep?: boolean }
 ): Promise<PowerSnapshot> {
     const at = Date.now();
 
@@ -72,7 +75,11 @@ export async function readSharedSnapshot(
     }
 
     const snapshot = await readPowerSignals(signals);
-    mkdirSync(dirname(path), { recursive: true });
-    atomicWriteFileSync(path, SafeJSON.stringify(snapshot));
+
+    if (keep) {
+        mkdirSync(dirname(path), { recursive: true });
+        atomicWriteFileSync(path, SafeJSON.stringify(snapshot));
+    }
+
     return snapshot;
 }
