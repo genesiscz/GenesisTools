@@ -881,16 +881,16 @@ describe.skipIf(process.platform !== "darwin")("findAllTmuxHosts on the live pro
         const sessionId = "0c0ffee0-0000-4000-8000-00000000c1a5";
 
         try {
-            // bash execs the server after printing; wait until the parent's command line is `tmux`.
+            // bash execs both after printing, in any order; wait until each command line has its new name.
             const deadline = Date.now() + 5_000;
-
-            while (
-                !Bun.spawnSync(["ps", "-o", "command=", "-p", String(server.pid)], { env: process.env })
+            const isNamed = (pid: number, name: string): boolean =>
+                Bun.spawnSync(["ps", "-o", "command=", "-p", String(pid)], { env: process.env })
                     .stdout.toString()
-                    .startsWith("tmux")
-            ) {
+                    .startsWith(name);
+
+            while (!isNamed(server.pid, "tmux") || !isNamed(claudePid, "claude")) {
                 if (Date.now() > deadline) {
-                    throw new Error("the fake tmux server never exec'd");
+                    throw new Error("the fake tmux server or its claude never exec'd");
                 }
 
                 await Bun.sleep(20);
