@@ -23,7 +23,7 @@ struct ModelsPage: View {
                 } header: {
                     Text(verbatim: "Parts of \(one.title)")
                 } footer: {
-                    Text("A part is loaded when you press its key here, or when you make a voice that needs it.").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("A part is loaded when you press its key here, or when you make a voice that needs it.").footerWords()
                 }
             }
             Section {
@@ -38,14 +38,14 @@ struct ModelsPage: View {
             } header: {
                 Text("Services")
             } footer: {
-                Text("Without a service every voice is learned on this Mac, and the recording never leaves it.").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Without a service every voice is learned on this Mac, and the recording never leaves it.").footerWords()
             }
         }
         .formStyle(.grouped)
         // The rows are longer than the window, so what went wrong stands where it is seen from each of them.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let note = model.voiceNote {
-                VoiceNoteLine(note: note).frame(maxWidth: .infinity, alignment: .leading)
+                VoiceNoteLine(note: note).footerWords()
                     .padding(.horizontal, 20).padding(.vertical, 10)
                     .background(.bar)
                     .overlay(alignment: .top) { Divider() }

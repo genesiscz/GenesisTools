@@ -33,7 +33,7 @@ struct NewVoicePage: View {
                 Text("Read this aloud")
             } footer: {
                 Text(verbatim: "\(Int(state.speech.enough)) to \(Int(state.speech.atMost)) seconds in a quiet room, without music. You can drop a recording on this window too. The recording is kept under Recordings, where you can remove it.")
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .footerWords()
             }
             if model.showsMeetings { MeetingsSection(model: model) }
             // What has no answer yet stands before the ways, which have one: so it is seen without a scroll.
@@ -151,7 +151,7 @@ private struct MeetingsSection: View {
             Text("From your meetings")
         } footer: {
             Text("Only your own confirmed voice is taken, up to 3 minutes, and kept under Recordings. Play it above. It is learned on this Mac only.")
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .footerWords()
         }
     }
 }

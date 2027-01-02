@@ -75,6 +75,11 @@ private struct VoicesSidebar: View {
     }
 }
 
+extension View {
+    /// Words under a section. A grouped form puts a second line at the right edge unless it is told not to.
+    func footerWords() -> some View { multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
+}
+
 /// One sentence under a part of a page.
 struct VoiceNoteLine: View {
     let note: VoicesModel.Note
@@ -121,7 +126,7 @@ private struct VoicePage: View {
                     if let note = model.copyNote { VoiceNoteLine(note: note) }
                 } footer: {
                     Text("The copy speaks on a fast graphics card that a company rents by the second. You see what leaves this Mac before it is made.")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .footerWords()
                 }
             }
             Section {
@@ -136,7 +141,7 @@ private struct VoicePage: View {
                         IconButton(systemName: "doc.on.doc", tooltip: "Copy the command") { Clipboard.copy(command, what: "command") }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .footerWords()
             }
             Section {
                 HStack {
