@@ -34,26 +34,6 @@ final class WindowSnapshotTests: XCTestCase {
             snapshotWindow, above: [otherDisplay, partly], desktopLevel: desktopLevel))
     }
 
-    func testASheetLosesItsTitleBarAndItsNewTopGetsTheCornersOfTheBottom() throws {
-        // 8 by 10 pixels: a title bar of 2, then the sheet, whose two corners at the bottom are clear.
-        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 10, bitsPerSample: 8, samplesPerPixel: 4,
-                                                 hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        for y in 0..<10 {
-            for x in 0..<8 {
-                let isCorner = y == 9 && (x == 0 || x == 7)
-                rep.setColor(isCorner ? .clear : NSColor(deviceRed: y < 2 ? 1 : 0, green: y < 2 ? 0 : 1, blue: 0, alpha: 1), atX: x, y: y)
-            }
-        }
-        let sheet = WindowSnapshot.withoutTitleBar(rep, pixels: 2)
-        XCTAssertEqual([sheet.pixelsWide, sheet.pixelsHigh], [8, 8])
-        let top = try XCTUnwrap(sheet.colorAt(x: 3, y: 0))
-        XCTAssertGreaterThan(top.greenComponent, 0.9, "the bar is gone")
-        for (x, y) in [(0, 0), (7, 0), (0, 7), (7, 7)] {
-            XCTAssertEqual(try XCTUnwrap(sheet.colorAt(x: x, y: y)).alphaComponent, 0, "corner \(x), \(y)")
-        }
-        XCTAssertEqual(WindowSnapshot.withoutTitleBar(rep, pixels: 0).pixelsHigh, 10, "a sheet without a bar stays as it is")
-    }
-
     func testAWindowListRowReadsItsLayerAlphaAndBounds() {
         let row: [String: Any] = [
             kCGWindowNumber as String: 402_613, kCGWindowLayer as String: -2_147_483_643,

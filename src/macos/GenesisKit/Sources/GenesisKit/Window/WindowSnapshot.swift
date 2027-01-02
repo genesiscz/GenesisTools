@@ -1,5 +1,6 @@
 import AppKit
 import ScreenCaptureKit
+import SwiftUI
 
 /// Draws a window for a `--snapshot` run as the window server composes it, Liquid Glass included.
 ///
@@ -45,14 +46,27 @@ public enum WindowSnapshot {
         }
     }
 
+    /// A sheet in a window of its own, for its picture: under a window that is not on the screen no sheet ends its
+    /// animation. It has the corners of a sheet and no title bar, which no real sheet shows.
+    public static func sheet(_ view: some View, like parent: NSWindow) -> NSWindow {
+        let hosting = NSHostingView(rootView: view)
+        hosting.safeAreaRegions = []
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: hosting.fittingSize), styleMask: [.titled, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.appearance = parent.appearance
+        window.contentView = hosting
+        window.orderInForSnapshot()
+        return window
+    }
+
     /// The window `capture` draws `window` with.
     public static func capture(_ window: NSWindow) async -> Capture? {
         let reason: String
         if CGPreflightScreenCaptureAccess() {
             do {
-                let image = try await windowServerImage(window)
-                let bar = (window.frame.height - window.contentLayoutRect.height) / window.frame.height * CGFloat(image.pixelsHigh)
-                return Capture(image: window.isSheet ? withoutTitleBar(image, pixels: Int(bar.rounded())) : image, method: "window server")
+                return Capture(image: try await windowServerImage(window), method: "window server")
             } catch {
                 reason = (error as? Failure)?.description ?? error.localizedDescription
             }
@@ -66,25 +80,6 @@ public enum WindowSnapshot {
 
         view.cacheDisplay(in: view.bounds, to: rep)
         return Capture(image: rep, method: "cacheDisplay (\(reason); Liquid Glass and what it covers stay transparent)")
-    }
-
-    /// The picture of a sheet without the title bar that the window server draws while its parent is not on the screen. No
-    /// real sheet shows one. The new top takes the round corners of the bottom.
-    static func withoutTitleBar(_ image: NSBitmapImageRep, pixels bar: Int) -> NSBitmapImageRep {
-        let width = image.pixelsWide, height = image.pixelsHigh - bar
-        guard bar > 0, height > 0, let whole = image.cgImage, let rest = whole.cropping(to: CGRect(x: 0, y: bar, width: width, height: height)),
-              let space = rest.colorSpace,
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return image }
-        let area = CGRect(x: 0, y: 0, width: width, height: height)
-        context.draw(rest, in: area)
-        context.setBlendMode(.destinationIn)
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: 1, y: -1)
-        context.draw(rest, in: area)
-        guard let drawn = context.makeImage() else { return image }
-        return NSBitmapImageRep(cgImage: drawn)
     }
 
     /// Whether a desktop picture (a window at or below the desktop level, opaque) covers all of `bounds`. Desktop icons
