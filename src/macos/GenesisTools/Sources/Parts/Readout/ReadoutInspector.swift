@@ -36,7 +36,7 @@ struct ReadoutInspector: View {
                 case .report: ReportPane(model: model, data: data)
                 }
             } else {
-                EmptyState(symbol: "ruler", text: "Nothing is measured yet", detail: "The list of clues says already what can be looked for, and what research says of it.",
+                EmptyState(symbol: "ruler", text: "Nothing is measured yet", detail: "The list of clues already says what can be looked for, and what research says of it.",
                            actionTitle: "Show the clues") { model.tab = .clues }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
