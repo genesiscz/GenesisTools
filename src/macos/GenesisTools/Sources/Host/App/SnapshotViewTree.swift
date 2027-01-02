@@ -17,15 +17,23 @@ package enum SnapshotViewTree {
     private static let maxNodes = 20_000
     private static let maxDepth = 60
 
+    /// With `--snapshot-names`: the same tree with the words of each element, so that a script finds a changed part by its name
+    /// and marks it. Only for pictures of invented data, because the words of a real window are private.
     @MainActor
-    package static func write(png: String, face: String, window: NSWindow) {
+    package static func writeNamed(png: String, face: String, window: NSWindow) {
+        guard CommandLine.arguments.contains("--snapshot-names") else { return }
+        write(png: png, face: face, window: window, named: true)
+    }
+
+    @MainActor
+    package static func write(png: String, face: String, window: NSWindow, named: Bool = false) {
         let started = Date()
         var nodes: [[String: Any]] = []
         var source = "none"
         var truncated = false
         if AXIsProcessTrusted(), let root = windowElement(window) {
             source = "ax"
-            walk(root, path: "AXWindow", depth: 0, origin: topLeft(of: window), into: &nodes, truncated: &truncated)
+            walk(root, path: "AXWindow", depth: 0, origin: topLeft(of: window), named: named, into: &nodes, truncated: &truncated)
         }
         let record: [String: Any] = [
             // 2: `truncated` covers the depth cap too (version 1 set it for the node cap only).
@@ -62,7 +70,7 @@ package enum SnapshotViewTree {
     }
 
     private static func walk(
-        _ element: AXUIElement, path: String, depth: Int, origin: CGPoint, into nodes: inout [[String: Any]], truncated: inout Bool
+        _ element: AXUIElement, path: String, depth: Int, origin: CGPoint, named: Bool, into nodes: inout [[String: Any]], truncated: inout Bool
     ) {
         guard depth < maxDepth, nodes.count < maxNodes else {
             truncated = true
@@ -72,8 +80,11 @@ package enum SnapshotViewTree {
         var node: [String: Any] = ["path": path, "role": role, "depth": depth]
         if let subrole = string(element, kAXSubroleAttribute) { node["subrole"] = subrole }
         if let identifier = string(element, kAXIdentifierAttribute), !identifier.isEmpty { node["identifier"] = identifier }
-        let label = [kAXTitleAttribute, kAXDescriptionAttribute, "AXLabel"].contains { !(string(element, $0) ?? "").isEmpty }
-        node["hasLabel"] = label
+        let words = [kAXTitleAttribute, kAXDescriptionAttribute, "AXLabel"].compactMap { string(element, $0) }.first { !$0.isEmpty }
+        node["hasLabel"] = words != nil
+        if named, let name = words ?? [kAXPlaceholderValueAttribute, kAXValueAttribute].compactMap({ string(element, $0) }).first(where: { !$0.isEmpty }) {
+            node["name"] = String(name.prefix(200))
+        }
         if let frame = frame(element) {
             node["frame"] = [
                 "x": Double((frame.minX - origin.x).rounded()),
@@ -95,7 +106,7 @@ package enum SnapshotViewTree {
             let childRole = string(child, kAXRoleAttribute) ?? "AXUnknown"
             let index = seen[childRole, default: 0]
             seen[childRole] = index + 1
-            walk(child, path: "\(path)/\(childRole)[\(index)]", depth: depth + 1, origin: origin, into: &nodes, truncated: &truncated)
+            walk(child, path: "\(path)/\(childRole)[\(index)]", depth: depth + 1, origin: origin, named: named, into: &nodes, truncated: &truncated)
         }
     }
 

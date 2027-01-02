@@ -488,6 +488,7 @@ private func measureIdle(_ shell: ShellModel, _ seconds: Double) async {
 
 @MainActor
 private func draw(_ window: NSWindow, to path: String, _ stop: (String) -> Never) async -> Never {
+    SnapshotViewTree.writeNamed(png: path, face: "clips", window: window.attachedSheet ?? window)
     guard let capture = await WindowSnapshot.capture(window.attachedSheet ?? window),
           let png = capture.image.representation(using: .png, properties: [:]) else { stop("the window could not be drawn") }
     do { try png.write(to: URL(fileURLWithPath: path)) } catch { stop(error.localizedDescription) }

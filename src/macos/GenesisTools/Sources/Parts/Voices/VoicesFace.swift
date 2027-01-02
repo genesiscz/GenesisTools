@@ -265,6 +265,7 @@ private func runVoicesSnapshot(_ request: VoicesRequest, to path: String) -> Nev
             if let place = request.place { model.go(place) }
             model.pretend(request.show)
             try? await Task.sleep(for: .milliseconds(1200))
+            SnapshotViewTree.writeNamed(png: path, face: "voices", window: window)
             guard let capture = await WindowSnapshot.capture(window), let png = capture.image.representation(using: .png, properties: [:]) else { stop("the window could not be drawn") }
             do { try png.write(to: URL(fileURLWithPath: path)) } catch { stop(error.localizedDescription) }
             FileHandle.standardError.write(Data("voices snapshot: \(path) by \(capture.method)\n".utf8))
