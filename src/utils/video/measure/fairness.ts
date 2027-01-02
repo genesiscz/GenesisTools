@@ -163,6 +163,6 @@ export function fairOf(checks: readonly Check[]): Verdict {
     }
 
     return open.length > 0 || checks.length === 0
-        ? { answer: "unknown", because: `${open.length} of ${checks.length} questions are open` }
+        ? { answer: "unknown", because: open.length === 1 ? "1 question is open" : `${open.length} questions are open` }
         : { answer: "yes", because: "every question was answered with yes" };
 }
