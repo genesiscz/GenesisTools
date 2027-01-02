@@ -21,4 +21,16 @@ describe("printAgentsTree", () => {
         expect(agent).not.toHaveBeenCalled();
         expect(tree).not.toHaveBeenCalled();
     });
+
+    it("refuses --workers with --agent instead of dropping one", async () => {
+        const agent = mock(async () => {
+            throw new Error("not reached");
+        });
+        const deps = { agent } as unknown as AgentsCommandDeps;
+
+        await printAgentsTree({ since: 1, limit: 1, session: "s", workers: true, agent: "someone" }, deps);
+
+        expect(process.exitCode).toBe(1);
+        expect(agent).not.toHaveBeenCalled();
+    });
 });

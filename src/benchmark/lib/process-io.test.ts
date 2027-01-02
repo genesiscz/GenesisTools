@@ -22,6 +22,37 @@ describe("measureCommand", () => {
 });
 
 describe("watchProcesses", () => {
+    it("does not count earlier work of a process that could not be read in the first round", async () => {
+        let round = -1;
+        const watched = await watchProcesses({
+            seconds: 0.2,
+            everyMs: 20,
+            sources: {
+                list: () => {
+                    round++;
+                    return [
+                        {
+                            pid: 7,
+                            ppid: 1,
+                            pgid: 7,
+                            uid: 501,
+                            name: "late",
+                            command: null,
+                            tty: null,
+                            startMs: 1,
+                            zombie: false,
+                            state: "S",
+                        },
+                    ];
+                },
+                resources: () => (round === 0 ? null : used(900, 9_000_000)),
+                command: () => "late",
+            },
+        });
+
+        expect(watched.map(({ cpuMs, readMb }) => ({ cpuMs, readMb }))).toEqual([{ cpuMs: 0, readMb: 0 }]);
+    });
+
     it("keeps two processes that had the same pid apart", async () => {
         const rounds = [
             { startMs: 1, command: "old", cost: used(100, 5_000_000) },

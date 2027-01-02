@@ -55,7 +55,8 @@ function add(rows: Map<string, Row>, key: string, line: LogLine): void {
 
 function count(path: string | undefined, keyOf: (line: LogLine) => string | null, needle = ""): Map<string, Row> {
     const rows = new Map<string, Row>();
-    if (!path || !existsSync(path)) {
+    // The daily pass may have replaced the plain file by its .zst since it was named; the reader opens that one.
+    if (!path || !(existsSync(path) || existsSync(`${path}.zst`))) {
         return rows;
     }
 

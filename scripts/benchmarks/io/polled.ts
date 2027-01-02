@@ -111,17 +111,24 @@ function cloneTree(from: string, to: string): void {
 /** An empty home that holds only this session. */
 function homeWith(transcript: string): { home: string; session: Session } {
     const home = mkdtempSync(join(tmpdir(), "gt-polled-"));
-    const project = join(defaultNativeHome("claude", home), "projects", "-bench-app");
-    mkdirSync(project, { recursive: true });
-    const id = basename(transcript, ".jsonl");
-    const file = join(project, `${id}.jsonl`);
-    copyFileSync(transcript, file, constants.COPYFILE_FICLONE);
-    const agents = join(dirname(transcript), id, "subagents");
-    if (existsSync(agents)) {
-        cloneTree(agents, join(project, id, "subagents"));
-    }
 
-    return { home, session: { id, file } };
+    try {
+        const project = join(defaultNativeHome("claude", home), "projects", "-bench-app");
+        mkdirSync(project, { recursive: true });
+        const id = basename(transcript, ".jsonl");
+        const file = join(project, `${id}.jsonl`);
+        copyFileSync(transcript, file, constants.COPYFILE_FICLONE);
+        const agents = join(dirname(transcript), id, "subagents");
+        if (existsSync(agents)) {
+            cloneTree(agents, join(project, id, "subagents"));
+        }
+
+        return { home, session: { id, file } };
+    } catch (err) {
+        // The caller learns about this home only from the return value, so nobody else can remove it.
+        rmSync(home, { recursive: true, force: true });
+        throw err;
+    }
 }
 
 function environment(home: string): Record<string, string | undefined> {

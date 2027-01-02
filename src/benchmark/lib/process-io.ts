@@ -150,10 +150,18 @@ export async function watchProcesses(options: {
     // By pid and start time: the system gives the pid of an ended process to a new one.
     const seen = new Map<string, Seen>();
     const commandOf = new Map<number, string>();
+    // Who was there at the start, read or not: such a process never counts what it used before the watch.
+    const present = new Set<string>();
     const startedAt = performance.now();
     const elapsed = () => (performance.now() - startedAt) / 1000;
     for (let round = 0; elapsed() < options.seconds; round++) {
         for (const { pid, ppid, name, startMs } of sources.list()) {
+            const identity = `${pid}:${startMs ?? ""}`;
+
+            if (round === 0) {
+                present.add(identity);
+            }
+
             const used = sources.resources(pid);
             if (!used) {
                 continue;
@@ -165,7 +173,6 @@ export async function watchProcesses(options: {
                 written: used.diskWrittenBytes,
                 peak: used.peakFootprintBytes,
             };
-            const identity = `${pid}:${startMs ?? ""}`;
             const known = seen.get(identity);
             if (known) {
                 known.last = last;
@@ -175,7 +182,7 @@ export async function watchProcesses(options: {
 
             const command = sources.command(pid) ?? name;
             // A process that was there before the watch only counts what it uses from now on.
-            const first = round === 0 ? last : { cpuMs: 0, read: 0, written: 0 };
+            const first = present.has(identity) ? last : { cpuMs: 0, read: 0, written: 0 };
             commandOf.set(pid, command);
             seen.set(identity, { pid, ppid, command, from: elapsed(), to: elapsed(), first, last });
         }

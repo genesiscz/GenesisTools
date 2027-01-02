@@ -141,6 +141,12 @@ export async function printAgentsTree(flags: AgentsFlags, deps: AgentsCommandDep
         return;
     }
 
+    if (flags.workers && flags.agent) {
+        out.log.error("--workers lists every worker of a lead and --agent shows one agent: pass one of the two");
+        process.exitCode = 1;
+        return;
+    }
+
     if (flags.agent) {
         await printAgent({ ...flags, agent: flags.agent }, deps);
         return;
