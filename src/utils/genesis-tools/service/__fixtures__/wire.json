@@ -26210,6 +26210,10 @@
               "size": "fixture"
             },
             "why": "fixture",
+            "build": {
+              "command": "fixture",
+              "about": "fixture"
+            },
             "parts": []
           }
         ],
@@ -26388,6 +26392,7 @@
             "folder": null,
             "here": null,
             "why": null,
+            "build": null,
             "parts": [
               {
                 "id": "fixture",
@@ -26512,6 +26517,10 @@
               "size": "fixture"
             },
             "why": "fixture",
+            "build": {
+              "command": "fixture",
+              "about": "fixture"
+            },
             "parts": [
               {
                 "id": "fixture",

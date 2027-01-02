@@ -46100,6 +46100,26 @@ public struct VoicesStateResultOption0ValueModelsItemHere: Codable, Sendable {
     }
 }
 
+public struct VoicesStateResultOption0ValueModelsItemBuild: Codable, Sendable {
+    public var `command`: String
+    public var `about`: String
+    public init(`command`: String, `about`: String) {
+        self.`command` = `command`
+        self.`about` = `about`
+    }
+    private enum CodingKeys: String, CodingKey { case `command`; case `about` }
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.`command` = try box.decode(String.self, forKey: .`command`)
+        self.`about` = try box.decode(String.self, forKey: .`about`)
+    }
+    public func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(`command`, forKey: .`command`)
+        try box.encode(`about`, forKey: .`about`)
+    }
+}
+
 public struct VoicesStateResultOption0ValueModelsItemPartsItemSize: Codable, Sendable {
     public var `bytes`: Double
     public var `size`: String
@@ -46192,8 +46212,9 @@ public struct VoicesStateResultOption0ValueModelsItem: Codable, Sendable {
     public var `folder`: String?
     public var `here`: VoicesStateResultOption0ValueModelsItemHere?
     public var `why`: String?
+    public var `build`: VoicesStateResultOption0ValueModelsItemBuild?
     public var `parts`: [VoicesStateResultOption0ValueModelsItemPartsItem]
-    public init(`id`: String, `title`: String, `maker`: String, `licence`: String, `parameters`: String, `languages`: String, `about`: String, `page`: String, `folder`: String? = nil, `here`: VoicesStateResultOption0ValueModelsItemHere? = nil, `why`: String? = nil, `parts`: [VoicesStateResultOption0ValueModelsItemPartsItem]) {
+    public init(`id`: String, `title`: String, `maker`: String, `licence`: String, `parameters`: String, `languages`: String, `about`: String, `page`: String, `folder`: String? = nil, `here`: VoicesStateResultOption0ValueModelsItemHere? = nil, `why`: String? = nil, `build`: VoicesStateResultOption0ValueModelsItemBuild? = nil, `parts`: [VoicesStateResultOption0ValueModelsItemPartsItem]) {
         self.`id` = `id`
         self.`title` = `title`
         self.`maker` = `maker`
@@ -46205,9 +46226,10 @@ public struct VoicesStateResultOption0ValueModelsItem: Codable, Sendable {
         self.`folder` = `folder`
         self.`here` = `here`
         self.`why` = `why`
+        self.`build` = `build`
         self.`parts` = `parts`
     }
-    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `maker`; case `licence`; case `parameters`; case `languages`; case `about`; case `page`; case `folder`; case `here`; case `why`; case `parts` }
+    private enum CodingKeys: String, CodingKey { case `id`; case `title`; case `maker`; case `licence`; case `parameters`; case `languages`; case `about`; case `page`; case `folder`; case `here`; case `why`; case `build`; case `parts` }
     public init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         self.`id` = try box.decode(String.self, forKey: .`id`)
@@ -46221,6 +46243,7 @@ public struct VoicesStateResultOption0ValueModelsItem: Codable, Sendable {
         self.`folder` = try box.decode(String?.self, forKey: .`folder`)
         self.`here` = try box.decode(VoicesStateResultOption0ValueModelsItemHere?.self, forKey: .`here`)
         self.`why` = try box.decode(String?.self, forKey: .`why`)
+        self.`build` = try box.decode(VoicesStateResultOption0ValueModelsItemBuild?.self, forKey: .`build`)
         self.`parts` = try box.decode([VoicesStateResultOption0ValueModelsItemPartsItem].self, forKey: .`parts`)
     }
     public func encode(to encoder: Encoder) throws {
@@ -46236,6 +46259,7 @@ public struct VoicesStateResultOption0ValueModelsItem: Codable, Sendable {
         try box.encode(`folder`, forKey: .`folder`)
         try box.encode(`here`, forKey: .`here`)
         try box.encode(`why`, forKey: .`why`)
+        try box.encode(`build`, forKey: .`build`)
         try box.encode(`parts`, forKey: .`parts`)
     }
 }
