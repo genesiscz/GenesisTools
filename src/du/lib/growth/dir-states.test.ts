@@ -1,17 +1,23 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
     appendFileSync,
+    closeSync,
     constants,
     copyFileSync,
     existsSync,
+    fsyncSync,
     mkdirSync,
     mkdtempSync,
+    openSync,
+    readFileSync,
     realpathSync,
     renameSync,
     rmSync,
     truncateSync,
     utimesSync,
     writeFileSync,
+    writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -112,6 +118,49 @@ describe.if(process.platform === "darwin")("a listing that skips what a growth w
         await refresh();
         const after = await both();
         expect(after.cheap.files).toEqual(after.full.files);
+    });
+
+    it("reads the private size again when a clone is rewritten in place", async () => {
+        const original = join(tree, "big/disk.img");
+        oldFile(original, 2048 * KB);
+        copyFileSync(original, join(tree, "small/disk.clone"), constants.COPYFILE_FICLONE_FORCE);
+        await refresh();
+        const walk = (incremental: object) =>
+            buildIndex({ db: root.db, root: tree, minDirBytes: 0, minFreeBytes: 0, incremental });
+        const privateOfBig = () => {
+            const db = new Database(root.db, { readonly: true });
+
+            try {
+                return db
+                    .query<{ private_bytes: number }, []>("SELECT private_bytes FROM dirs WHERE name = 'big'")
+                    .get()?.private_bytes;
+            } finally {
+                db.close();
+            }
+        };
+        const shared = privateOfBig() ?? 0;
+
+        // Same file, same size: no folder's change time moves, and its bytes are now its own.
+        const handle = openSync(original, "r+");
+        writeSync(handle, Buffer.alloc(2048 * KB, 3), 0, 2048 * KB, 0);
+        fsyncSync(handle);
+        closeSync(handle);
+        await walk({});
+        const relisted = privateOfBig();
+        await walk({ full: true });
+
+        expect(relisted).toBe(privateOfBig() as number);
+        expect(relisted).toBeGreaterThan(shared + 1024 * KB);
+    });
+
+    it("refuses a state whose record has lost its parent", async () => {
+        const path = statePathFor(root.db);
+        const state = readFileSync(path);
+        // The header is 48 bytes, a record 56, and its parent sits 44 bytes in. The second record is a child.
+        state.writeInt32LE(-1, 48 + 56 + 44);
+        writeFileSync(path, state);
+
+        expect((await both()).cheap).toMatchObject({ dirsReused: 0, dirStates: ["damaged"] });
     });
 
     it("lists everything when the state cannot be trusted", async () => {

@@ -3094,9 +3094,11 @@ static int      g_idx_walking = 0;
 //   - it holds a file of IDX_STATE_MAX_FILE or more (a database, a disk image, a finished log that is opened again).
 // A small old file that starts to grow is missed until its directory changes or a walk without --state-in runs, which
 // is why the caller makes a full walk once a week. Private sizes cost more than the rest of a listing together, so a
-// directory that is only listed again for a growing file keeps its private sum and adds what its files grew: bytes
-// written in place are shared with nobody. A clone made or deleted elsewhere changes private sizes without touching
-// this directory; that too waits for the full walk.
+// directory that is only listed again for a growing file keeps its private sum and adds what its files grew, as long
+// as every byte of it was private: bytes written in place are shared with nobody. A directory that held shared bytes
+// reads its private sizes again, because a clone rewritten in place turns private without changing its size. A clone
+// made or deleted elsewhere changes private sizes without touching this directory; that waits for the full walk (a
+// relisted directory reads them when it already held shared bytes).
 //
 // The file is a header, fixed records in node order (a parent before its children) and the names. It is only valid for
 // the same root, volume, excludes, private and cloud setting (`key`), and it is read on the Mac that wrote it.
@@ -3410,7 +3412,9 @@ static const char *dirstate_build(DirState *ds) {
     memset(ds->first, 0xff, (size_t)n * sizeof(int32_t));
     for (uint32_t i = 0; i < n; i++) {
         ds->next[i] = -1;
-        if (rec[i].name >= ds->head->names || rec[i].parent >= (int32_t)i) return "damaged";
+        // Only the first record is the root. Another one without a parent would be a subtree that no walk reaches.
+        int parent_ok = i == 0 ? rec[i].parent == -1 : rec[i].parent >= 0 && rec[i].parent < (int32_t)i;
+        if (rec[i].name >= ds->head->names || !parent_ok) return "damaged";
         if (rec[i].parent >= 0) { ds->next[i] = ds->first[rec[i].parent]; ds->first[rec[i].parent] = (int32_t)i; }
         uint32_t s = (uint32_t)idx_mix(rec[i].fileid) & ds->mask;
         while (ds->slot[s]) s = (s + 1) & ds->mask;
@@ -3623,7 +3627,8 @@ static int idx_process_dir(IdxOut *t, const char *dirpath, int node) {
     }
     int32_t same = keep_state && g_ist.rec ? dirstate_rec(&g_ist, me->fileid, IDX_REC_SUMS) : -1;
     if (same >= 0 && g_ist.rec[same].ctime_ns != me->ctime_ns) same = -1;
-    int with_priv = g_idx_private && same < 0;
+    // A folder that held shared bytes reads them again: a clone rewritten in place turns private at the same size.
+    int with_priv = g_idx_private && (same < 0 || g_ist.rec[same].priv_blk < g_ist.rec[same].alloc_blk);
     uint64_t alloc_sum = 0, dlen_sum = 0, priv_sum = 0, files = 0, max_file = 0;
     uint64_t compressed_files = 0, compressed_logical = 0, compressed_alloc = 0;
     int64_t newest = 0;

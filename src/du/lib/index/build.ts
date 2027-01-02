@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { logger } from "@genesiscz/utils/logger";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
@@ -59,7 +59,12 @@ export interface BuildOptions {
      * comment in native/clonesize.c). After `maxFullAgeMs` (default a week) everything is listed once again.
      * `full` lists everything now and still writes the state.
      */
-    incremental?: { maxFullAgeMs?: number; full?: boolean };
+    incremental?: {
+        maxFullAgeMs?: number;
+        full?: boolean;
+        /** Fail with `no_state` instead of listing everything when there is no state file to start from. */
+        requireState?: boolean;
+    };
     /** Give up a folder whose listing makes no progress for this many seconds (default 10; 0 = never). */
     stallSeconds?: number;
     /** Extra environment for the C walker (tests only). */
@@ -143,18 +148,23 @@ export function assertDiskFree(dbPath: string, minFreeBytes: number): void {
 
 /** The extent cache writes `<file>.tmp.<pid>` and renames; a killed scan leaves the temp file behind. */
 export function sweepOrphanTempFiles(dir: string): number {
+    return sweepDeadRunFiles(dir, (name) => /\.tmp\.(\d+)$/.exec(name)?.[1]);
+}
+
+/** Removes the files whose name holds the pid of a du run that is gone. */
+function sweepDeadRunFiles(dir: string, pidOf: (name: string) => string | undefined): number {
     let names: string[];
     try {
         names = readdirSync(dir);
     } catch (err) {
-        log.debug({ err, dir }, "no du cache folder to sweep");
+        log.debug({ err, dir }, "no folder to sweep");
         return 0;
     }
 
     let removed = 0;
     for (const name of names) {
-        const m = /\.tmp\.(\d+)$/.exec(name);
-        if (!m || !duRunGone(Number(m[1]))) {
+        const pid = pidOf(name);
+        if (!pid || !duRunGone(Number(pid))) {
             continue;
         }
 
@@ -168,6 +178,14 @@ export function sweepOrphanTempFiles(dir: string): number {
     }
 
     return removed;
+}
+
+/** A killed build leaves its walk state beside the database: `<db>.dirs.<pid>.tmp`. */
+export function sweepOrphanStateFiles(dbPath: string): number {
+    const prefix = `${basename(statePathFor(dbPath))}.`;
+    return sweepDeadRunFiles(dirname(dbPath), (name) =>
+        name.startsWith(prefix) ? /^(\d+)\.tmp$/.exec(name.slice(prefix.length))?.[1] : undefined
+    );
 }
 
 /** Snapshots younger than this are all kept, so two builds on one day can still be compared. */
@@ -268,12 +286,17 @@ export async function buildIndex(opts: BuildOptions): Promise<BuildResult> {
                 }
 
                 const stateIn = usableState(db, opts, startedAt);
+                // Read under the lock: another writer may have removed the state since the caller looked.
+                if (!stateIn && opts.incremental?.requireState) {
+                    throw new IndexError("no_state", `${opts.db} has no walk state to start from.`);
+                }
+
                 const stateOut = opts.incremental ? `${statePathFor(opts.db)}.${process.pid}.tmp` : undefined;
                 const threads =
                     opts.threads ??
                     (stateIn ? Math.min(INCREMENTAL_THREADS, availableParallelism()) : defaultWalkThreads(withPrivate));
                 const swept = sweepDeadScans(db, startedAt);
-                const orphans = sweepOrphanTempFiles(toolDataDir("du", "cache"));
+                const orphans = sweepOrphanTempFiles(toolDataDir("du", "cache")) + sweepOrphanStateFiles(opts.db);
                 const options = {
                     minDirBytes,
                     bigFileFloor,

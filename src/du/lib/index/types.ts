@@ -13,6 +13,7 @@ export type IndexErrorCode =
     | "aborted"
     | "disk_low"
     | "not_built"
+    | "no_state"
     | "no_snapshot"
     | "usage"
     | "inconsistent"
@@ -28,6 +29,7 @@ export const EXIT_CODES: Record<IndexErrorCode, number> = {
     walk_failed: 1,
     disk_low: 1,
     not_built: 1,
+    no_state: 1,
     no_snapshot: 1,
     inconsistent: 1,
     failed: 1,

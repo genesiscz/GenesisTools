@@ -3,7 +3,7 @@ import { parseDuration } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { buildIndex } from "../index/build";
 import { freeBytesAt, openIndexDbForRead } from "../index/db";
-import { attributeToLeaves, diffIndex, LEAF_SHARE, rankBytes } from "../index/diff";
+import { attributeToLeaves, diffIndex, hasColumn, LEAF_SHARE, rankBytes } from "../index/diff";
 import { type BuildResult, type DiffRowOut, IndexError } from "../index/types";
 import type { GrowthRoot } from "./roots";
 
@@ -13,6 +13,8 @@ export interface RefreshOptions {
     threads?: number;
     /** List every folder, not only the changed ones. */
     full?: boolean;
+    /** Leave a root without a walk state out, instead of listing all of it. */
+    incrementalOnly?: boolean;
     /** How old the last full walk may be before this one is full too (default a week). */
     maxFullAgeMs?: number;
     signal?: AbortSignal;
@@ -25,15 +27,30 @@ export async function refreshRoots(roots: GrowthRoot[], options: RefreshOptions 
 
     for (const root of roots) {
         options.onRoot?.(root);
-        const result = await buildIndex({
-            db: root.db,
-            root: root.path,
-            threads: options.threads,
-            incremental: { full: options.full, maxFullAgeMs: options.maxFullAgeMs },
-            // Another reader or the app's own update holds the lock for seconds, a build for a minute.
-            lockWaitMs: 60_000,
-            signal: options.signal,
-        });
+        let result: BuildResult;
+        try {
+            result = await buildIndex({
+                db: root.db,
+                root: root.path,
+                threads: options.threads,
+                incremental: {
+                    full: options.full,
+                    maxFullAgeMs: options.maxFullAgeMs,
+                    requireState: options.incrementalOnly,
+                },
+                // Another reader or the app's own update holds the lock for seconds, a build for a minute.
+                lockWaitMs: 60_000,
+                signal: options.signal,
+            });
+        } catch (err) {
+            if (!(err instanceof IndexError) || err.code !== "no_state") {
+                throw err;
+            }
+
+            log.info({ root: root.path }, "growth: the walk state is gone, the root waits for a full walk");
+            continue;
+        }
+
         log.debug(
             { root: root.path, walkMs: result.walk_ms, dirs: result.dirs, ...result.incremental },
             "growth: root refreshed"
@@ -85,9 +102,12 @@ function rootFacts(db: string, snapshotId: number): { before: RootFacts; private
     const handle = openIndexDbForRead(db);
 
     try {
+        // `--no-refresh` can read an index that no writer has migrated yet; what it lacks is unknown, never zero.
+        const free = hasColumn(handle, "snapshots", "free_bytes") ? "s.free_bytes" : "NULL";
+        const priv = hasColumn(handle, "snapshot_dirs", "private_bytes") ? "sd.private_bytes" : "NULL";
         const before = handle
             .query<RootFacts, [number]>(
-                `SELECT s.free_bytes, sd.private_bytes FROM snapshots s
+                `SELECT ${free} AS free_bytes, ${priv} AS private_bytes FROM snapshots s
                  JOIN dirs d ON d.parent_id = 0
                  LEFT JOIN snapshot_dirs sd ON sd.snapshot_id = s.id AND sd.dir_id = d.id
                  WHERE s.id = ?`

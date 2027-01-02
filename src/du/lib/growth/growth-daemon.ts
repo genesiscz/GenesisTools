@@ -10,18 +10,13 @@ import { awayFromDesk, readDeskPresence } from "@genesiscz/utils/macos/desk-pres
 import { statePathFor } from "../index/build";
 import { getMeta, openIndexDbForRead } from "../index/db";
 import { refreshRoots } from "./growth";
-import { decideQuietRun, planRefresh } from "./quiet";
+import { combinedAges, decideQuietRun, planRefresh, type RootAges } from "./quiet";
 import { type GrowthRoot, growthRoots } from "./roots";
 
 const log = logger.child({ component: "du:growth:daemon" });
 const IDLE_MINUTES = 10;
 /** Two walkers keep the disk queue short; the walk takes about twice as long as in front of a user. */
 const BACKGROUND_THREADS = 2;
-
-interface RootAges {
-    snapshotAgeMs: number | null;
-    fullWalkAgeMs: number | null;
-}
 
 function rootAges(root: GrowthRoot, now: number): RootAges {
     if (!existsSync(root.db)) {
@@ -39,11 +34,6 @@ function rootAges(root: GrowthRoot, now: number): RootAges {
     }
 }
 
-/** The roots are refreshed together, so the one that is furthest behind decides. */
-function oldest(ages: Array<number | null>): number | null {
-    return ages.some((age) => age === null) ? null : Math.max(...ages.map((age) => age ?? 0));
-}
-
 async function main(): Promise<void> {
     const roots = await growthRoots();
     const now = Date.now();
@@ -51,8 +41,7 @@ async function main(): Promise<void> {
     const input = {
         away: awayFromDesk(await readDeskPresence(), IDLE_MINUTES, { unknown: "here" }),
         loadPerCore: loadavg()[1] / availableParallelism(),
-        snapshotAgeMs: oldest(ages.map((age) => age.snapshotAgeMs)),
-        fullWalkAgeMs: oldest(ages.map((age) => age.fullWalkAgeMs)),
+        ...combinedAges(ages),
     };
     const decision = decideQuietRun(input);
     log.info({ ...input, ...decision }, "growth: background snapshot decision");
@@ -85,6 +74,7 @@ async function main(): Promise<void> {
         ...(await refreshRoots(plan.incremental, {
             threads: BACKGROUND_THREADS,
             maxFullAgeMs: Number.POSITIVE_INFINITY,
+            incrementalOnly: true,
         })),
     ];
     const seconds = results.reduce((sum, result) => sum + result.elapsed_ms, 0) / 1000;

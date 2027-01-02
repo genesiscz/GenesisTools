@@ -1866,3 +1866,21 @@ each. Load average 32 to 54, so read the spread, not the median alone. System CP
 
 The two ranges overlap: no difference is measured. Files, folders, allocated, logical and private bytes and the count of
 reused folders (3061) are identical for both binaries.
+
+## 2027-01-02 13:27 — folder states: shared bytes are read again
+
+A folder that is listed again kept its private sum and added what its files grew. That was wrong for a folder with
+shared bytes: a clone rewritten in place turns private without changing its size. Such a folder now reads its private
+sizes again. A state whose child record has no parent is now refused as damaged.
+
+Scratch trees: 3060 folders, 36000 files of 8 KB, all written the same day, so 2999 folders are listed again. Old and
+new binary interleaved, 9 runs each with its state, one walker, load average 23 to 26. System CPU seconds, min /
+median / max:
+
+| tree | before | after |
+| --- | --- | --- |
+| every byte private | 0.12 / 0.13 / 0.15 | 0.12 / 0.13 / 0.14 |
+| every byte shared (the worst case) | 0.11 / 0.13 / 0.19 | 0.14 / 0.15 / 0.26 |
+
+A private tree pays nothing. The shared tree pays about 15% at the median, inside the spread. Files, folders,
+allocated, logical and private bytes are identical for both binaries in both trees.

@@ -19,12 +19,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Storage } from "@genesiscz/utils/storage";
+import { Command } from "commander";
 import { buildIndex, statePathFor } from "../index/build";
 import { openIndexDbForRead } from "../index/db";
 import { diffIndex } from "../index/diff";
-import { growthLines } from "./commands";
+import { growthLines, registerGrowthCommands } from "./commands";
 import { rankBytes, readGrowth, refreshRoots } from "./growth";
 import {
+    combinedAges,
     decideQuietRun,
     FULL_WALK_EVERY_MS,
     FULL_WALK_OVERDUE_MS,
@@ -87,7 +89,7 @@ function storedTree(db: string): Record<string, Omit<StoredRow, "id" | "parent_i
 }
 
 describe("decideQuietRun", () => {
-    const quiet = { away: true, loadPerCore: 0.3, snapshotAgeMs: 2 * HOUR, fullWalkAgeMs: 24 * HOUR };
+    const quiet = { away: true, loadPerCore: 0.3, snapshotAgeMs: 2 * HOUR, fullWalkAgeMs: 24 * HOUR, unwalked: false };
 
     it("takes the cheap snapshot in a quiet moment and the weekly full walk only when nobody is there", () => {
         expect(decideQuietRun(quiet)).toMatchObject({ run: true, full: false });
@@ -124,7 +126,7 @@ describe("decideQuietRun", () => {
     });
 
     it("never starts the first full walk in front of the user or on a busy Mac", () => {
-        const first = { ...quiet, snapshotAgeMs: null, fullWalkAgeMs: null };
+        const first = { ...quiet, snapshotAgeMs: null, fullWalkAgeMs: null, unwalked: true };
         expect(decideQuietRun(first)).toMatchObject({ run: true, full: true });
         expect(decideQuietRun({ ...first, away: false })).toMatchObject({ run: false });
         expect(decideQuietRun({ ...first, loadPerCore: 5 })).toMatchObject({ run: false });
@@ -143,13 +145,14 @@ describe("growth roots", () => {
         const storage = new Storage("du-growth-roots-test");
         const extra = realpathSync(mkdtempSync(join(tmpdir(), "growth-root-")));
         const before = await growthRoots(storage);
-        const added = await changeGrowthRoots({ add: [extra] }, storage);
+        // The test folder sits in the temp folder, which is a default root itself.
+        const covering = before.map((root) => root.path).filter((path) => extra.startsWith(`${path}/`));
+        const kept = before.map((root) => root.path).filter((path) => !covering.includes(path));
+        const added = await changeGrowthRoots({ add: [extra], remove: covering }, storage);
 
-        expect(added.map((root) => root.path)).toEqual([...before.map((root) => root.path), extra]);
+        expect(added.map((root) => root.path)).toEqual([...kept, extra]);
         expect(new Set(added.map((root) => root.db)).size).toBe(added.length);
-        expect((await changeGrowthRoots({ remove: [extra] }, storage)).map((root) => root.path)).toEqual(
-            before.map((root) => root.path)
-        );
+        expect((await changeGrowthRoots({ remove: [extra] }, storage)).map((root) => root.path)).toEqual(kept);
         rmSync(extra, { recursive: true });
     });
 });
@@ -320,7 +323,8 @@ describe.if(process.platform === "darwin")("an incremental index", () => {
         const storage = new Storage("du-growth-disconnected");
         const gone = join(work, "unplugged");
         mkdirSync(gone);
-        await changeGrowthRoots({ reset: true }, storage);
+        // Not the defaults: one of them is the temp folder, which holds this test.
+        await storage.setConfigValue("growthRoots", []);
         await changeGrowthRoots({ add: [gone] }, storage);
         rmSync(gone, { recursive: true });
         await changeGrowthRoots({ add: [tree] }, storage);
@@ -429,6 +433,70 @@ describe.if(process.platform === "darwin")("an incremental index", () => {
         expect(
             readGrowth(roots, { ...options, volumeOf: (path) => (path === roots[0].path ? 1 : 2) }).free_before
         ).toBeGreaterThan(1);
+    });
+
+    it("never lists a whole root whose walk state went away before its incremental run", async () => {
+        fresh("no-state");
+        const roots = [{ path: join(tree, "a"), db: join(work, "n.db") }];
+        await refreshRoots(roots);
+        rmSync(statePathFor(roots[0].db));
+
+        expect(await refreshRoots(roots, { incrementalOnly: true })).toEqual([]);
+        expect(await refreshRoots(roots)).toHaveLength(1);
+        expect(await refreshRoots(roots, { incrementalOnly: true })).toHaveLength(1);
+    });
+
+    it("reads an index from before the snapshot columns, and calls its real bytes unknown", async () => {
+        fresh("old-columns");
+        const roots = [{ path: join(tree, "a"), db: join(work, "o.db") }];
+        await refreshRoots(roots);
+        await refreshRoots(roots);
+        const old = new Database(roots[0].db);
+        old.run("ALTER TABLE snapshots DROP COLUMN free_bytes");
+        old.run("ALTER TABLE snapshot_dirs DROP COLUMN private_bytes");
+        old.close();
+
+        const report = readGrowth(roots, { since: "1h", limit: 5, minDelta: 0 });
+        expect(report).toMatchObject({ free_before: null, real_delta: null, real_unknown_roots: [roots[0].path] });
+    });
+
+    it("keeps taking snapshots of the other roots when a new one was never walked", () => {
+        const ages = combinedAges([
+            { snapshotAgeMs: PRESENT_INTERVAL_MS, fullWalkAgeMs: HOUR },
+            { snapshotAgeMs: null, fullWalkAgeMs: null },
+        ]);
+        expect(ages).toEqual({ snapshotAgeMs: PRESENT_INTERVAL_MS, fullWalkAgeMs: HOUR, unwalked: true });
+        const input = { loadPerCore: 0.3, ...ages };
+
+        expect(decideQuietRun({ ...input, away: false })).toMatchObject({ run: true, full: false });
+        expect(decideQuietRun({ ...input, away: true })).toMatchObject({ run: true, full: true });
+        expect(combinedAges([{ snapshotAgeMs: null, fullWalkAgeMs: null }])).toMatchObject({ fullWalkAgeMs: null });
+    });
+
+    it("watches folders only, and none inside another", async () => {
+        fresh("overlap");
+        const storage = new Storage("du-growth-overlap");
+        const file = join(work, "a-file");
+        writeFileSync(file, "x");
+        await storage.setConfigValue("growthRoots", []);
+        await changeGrowthRoots({ add: [join(tree, "a")] }, storage);
+        const saved = await storage.getConfigValue<string[]>("growthRoots");
+
+        await expect(changeGrowthRoots({ add: [file] }, storage)).rejects.toThrow("is not a folder");
+        await expect(changeGrowthRoots({ add: [tree] }, storage)).rejects.toThrow("overlap");
+        expect(await storage.getConfigValue<string[]>("growthRoots")).toEqual(saved ?? []);
+        // Replacing one with the other in one command is fine.
+        const swapped = await changeGrowthRoots({ add: [tree], remove: [join(tree, "a")] }, storage);
+        expect(swapped.map((root) => root.path)).toContain(tree);
+    });
+
+    it("refuses --format without a value instead of guessing one", async () => {
+        const program = new Command();
+        registerGrowthCommands(program);
+        const before = process.exitCode;
+        await program.parseAsync(["growth", "--no-refresh", "--format"], { from: "user" });
+        expect(process.exitCode).toBe(1);
+        process.exitCode = before ?? 0;
     });
 
     it("lists a root without walk state only in a run that may do full walks", () => {

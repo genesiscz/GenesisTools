@@ -5,10 +5,34 @@ export interface QuietInput {
     away: boolean;
     /** The 5-minute load average divided by the number of cores. */
     loadPerCore: number;
-    /** Null when there is no snapshot yet. */
+    /** The oldest of the roots that have one; null when no root has a snapshot yet. */
     snapshotAgeMs: number | null;
-    /** Null when no walk listed everything yet. */
+    /** The oldest of the roots that have one; null when no walk listed everything yet. */
     fullWalkAgeMs: number | null;
+    /** Some root was never listed whole, for example one that was just added. */
+    unwalked: boolean;
+}
+
+export interface RootAges {
+    snapshotAgeMs: number | null;
+    fullWalkAgeMs: number | null;
+}
+
+/**
+ * The roots are refreshed together, so the one that is furthest behind decides. A root without any walk does not count
+ * into the ages: it only waits for its own first walk, and must not hold back the snapshots of the others.
+ */
+export function combinedAges(ages: readonly RootAges[]): RootAges & { unwalked: boolean } {
+    const oldest = (values: Array<number | null>) => {
+        const known = values.filter((age) => age !== null);
+        return known.length > 0 ? Math.max(...known) : null;
+    };
+
+    return {
+        snapshotAgeMs: oldest(ages.map((age) => age.snapshotAgeMs)),
+        fullWalkAgeMs: oldest(ages.map((age) => age.fullWalkAgeMs)),
+        unwalked: ages.some((age) => age.fullWalkAgeMs === null),
+    };
 }
 
 export type QuietDecision = { run: true; full: boolean; reason: string } | { run: false; reason: string };
@@ -61,7 +85,7 @@ export function planRefresh<T>(
 }
 
 export function decideQuietRun(input: QuietInput): QuietDecision {
-    const { away, loadPerCore, snapshotAgeMs, fullWalkAgeMs } = input;
+    const { away, loadPerCore, snapshotAgeMs, fullWalkAgeMs, unwalked } = input;
     const overdue = snapshotAgeMs === null || snapshotAgeMs >= OVERDUE_MS;
     const busy = loadPerCore > (away ? MAX_LOAD_PER_CORE_AWAY : MAX_LOAD_PER_CORE);
 
@@ -70,10 +94,12 @@ export function decideQuietRun(input: QuietInput): QuietDecision {
     }
 
     // The first walk lists everything, minutes of disk work, so it waits for an empty chair too.
+    if (unwalked && away && !busy) {
+        return { run: true, full: true, reason: "the first full walk" };
+    }
+
     if (fullWalkAgeMs === null) {
-        return away && !busy
-            ? { run: true, full: true, reason: "the first full walk" }
-            : { run: false, reason: "the first full walk waits until nobody uses the Mac" };
+        return { run: false, reason: "the first full walk waits until nobody uses the Mac" };
     }
 
     if (away && !busy && fullWalkAgeMs >= FULL_WALK_EVERY_MS) {

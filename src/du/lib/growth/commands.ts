@@ -1,5 +1,6 @@
 // `tools du growth`: what grew since a snapshot, up to now. Thin adapters over growth.ts, roots.ts and schedule.ts.
 
+import { pickEnumFlag } from "@genesiscz/utils/cli/enum-flag";
 import { withInterrupt } from "@genesiscz/utils/cli/interrupt";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
 import { formatDateTime } from "@genesiscz/utils/date";
@@ -7,7 +8,7 @@ import { formatDuration } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { out } from "@genesiscz/utils/logger";
 import { formatTable } from "@genesiscz/utils/table";
-import { type Command, Option } from "commander";
+import type { Command } from "commander";
 import pc from "picocolors";
 import { humanBytesDecimal } from "../format";
 import { IndexError } from "../index/types";
@@ -102,11 +103,23 @@ interface GrowthCliOptions {
     limit: number;
     minDelta: number;
     threads?: number;
-    format?: string;
+    format?: string | boolean;
 }
 
 async function runGrowth(options: GrowthCliOptions): Promise<void> {
-    const json = options.format === "json" || (options.format === undefined && !process.stdout.isTTY);
+    const format = await pickEnumFlag({
+        tool: toolCommand("du"),
+        subcommand: ["growth"],
+        flag: "--format",
+        given: options.format,
+        values: ["human", "json"],
+    });
+
+    if (format === null) {
+        return;
+    }
+
+    const json = format === "json" || (format === undefined && !process.stdout.isTTY);
     const roots = await growthRoots();
 
     try {
@@ -156,8 +169,12 @@ export function registerGrowthCommands(program: Command): void {
         .option("--full", "List every folder again, not only the changed ones")
         .option("--limit <n>", "At most this many folders", intOpt("--limit", { min: 1 }), 25)
         .option("--min-delta <mb>", "Hide folders that changed by less, in MB", intOpt("--min-delta", { min: 0 }), 50)
-        .option("--threads <n>", "Walker threads (default 8)", intOpt("--threads", { min: 1, max: 64 }))
-        .addOption(new Option("--format <fmt>", "human on a terminal, json otherwise").choices(["human", "json"]))
+        .option(
+            "--threads <n>",
+            "Walker threads (default: 2 to list everything, up to 8 to check only what changed)",
+            intOpt("--threads", { min: 1, max: 64 })
+        )
+        .option("--format [fmt]", "human or json (default: human on a terminal, json otherwise)")
         .action(runGrowth);
 
     growth
@@ -167,8 +184,17 @@ export function registerGrowthCommands(program: Command): void {
         .option("--remove <path...>", "Stop watching these folders")
         .option("--reset", "Back to the default: home, the temp folders, /Library/Developer")
         .action(async (options: { add?: string[]; remove?: string[]; reset?: boolean }) => {
-            for (const root of await changeGrowthRoots(options)) {
-                out.println(`${root.path}  ${pc.dim(root.db)}`);
+            try {
+                for (const root of await changeGrowthRoots(options)) {
+                    out.println(`${root.path}  ${pc.dim(root.db)}`);
+                }
+            } catch (err) {
+                if (!(err instanceof IndexError)) {
+                    throw err;
+                }
+
+                out.error(err.message);
+                process.exitCode = err.exitCode;
             }
         });
 

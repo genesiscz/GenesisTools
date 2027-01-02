@@ -113,11 +113,11 @@ function pickSnapshot(all: SnapshotRow[], spec: string | undefined, now: number,
 }
 
 /** An index this build has not written yet has snapshots without the column; its private side is then unknown. */
-function snapshotsHavePrivate(db: Database): boolean {
+export function hasColumn(db: Database, table: string, name: string): boolean {
     return db
-        .query<{ name: string }, []>("SELECT name FROM pragma_table_info('snapshot_dirs')")
-        .all()
-        .some((column) => column.name === "private_bytes");
+        .query<{ name: string }, [string]>("SELECT name FROM pragma_table_info(?)")
+        .all(table)
+        .some((column) => column.name === name);
 }
 
 function sideMap(rows: SideRow[]): Map<number, SideRow> {
@@ -146,7 +146,7 @@ export function diffIndex(opts: DiffOptions): DiffResult {
             live ? Number(getMeta(db, "min_dir_bytes") ?? INDEX_DEFAULTS.minDirBytes) : 0
         );
 
-        const storedPrivate = snapshotsHavePrivate(db) ? "private_bytes" : "NULL";
+        const storedPrivate = hasColumn(db, "snapshot_dirs", "private_bytes") ? "private_bytes" : "NULL";
         const privateDelta = (before: number | null, after: number | null): Pick<DiffRowOut, "private_delta"> =>
             opts.withPrivate ? { private_delta: before === null || after === null ? null : after - before } : {};
         const fromRows = sideMap(
