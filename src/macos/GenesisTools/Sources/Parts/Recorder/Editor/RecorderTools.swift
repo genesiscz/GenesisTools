@@ -57,8 +57,9 @@ extension EditorModel {
             // Where this clip plays, not what it shows: a replay shows the same footage at another time.
             guard let piece = TimelineMap.placed(project).first(where: { $0.clip.id == id }), !(piece.outStartUs..<piece.outEndUs).contains(clock.outUs) else { return }
             seek(piece.outStartUs)
-        } else if let span = selectedSpan?.1 ?? layerSpan, !(span.start..<span.end).contains(now), let at = TimelineMap.outputTime(ofSource: span.start, in: project) {
-            seek(at)
+        } else if let span = selectedSpan?.1 ?? layerSpan, let whole = wholeAt(next, span),
+                  !(span.start..<span.end).contains(now) || clock.outUs < whole - 10_000 {
+            seek(whole)
         }
     }
 

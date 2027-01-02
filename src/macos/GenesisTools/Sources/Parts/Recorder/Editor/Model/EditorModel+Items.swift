@@ -11,6 +11,28 @@ extension EditorModel {
         if let outUs = Self.look(into: span, from: clock.outUs, comesInUs: comesInUs, in: project) { seek(outUs) }
     }
 
+    /// The first time in the movie as it plays at which an element stands there whole: a mark at its first picture is only a
+    /// dot, and a text is not there yet. Nil: nothing of it plays.
+    func wholeAt(_ selection: EditorSelection, _ span: (start: Int64, end: Int64)) -> Int64? {
+        guard let shown = TimelineMap.shown(fromUs: span.start, toUs: span.end, in: project) else { return nil }
+        let comesInUs: Int64 = switch selection {
+        case let .zoom(id): project.zooms.first { $0.id == id }.map { Int64($0.easeInMs) * 1000 } ?? 0
+        case let .shape(id):
+            switch project.shapes?.first(where: { $0.id == id })?.appear ?? .draw {
+            case .draw: ZoomState.shapeDrawUs(lengthUs: shown.playedUs)
+            case .fade: ZoomState.textFadeUs(lengthUs: shown.playedUs)
+            case .none: 0
+            }
+        case let .text(id):
+            project.texts?.first { $0.id == id }.map { note in
+                note.look.flatMap { project.looks?[$0] }.map { TextCardMotion.comesInUs($0, text: note.text) }
+                    ?? ZoomState.textFadeInUs(note, playedUs: shown.playedUs)
+            } ?? 0
+        default: 0
+        }
+        return min((shown.startOut + shown.endOut) / 2, shown.startOut + comesInUs)
+    }
+
     /// Where the playhead sees the item whole; nil: it does already. At the end of the movie the item ends with it, and the last
     /// picture shows nothing of it. At the first picture there is no time before it in which a text could fade in.
     nonisolated static func look(into span: (startUs: Int64, endUs: Int64), from outUs: Int64, comesInUs: Int64, in project: EditProject) -> Int64? {

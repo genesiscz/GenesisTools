@@ -70,7 +70,7 @@ extension EditorModel {
     }
 
     /// ⌥↓ and ⌥↑: select the next or previous zoom, hidden part, text or shape in time order, open its tool
-    /// and move the playhead to its start, so the keyboard alone can walk every edit.
+    /// and move the playhead to where it is first seen whole, so the keyboard alone can walk every edit.
     func selectAdjacentItem(forward: Bool) {
         if case let .join(id) = selection {
             let joins = seenJoins, at = joins.first { $0.id == id }?.atUs ?? 0
@@ -94,7 +94,7 @@ extension EditorModel {
         selection = item.selection
         if let owner = tool(of: item.selection) { tool = owner }
         player.pause()
-        seek(item.startUs)
+        seek(selectedSpan.flatMap { wholeAt(item.selection, $0.1) } ?? item.startUs)
     }
 
     /// Moves a whole shape, or only its start (`point: 1`) or end (`point: 2`), held inside the picture.
