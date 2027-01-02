@@ -1316,6 +1316,8 @@ public actor ChatEngine {
             turn.numbers(of: output.behind)
             board.end(step, found: turn.numbers(of: output.items), result: output.text)
             var result = ToolResult(call: call, output: output, of: plugin.id)
+            // A sum that the plug-in counted itself needs no source. A thing of somebody else in the sums is asked for.
+            result.sources.formUnion(output.totals.map(\.ref).filter { !plugin.kinds.contains($0.kind) })
             // What the model has already was asked for and counted when it got it.
             result.sources.subtract(known)
             return result

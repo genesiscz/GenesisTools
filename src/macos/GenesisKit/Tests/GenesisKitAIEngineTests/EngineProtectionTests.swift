@@ -539,6 +539,41 @@ final class EngineProtectionTests: XCTestCase {
         XCTAssertEqual(runs.value, 1)
         XCTAssertEqual(script.results.last?.text.contains("Priya"), true, "control: this Mac is told")
     }
+    /// The sums of a tool can hold a thing of another plug-in. Its owner is asked, as for a thing behind the text.
+    func testAThingOfAnotherPluginInTheSumsOfAToolDoesNotReachAService() async throws {
+        let line = grove.add("Priya on Friday.")
+        for (leaving, arrives) in [(LeavingRule.staysHere, false), (mayLeave, true)] {
+            await chats.delete(chat)
+            var closed = plugin(leaving, "notes")
+            closed.sources = [grove]
+            var orchard = plugin(mayLeave)
+            orchard.tools = [PartTool {
+                var output = ToolOutput(text: "Two guests. Priya on Friday.", items: [])
+                output.totals = [line]
+                return output
+            }]
+            script.recipient = server
+            script.plan([.call("orchard", [:]), .say("Done.")])
+            let before = script.results.count
+            _ = try await ask("Who comes?", engine(orchard, closed))
+            XCTAssertEqual(script.results.dropFirst(before).contains { $0.text.contains("Priya") }, arrives)
+        }
+    }
+    func testASumThatAToolCountedItselfNeedsNoSource() async throws {
+        let sum = SourceItem(ref: SourceRef(tree, UUID()), time: Date(), text: "4200 EUR")
+        var orchard = plugin(mayLeave)
+        orchard.sources = [PartSource(kind: tree.rawValue) { nil }]
+        orchard.tools = [PartTool {
+            var output = ToolOutput(text: "The lamps cost 4200 EUR.", items: [])
+            output.totals = [sum]
+            return output
+        }]
+        script.recipient = server
+        script.plan([.call("orchard", [:]), .say("They cost 4200 EUR.")])
+        let reply = try await ask("What do the lamps cost?", engine(orchard))
+        XCTAssertEqual(reply.state, .complete)
+        XCTAssertEqual(script.results.last?.text.contains("4200 EUR"), true)
+    }
     /// The words of an error go the way of every text of the plug-in: its owner is asked when they leave.
     func testTheOwnerIsAskedForTheErrorWordsOfItsTool() async throws {
         var orchard = plugin(mayLeave)
