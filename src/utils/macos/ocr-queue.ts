@@ -1,7 +1,7 @@
-import { loadavg } from "node:os";
 import { logger } from "@genesiscz/utils/logger";
 import { LockTimeoutError, withQueuedFileLock } from "@genesiscz/utils/storage/file-lock";
 import { toolDataDir } from "@genesiscz/utils/storage/root";
+import { readLoad } from "@genesiscz/utils/system/load";
 import type { OcrOptions } from "./ocr";
 import { type FrameBoxes, recognizeTextBoxes } from "./ocr-boxes";
 
@@ -51,13 +51,13 @@ export async function recognizeTextBoxesQueued(
             }
 
             log.warn(
-                { what, load: loadavg()[0], timeoutMs: OCR_FIRST_TIMEOUT_MS },
+                { what, load: readLoad().one, timeoutMs: OCR_FIRST_TIMEOUT_MS },
                 "a Vision read timed out; it is tried once more with a longer deadline"
             );
             return await attempt(OCR_RETRY_TIMEOUT_MS);
         }
     } catch (error) {
-        const load = loadavg()[0].toFixed(1);
+        const load = readLoad().one.toFixed(1);
 
         if (timedOut(error)) {
             throw new Error(

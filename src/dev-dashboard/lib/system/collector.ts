@@ -11,7 +11,7 @@ import {
     sampleCpuBusyPercent,
     type VmPageCounts,
 } from "@genesiscz/utils/macos/host-stats";
-import { readBatterySignal } from "@genesiscz/utils/macos/power";
+import { type BatterySignal, readBatterySignal, type SignalRead } from "@genesiscz/utils/macos/power";
 import { listProcessesWithUsage, readListedName } from "@genesiscz/utils/process/processes";
 import { friendlyProcessName } from "./processes";
 import type { PulseSnapshot, TopProcess } from "./types";
@@ -237,10 +237,15 @@ export async function collectHostMetrics(sources: HostSources = HOST_SOURCES): P
     return { cpu, mem, swap };
 }
 
-async function collectBattery(): Promise<{ pct: number | null; state: string | null }> {
-    const read = await readBatterySignal();
+/** Percent and state as the page shows them ("not charging"); nulls for a Mac without a battery and for a failed read. */
+export function batteryPulse(read: SignalRead<BatterySignal>): { pct: number | null; state: string | null } {
     const battery = read.ok ? read.value.battery : null;
     return { pct: battery?.percent ?? null, state: battery?.state.replace("-", " ") ?? null };
+}
+
+/** Only a Mac has the two readers: elsewhere each pulse, every few seconds, would log a warning. */
+async function collectBattery(): Promise<{ pct: number | null; state: string | null }> {
+    return process.platform === "darwin" ? batteryPulse(await readBatterySignal()) : { pct: null, state: null };
 }
 
 /** The root volume, from `statfs` (the same numbers `df -k /` prints); `df` only when `statfs` fails. */

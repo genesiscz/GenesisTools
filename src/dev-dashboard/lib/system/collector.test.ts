@@ -1,9 +1,11 @@
 import { describe, expect, mock, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { logger } from "@genesiscz/utils/logger";
+import { batterySignalFromPmset } from "@genesiscz/utils/macos/power";
 import * as captureModule from "@genesiscz/utils/process/capture";
 import * as os from "@genesiscz/utils/process/os";
 import {
+    batteryPulse,
     collectHostMetrics,
     type HostSources,
     parseCpuIdlePct,
@@ -60,6 +62,26 @@ describe("parseVmStat", () => {
     test("sums active + wired + compressed times page size", () => {
         const expected = (2287697 + 781045 + 2818240) * 16384;
         expect(parseVmStat(VMSTAT_OUT, 16384)).toEqual({ usedBytes: expected });
+    });
+});
+
+describe("batteryPulse", () => {
+    const read = (source: "ac" | "battery", charge: string | null) =>
+        batteryPulse({
+            ok: true,
+            value: batterySignalFromPmset(
+                `Now drawing from '${source === "ac" ? "AC" : "Battery"} Power'\n${charge ? ` -InternalBattery-0 (id=1)\t${charge} present: true` : ""}`
+            )!,
+        });
+
+    test("percent and state as the page shows them", () => {
+        expect(read("battery", "93%; discharging; 1:42 remaining")).toEqual({ pct: 93, state: "discharging" });
+        expect(read("ac", "80%; AC attached; not charging")).toEqual({ pct: 80, state: "not charging" });
+    });
+
+    test("nulls for a Mac without a battery and for a read that failed", () => {
+        expect(read("ac", null)).toEqual({ pct: null, state: null });
+        expect(batteryPulse({ ok: false, reason: "no ioreg" })).toEqual({ pct: null, state: null });
     });
 });
 

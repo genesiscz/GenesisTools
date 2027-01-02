@@ -10,7 +10,7 @@ export interface MachineLoad {
     perCore: number;
 }
 
-/** The only reader of the load average. Windows has none and says 0. */
+/** The reader for all code that decides by the load. A benchmark that only notes it may ask `os` itself. Windows says 0. */
 export function readLoad(): MachineLoad {
     const [one = 0, five = 0, fifteen = 0] = loadavg();
     const cores = Math.max(1, cpus().length);
