@@ -386,6 +386,7 @@ export async function integrationUse(
             );
         }
 
+        changed.settings = integration.stamp(changed.settings, formatLocalDate(now));
         const wrong = integration.settingsProblem(changed.settings);
 
         if (wrong !== null) {

@@ -113,6 +113,7 @@ const judge: JudgeLines = async (lines) => {
             due: null,
             urgent: false,
             reply: false,
+            waits: false,
         })),
     };
 };
@@ -179,6 +180,7 @@ function engine() {
             due: null,
             urgent: false,
             reply: false,
+            waits: false,
         }));
         return { ok: true, reply: { lines: verdicts } };
     };
@@ -275,6 +277,7 @@ describe("a named chat", () => {
                     due: null,
                     urgent: false,
                     reply: false,
+                    waits: false,
                 })),
             });
         const titlesOf = async (...titles: string[]) =>

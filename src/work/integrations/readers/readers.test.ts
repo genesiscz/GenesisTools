@@ -33,7 +33,7 @@ const ask: JudgeAsk = {
     signal: AbortSignal.timeout(5000),
     another: () => true,
 };
-const reply = { lines: [{ ref: "m0", mine: true, title: "x", due: null, urgent: false, reply: false }] };
+const reply = { lines: [{ ref: "m0", mine: true, title: "x", due: null, urgent: false, reply: false, waits: false }] };
 const broken = async () => {
     throw new Error("overloaded");
 };
@@ -353,7 +353,9 @@ describe("Jev", () => {
         const got = await reader({ "m0 mine": 0.9, "m0 urgent": 0.2 }).ask(jev, ask);
         expect(got).toEqual({
             ok: true,
-            reply: { lines: [{ ref: "m0", mine: true, urgent: false, title: null, due: null, reply: false }] },
+            reply: {
+                lines: [{ ref: "m0", mine: true, urgent: false, title: null, due: null, reply: false, waits: false }],
+            },
         });
         const unsure = await reader({ "m0 mine": 0.6, "m1 mine": 0.1 }).ask(jev, ask);
         expect(unsure.ok && unsure.reply.lines.map(({ mine }) => mine)).toEqual([false, false]);

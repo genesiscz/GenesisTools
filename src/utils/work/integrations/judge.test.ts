@@ -94,6 +94,7 @@ const model: JudgeCall = async (ask) => {
                 due: text.includes("friday") ? "2027-01-01" : null,
                 urgent: text.includes("now"),
                 reply: false,
+                waits: false,
             })),
         },
     };
@@ -219,7 +220,9 @@ describe("the model", () => {
         say("do one", "do two");
         const first: JudgeCall = async () => ({
             ok: true,
-            reply: { lines: [{ ref: "m1", mine: true, title: "two", due: null, urgent: false, reply: false }] },
+            reply: {
+                lines: [{ ref: "m1", mine: true, title: "two", due: null, urgent: false, reply: false, waits: false }],
+            },
         });
         expect(await run(first)).toMatchObject({ made: 1, counts: { "not-judged": 1 } });
         expect(titles()).toEqual(["two"]);
@@ -550,7 +553,9 @@ describe("what a verdict adds", () => {
         lines.push({ n: 1, text: "do it now", title: "Pay the bill" });
         const untitled: JudgeCall = async () => ({
             ok: true,
-            reply: { lines: [{ ref: "m0", mine: true, title: null, due: null, urgent: true, reply: false }] },
+            reply: {
+                lines: [{ ref: "m0", mine: true, title: null, due: null, urgent: true, reply: false, waits: false }],
+            },
         });
         await run(untitled);
         expect(titles()).toEqual(["Pay the bill"]);
@@ -604,7 +609,7 @@ test("the question and the answer: one JSON row for each line, and only a real d
         { ref: "m1", place: "Bob", at: "2026-12-30 Wed", text: "b" },
     ]);
 
-    const calm = { urgent: false, reply: false };
+    const calm = { urgent: false, reply: false, waits: false };
     const reply = {
         lines: [
             { ref: "m0", mine: true, title: "call", due: "next friday", ...calm },

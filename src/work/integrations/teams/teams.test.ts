@@ -103,6 +103,7 @@ const judge: JudgeLines = async (lines) => {
             due: null,
             urgent: false,
             reply: false,
+            waits: false,
         })),
     };
 };

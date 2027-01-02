@@ -59,6 +59,8 @@ export function jevReader(evaluator: () => Promise<Evaluator> = liveEvaluator): 
                                 due: null,
                                 // It is not asked, so an answer only tells and ends nothing.
                                 reply: false,
+                                // Jev is not asked who has to do it, so nothing waits by its word.
+                                waits: false,
                             })),
                     },
                 };

@@ -597,7 +597,7 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
     messages of a chat, and the next run goes on with the rest. A message that the history marks as
     deleted is not read; a deletion that happened after the download is not known to it.
 - **Mail** (`mail`) finds the few mails that need you: a person who asks, a bill to pay, a paper to sign, a thing of yours that
-  will stop. The scopes are the addresses of your accounts, and a mail of any other account is not opened. Rules go first,
+  will stop. With `sent`, also what you promised and whose answer you wait for. The scopes are the addresses of your accounts, and a mail of any other account is not opened. Rules go first,
   over the index of Mail.app on this Mac, and each one is counted: junk, what Mail holds for promotions, senders that you
   left out, what you answered already, a notice that comes again (once a week), the same subject from a machine or a list
   while the item of the first one is open or fresh (21 days, in all your accounts), and a sender of whose finds you dropped
@@ -608,6 +608,17 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   - Settings: `{"never":["shop.example"]}` is the whole list of the senders that no reader sees, addresses or domains; it
     begins with the notices of GitHub and Azure DevOps. `{"startMail":true}` starts Mail behind the other windows when it is
     closed, because a closed Mail gets no new mail. `{"me":["alias@example.com"]}` names an address that no account has.
+  - `{"sent":true}` is off until you set it: "Also read the mails that you send, to find what you promised and whose answer
+    you wait for. Your reader sees a part of each." It reads only mails that you wrote yourself, in the sent mailbox of a
+    named account, from the day when you turned it on (`sentSince`), never older ones. Rules go first and each one is
+    counted: a mail to yourself only, an automatic reply or an answer to an invitation, a forward with no words of yours, a
+    mail to a list or to more than 10 people, and a thread in which somebody wrote after you. The reader then says one of
+    two things. You promised something: an item for you, with its day when the mail names one. Or you asked for something
+    and wait: an item that waits for that person, so the page "Waiting" shows it. One thread has one open wait. It ends by
+    itself when a person that the mail was for writes in the thread (automatic replies do not count), at the next run of
+    `work-triggers`, with the same Undo as the others. A promise does not end by itself. No text of a mail stands in an
+    item. It works only while a model reads: with no model the sent mails are only counted. Jev cannot tell a wait from a
+    promise, because it only says yes or no.
   - With no model, one fixed rule is left: a mail of a person that you wrote to before, sent to you, with no answer for a day
     (`{"days":3}` waits longer) makes "Reply: <subject>", and no text is opened. `{"subjects":false}` leaves the subject out.
   - The subject and the sender stand in the item, so an agent that reads your list reads them. It needs Full Disk Access

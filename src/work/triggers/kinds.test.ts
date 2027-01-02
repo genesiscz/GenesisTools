@@ -366,6 +366,8 @@ describe("the trigger kinds", () => {
                     sentFrom: async () => ["hello@example.com"],
                     waiting: () => ({ mails: [], end: null, more: false }),
                     incoming: () => ({ mails: [], skipped: {}, end: null, more: false }),
+                    sent: () => expect.unreachable(),
+                    reply: () => expect.unreachable(),
                     texts: async () => new Map(),
                     answer: (own, id) => {
                         asked.push([own, id]);

@@ -5,6 +5,7 @@
 import type { EmlxBodyExtractor } from "@app/macos/lib/mail/emlx";
 import type { MailDatabase } from "@genesiscz/utils/macos/MailDatabase";
 import type { IncomingAsk, IncomingPage } from "@genesiscz/utils/macos/mail/incoming";
+import type { MailReply, SentAsk, SentPage } from "@genesiscz/utils/macos/mail/sent";
 import type { MailAnswer, WaitingAsk, WaitingPage } from "@genesiscz/utils/macos/mail/waiting";
 import { refuseHostEffectInTest } from "@genesiscz/utils/test-process";
 import { readOnce } from "../read";
@@ -16,9 +17,11 @@ export interface MailReader {
     sentFrom(): Promise<readonly string[]>;
     waiting(ask: WaitingAsk): WaitingPage;
     incoming(ask: IncomingAsk): IncomingPage;
+    sent(ask: SentAsk): SentPage;
     /** The text of each mail that is on this Mac, by its row. */
     texts(rowids: readonly number[]): Promise<ReadonlyMap<number, string>>;
     answer(own: readonly string[], messageId: string): MailAnswer;
+    reply(own: readonly string[], messageId: string): MailReply;
     close(): void;
 }
 
@@ -103,8 +106,10 @@ export async function openMail(): Promise<MailReader> {
         sentFrom: () => sentFromOnce("sent", async () => db.sentFrom()),
         waiting: (ask) => db.waitingMails(ask),
         incoming: (ask) => db.incomingMails(ask),
+        sent: (ask) => db.sentMails(ask),
         texts: textsOnThisMac,
         answer: (own, messageId) => db.answerTo(own, messageId),
+        reply: (own, messageId) => db.replyTo(own, messageId),
         close: () => db.close(),
     };
 }

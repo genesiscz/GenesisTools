@@ -62,6 +62,7 @@ export function defineIntegration<
         },
         evidence: spec.evidence ?? {},
         connector: spec.connector ?? null,
+        stamp: (settings, today) => spec.stamp?.(settings, today) ?? { ...settings },
         actions: Object.fromEntries(
             Object.entries(spec.actions ?? {}).map(([id, action]) => [
                 id,
@@ -302,11 +303,26 @@ type Filed<W extends string> = Sure<W> & { urgent?: boolean };
 /** An answer ends an item only when an answer is all that it needs; to "I will pay it" the bill is still open. */
 function byVerdict<W extends string>(
     maybe: Maybe<W>,
-    { title: given, due, urgent, reply }: JudgeVerdict,
+    { title: given, due, urgent, reply, waits }: JudgeVerdict,
     unquoted: readonly string[]
 ): Filed<W> {
-    const { id, formerly, said, watch } = maybe;
+    const { id, formerly, said, watch, waiting } = maybe;
     const title = given !== null && unquoted.some((words) => repeatsWords(given, words)) ? null : given;
+
+    if (waits && waiting !== undefined) {
+        return {
+            kind: "item",
+            id: waiting.id,
+            said,
+            type: "task",
+            title: title ?? maybe.title ?? maybe.text,
+            urgent,
+            waitsFor: waiting.who,
+            ...(due !== null ? { due } : {}),
+            ...(waiting.watch !== undefined ? { watch: waiting.watch } : {}),
+        };
+    }
+
     return {
         kind: "item",
         id,

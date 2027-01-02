@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { LastRead, ReaderOption } from "@genesiscz/utils/work/integrations/shapes";
+import type { IntegrationRow, LastRead, ReaderOption } from "@genesiscz/utils/work/integrations/shapes";
 import {
     guessProject,
     lookWords,
@@ -10,6 +10,8 @@ import {
     readerKey,
     readerWords,
     routineWords,
+    switchChange,
+    switchesOf,
     withScope,
 } from "./outside-model";
 
@@ -96,6 +98,29 @@ describe("the names an integration may read", () => {
         expect(guessProject("acme/shop-web", ["Home", "Shop-Web"])).toBe("Shop-Web");
         expect(guessProject("acme/other", ["Home"])).toBeNull();
     });
+});
+
+test("the switches of Mail say what stands, write one key, and say why they cannot be changed", () => {
+    const ai: NonNullable<IntegrationRow["ai"]> = {
+        reader: { by: "account" },
+        chosen: false,
+        does: "finds the mails that need you",
+        callsPerDay: 40,
+        today: 0,
+        about: "",
+        notes: true,
+    };
+    const row = (over: Partial<IntegrationRow>) =>
+        ({ id: "mail", label: "Mail", project: "Home", settings: {}, ai, ...over }) as IntegrationRow;
+    const sent = (over: Partial<IntegrationRow>) => switchesOf(row(over)).find(({ key }) => key === "sent");
+
+    expect(sent({})).toMatchObject({ checked: false, off: null });
+    expect(sent({ settings: { sent: true } })?.checked).toBe(true);
+    expect(sent({})?.detail).not.toContain("only counted");
+    expect(sent({ ai: { ...ai, reader: { by: "off" } } })?.detail).toContain("sent mails are only counted");
+    expect(sent({ project: null })?.off).toBe("Set up Mail first: give at least one name a project.");
+    expect(switchChange("sent", true)).toEqual({ settings: { sent: true } });
+    expect(switchesOf(row({ id: "github" }))).toEqual([]);
 });
 
 test("a routine says what it tells, and why the last time was silent", () => {

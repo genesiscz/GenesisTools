@@ -144,6 +144,11 @@ export interface Maybe<W extends string> extends Fact {
     unquoted?: true;
     /** Armed when the model says that it is a task. An answer that is all it needs ends it; else the event only tells. */
     watch?: Watch<W>;
+    /**
+     * The owner wrote these words himself, so a model can say that he waits for somebody else. The item is then this one:
+     * under its own id, so one wait can hold several lines, and with the watch as it stands.
+     */
+    waiting?: { who: string; id: string; watch?: Watch<W> };
     /** Why it is left out while no model reads. */
     otherwise?: WithheldReason;
 }
@@ -224,6 +229,8 @@ export interface IntegrationSpec<Id extends string, S, C, Raw, W extends string,
     settings: z.ZodType<S>;
     privacy: P;
     reads?: ReadsSpec<NoInfer<S>, C, Raw, NoInfer<W>, NoInfer<P>>;
+    /** What it keeps beside its settings when the owner changes them, for example the day when he turned one on. */
+    stamp?(settings: Readonly<Record<string, unknown>>, today: string): Record<string, unknown>;
     /** What shows that an item is done: trigger kinds (rows of src/work/triggers), by the name a finding uses. */
     evidence?: Readonly<Record<W, TriggerKind>>;
     /** The two-way half. Nothing reads it from here yet; the connectors have a table of their own. */
@@ -281,6 +288,8 @@ export interface Integration<Id extends string = string> {
     readonly privacy: PrivacyKind;
     /** The problem of these settings in words, or null. */
     settingsProblem(settings: unknown): string | null;
+    /** The settings as they are written after a change. */
+    stamp(settings: Readonly<Record<string, unknown>>, today: string): Record<string, unknown>;
     readonly evidence: Readonly<Record<string, TriggerKind>>;
     readonly connector: Connector<unknown> | null;
     readonly actions: Readonly<Record<string, AnyOutsideAction>>;

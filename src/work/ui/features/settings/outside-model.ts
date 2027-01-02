@@ -147,6 +147,49 @@ export function integrationWords(row: IntegrationRow): string {
         : `${reads}. The last read filed ${last.made} and knew ${last.known}.${last.behind ? " It is still at the older ones." : ""}`;
 }
 
+interface SettingSwitch {
+    /** The key in the settings of the integration. */
+    key: string;
+    label: string;
+    detail: string;
+    /** Added while no model reads the integration, when the setting does less then. */
+    noModel?: string;
+}
+
+/** The settings of an integration that a person turns on and off, by its id. A new one is a row here. */
+const SWITCHES: Readonly<Record<string, readonly SettingSwitch[]>> = {
+    mail: [
+        { key: "startMail", label: "Start Mail when it is closed", detail: "It opens behind your windows." },
+        {
+            key: "sent",
+            label: "Read the mails that I sent too",
+            detail: "For what you promised and for answers that you wait for. It reads from the day when you turn it on.",
+            noModel: "No model reads Mail now, so sent mails are only counted.",
+        },
+    ],
+};
+
+export function switchWords(id: string): string[] {
+    return (SWITCHES[id] ?? []).map(({ label }) => label);
+}
+
+/** The switches of one row as they stand now. `off` says why one cannot be changed. */
+export function switchesOf({ id, label, project, settings, ai }: IntegrationRow) {
+    // A setup without a project holds nothing yet, so there is nowhere to keep a choice.
+    const off = project === null ? `Set up ${label} first: give at least one name a project.` : null;
+
+    return (SWITCHES[id] ?? []).map(({ key, label: name, detail, noModel }) => ({
+        key,
+        label: name,
+        detail: noModel !== undefined && ai?.reader.by === "off" ? `${detail} ${noModel}` : detail,
+        checked: settings[key] === true,
+        off,
+    }));
+}
+
+/** The write of one switch. The settings that it does not name stay. */
+export const switchChange = (key: string, on: boolean) => ({ settings: { [key]: on } });
+
 export const DAYS = [
     { value: "1", label: "Mon" },
     { value: "2", label: "Tue" },
