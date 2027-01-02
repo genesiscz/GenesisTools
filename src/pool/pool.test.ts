@@ -473,6 +473,14 @@ test.skipIf(!isMac)(
         };
         writeTicket(ticket, join(box.home, "tickets"));
         const waiting = box.run("bun", ["scripts/native/swift-package.ts", "build"], AGENT);
+        const inLine = (): number =>
+            readdirSync(join(box.home, "tickets")).filter((name) => name.endsWith(".json")).length;
+
+        // A busy Mac starts the front late, so the time counts from its place in the line.
+        for (let i = 0; i < 1_000 && inLine() < 2; i++) {
+            await Bun.sleep(20);
+        }
+
         // It speaks after two seconds: a shorter wait is no news.
         await Bun.sleep(2_600);
         holder.kill("SIGKILL");
