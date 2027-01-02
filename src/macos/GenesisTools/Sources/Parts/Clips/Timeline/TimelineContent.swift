@@ -50,6 +50,8 @@ struct TimelineContent: Equatable {
     var room: ClipsTrim?
     /// Where the clip was cut inside.
     var joins: [ClipsJoin] { room?.joins ?? [] }
+    /// The place of each piece in what plays; empty while they play as the recording has them.
+    var order: [String: Int] { Dictionary(uniqueKeysWithValues: (room?.pieces ?? []).compactMap { piece in piece.plays.map { (piece.id, $0) } }) }
     /// Where the clip starts, ends and goes on after a cut.
     var edges: [Double] { joins.map(\.to) + [trim?.lowerBound, trim?.upperBound].compactMap { $0 } }
     /// The titles of the effects that took something out, by the id of the cut.

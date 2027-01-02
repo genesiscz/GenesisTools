@@ -146,8 +146,13 @@ private struct PersonBanner: View {
         var parts: [String] = []
         if page.row.live { parts.append("Live now") }
         if all, !page.sites.isEmpty { parts.append(page.sites.map(ClipsWords.site).formatted(.list(type: .and).locale(Locale(identifier: "en_GB")))) }
-        if let last = page.last { parts.append("Last stream \(ClipsTime.ago(ClipsTime.date(last.at))), \(ClipsTime.length((last.durationSec / 60).rounded() * 60))") }
-        parts.append(Plural.count(page.recordings, "recording"))
+        // The app knows the streams that it read, and he may have streamed since.
+        if let last = page.last {
+            let newest = "from \(ClipsTime.date(last.at).map { ClipsTime.within(ClipsTime.night($0, lasting: last.durationSec)) } ?? "some time ago"), \(ClipsTime.length((last.durationSec / 60).rounded() * 60))"
+            parts.append(page.recordings == 1 ? "1 recording here, \(newest)" : "\(page.recordings) recordings here, the newest \(newest)")
+        } else {
+            parts.append(Plural.count(page.recordings, "recording"))
+        }
         return parts.joined(separator: ". ") + "."
     }
 

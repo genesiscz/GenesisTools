@@ -21,6 +21,7 @@ import { exportsOf, hasFreshExport } from "../clip-exports";
 import { portraitFrame } from "../effects/portrait";
 import { saveFacts } from "../facts";
 import { clipDir, clipsDir } from "../paths";
+import { planPreview } from "../preview";
 import { compilationHandlers } from "../service/areas/compilation/handlers";
 import { compilationMethods } from "../service/areas/compilation/protocol";
 import { itemHandlers } from "../service/item-handlers";
@@ -334,6 +335,19 @@ describe.skipIf(!here)("the build of a compilation", () => {
         expect(rendered).toHaveLength(0);
     });
 
+    test("another colour of the intro makes another preview of the whole video", async () => {
+        const { id } = newCompilation({ title: "Coloured", format: "1x1", clipIds: ids });
+        const intro = { title: "Hello", seconds: 2 };
+        await changeCompilation(id, { op: "intro", intro });
+        const { clipId } = await build(id);
+        const key = async () => (await planPreview(readClip(clipId))).key;
+        const first = await key();
+        expect(await key()).toBe(first);
+        await changeCompilation(id, { op: "intro", intro: { ...intro, look: { color: "#FFC93C" } } });
+        await build(id);
+        expect(await key()).not.toBe(first);
+    });
+
     test("a note shows at once and a card renders only itself, and the editor's own Undo takes that back", async () => {
         const { id, entries } = newCompilation({ title: "Third", format: "9x16", clipIds: ids });
         await build(id);
@@ -432,6 +446,19 @@ describe.skipIf(!here)("the build of a compilation", () => {
         expect(() => startCompilation({ format: "16x9", clipIds: ["clip-a", clipId] })).toThrow(
             "Add its clips instead"
         );
+    });
+
+    test("a finish renews an older draft, so the editor and the cards show the finished video", async () => {
+        const { id, entries } = newCompilation({ title: "Renewed", format: "1x1", clipIds: ids });
+        const { clipId } = await build(id);
+        await changeCompilation(id, { op: "remove", entry: entries[2].id });
+        await exportCompilation({ id, deps, signal });
+        const sec = outputDurationUs(master(id).edit) / 1e6;
+        expect(master(id).edit.markers?.map(({ label }) => label)).toEqual(["Clip a", "Clip b"]);
+        expect([readClip(clipId).movie, Math.round(readClip(clipId).durationSec)]).toEqual([
+            movieOf(id, "draft"),
+            Math.round(sec),
+        ]);
     });
 
     test("without a draft the edit lies on the full movie, and it goes over to the draft", async () => {

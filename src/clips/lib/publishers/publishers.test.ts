@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
 import { SafeJSON } from "@genesiscz/utils/json";
+import { out } from "@genesiscz/utils/logger";
 import { testChildEnv } from "@genesiscz/utils/test/child-env";
 import { Command } from "commander";
+import { registerExportCommand } from "../../commands/export";
 import { registerPostCommands } from "../../commands/post";
 import { pickMethod } from "../../commands/publishers";
 import { registerPublishingCommands } from "../../commands/publishing";
@@ -661,6 +663,23 @@ describe("clips posts", () => {
             from: "user",
         });
         await expect(run).rejects.toThrow("Give one of them");
+    });
+});
+
+describe("clips export", () => {
+    test.each(["--platform", "--level", "--loudness"])("%s without a value names the choices", async (flag) => {
+        const said = spyOn(out, "printlnErr").mockImplementation(() => {});
+        const program = new Command().exitOverride();
+        registerExportCommand(program);
+
+        try {
+            await program.parseAsync(["export", "no-such-clip", flag], { from: "user" });
+            expect(said.mock.calls.flat().join("\n")).toContain(flag);
+            expect(process.exitCode).toBe(1);
+        } finally {
+            process.exitCode = 0;
+            said.mockRestore();
+        }
     });
 });
 

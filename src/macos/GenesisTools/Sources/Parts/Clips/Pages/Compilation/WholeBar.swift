@@ -11,35 +11,66 @@ struct WholeBar: View {
 
     var body: some View {
         let _ = RenderProbe.hit("clips.wholeBar")
-        // Each name stands over its choice until the window is so wide that all six have their place beside it.
-        let isTight = width < 1240
-        HStack(alignment: .center, spacing: 6) {
-            part("Notes", isTight) { choice("Notes", notesTitle, items: noteItems) }
-            Spacer(minLength: 0)
-            if video.compilation.defaults.captions != nil {
-                part("Captions", isTight) { choice("Captions", captionsTitle, items: captionItems) }
-                Spacer(minLength: 0)
-            }
-            part("Joins", isTight) { choice("Joins", joinsTitle, items: joinItems) }
-            Spacer(minLength: 0)
-            part("Music", isTight) { choice("Music", musicTitle, symbol: "music.note", items: musicItems) }
-            Spacer(minLength: 0)
-            part("Same loudness", isTight) { choice("Loudness of every clip", Self.loudness(video.compilation.loudness.lufs).title, items: loudnessItems) }
-            if model.can(ClipsAPI.VideoAudience.name) {
-                Spacer(minLength: 0)
-                part("For", isTight) { VideoAudienceKey(model: model, video: video, isTight: isTight) }
+        Group {
+            if Self.hasTwoRows(width) {
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 8) {
+                    GridRow { notes; captions; joins }
+                    GridRow { music; loudness; audience }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .center, spacing: 6) {
+                    notes
+                    Spacer(minLength: 0)
+                    if video.compilation.defaults.captions != nil {
+                        captions
+                        Spacer(minLength: 0)
+                    }
+                    joins
+                    Spacer(minLength: 0)
+                    music
+                    Spacer(minLength: 0)
+                    loudness
+                    Spacer(minLength: 0)
+                    audience
+                }
             }
         }
         .padding(.horizontal, 16)
-        .frame(width: width, height: 62)
+        .frame(width: width, height: Self.height(width))
         .background(skin(.field), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("The whole video")
     }
 
-    @ViewBuilder private func part(_ name: String, _ isTight: Bool, @ViewBuilder control: () -> some View) -> some View {
-        let label = Text(verbatim: name).font(ClipsFont.label(isTight ? 11.5 : 12.5)).foregroundStyle(skin(.second)).fixedSize().accessibilityHidden(true)
-        if isTight { VStack(alignment: .leading, spacing: 3) { label.padding(.leading, 4); control() } } else { HStack(spacing: 9) { label; control() } }
+    /// In the smallest window six choices side by side cut each other's words, so they stand in two rows.
+    private static func hasTwoRows(_ width: CGFloat) -> Bool { width < 660 }
+    static func height(_ width: CGFloat) -> CGFloat { hasTwoRows(width) ? 92 : 62 }
+    /// In one row each name stands over its choice until the window is so wide that all six have their place beside it.
+    private var isStacked: Bool { !Self.hasTwoRows(width) && width < 1240 }
+
+    private var notes: some View { part("Notes") { choice("Notes", notesTitle, items: noteItems) } }
+    @ViewBuilder private var captions: some View {
+        if video.compilation.defaults.captions != nil { part("Captions") { choice("Captions", captionsTitle, items: captionItems) } }
+    }
+    private var joins: some View { part("Joins") { choice("Joins", joinsTitle, items: joinItems) } }
+    private var music: some View { part("Music") { choice("Music", musicTitle, symbol: "music.note", items: musicItems) } }
+    private var loudness: some View {
+        part("Same loudness") { choice("Loudness of every clip", Self.loudness(video.compilation.loudness.lufs).title, items: loudnessItems) }
+    }
+    @ViewBuilder private var audience: some View {
+        if model.can(ClipsAPI.VideoAudience.name) { part("For") { VideoAudienceKey(model: model, video: video, isTight: isStacked) } }
+    }
+
+    @ViewBuilder private func part(_ name: String, @ViewBuilder control: () -> some View) -> some View {
+        let label = Text(verbatim: name).font(ClipsFont.label(width < 1240 ? 11.5 : 12.5)).foregroundStyle(skin(.second)).fixedSize().accessibilityHidden(true)
+        if isStacked {
+            VStack(alignment: .leading, spacing: 3) { label.padding(.leading, 4); control() }
+        } else if Self.hasTwoRows(width) {
+            HStack(spacing: 7) { label; control() }
+        } else {
+            HStack(spacing: 9) { label; control() }
+        }
     }
 
     private func choice(_ name: String, _ title: String, symbol: String? = nil, items: @escaping () -> [MenuButtonItem]) -> some View {
@@ -50,7 +81,7 @@ struct WholeBar: View {
                 Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(skin(.second))
             }
             // Six of them share the bar, and a long name gives way at its end.
-            .frame(maxWidth: max(76, (width - 32) / 6 - 30))
+            .frame(maxWidth: Self.hasTwoRows(width) ? 112 : max(76, (width - 32) / 6 - 30))
             .fixedSize(horizontal: true, vertical: false)
         }
         .disabled(!model.can(ClipsAPI.CompilationSet.name))

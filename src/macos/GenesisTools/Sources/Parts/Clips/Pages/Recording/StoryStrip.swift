@@ -113,7 +113,7 @@ struct StoryStrip: View {
             }
             .frame(width: 52)
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: title).font(ClipsFont.part(18)).tracking(-0.3).foregroundStyle(skin(.text)).lineLimit(1).accessibilityAddTraits(.isHeader)
+                Text(verbatim: title).font(ClipsFont.part(18)).tracking(-0.3).foregroundStyle(skin(.text)).lineLimit(1).minimumScaleFactor(0.82).accessibilityAddTraits(.isHeader)
                 Text(verbatim: words).font(ClipsFont.read(13)).lineSpacing(1.5).foregroundStyle(skin(.text).opacity(0.86)).lineLimit(share == nil ? 3 : 1).fixedSize(horizontal: false, vertical: true)
                     .modifier(TooltipWhen(text: help))
                 if let share {

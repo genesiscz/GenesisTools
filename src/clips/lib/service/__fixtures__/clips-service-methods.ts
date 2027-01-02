@@ -153,7 +153,6 @@ export const ONLY_STUDIO_METHODS = [
     "post.start",
     "post.status",
     "prepare.start",
-    "prepare.status",
     "prepare.stop",
     "prepare.words",
     "publication.add",
@@ -222,5 +221,6 @@ export const SHARED_METHODS = [
     "layout.list",
     "overview",
     "piece.cut",
+    "prepare.status",
     "proposal.still",
 ] as const;

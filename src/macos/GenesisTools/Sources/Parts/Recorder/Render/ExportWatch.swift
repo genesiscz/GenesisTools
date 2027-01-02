@@ -32,13 +32,16 @@ actor ExportWatch {
 
     /// The first picture of a long edit can take a minute on a busy Mac, and so can the last step over a large file.
     static let patience = 180.0
+    /// In the middle pictures come all the time, so a shorter silence says the same (74 %, seen 1 January 2027).
+    static let patienceMidway = 60.0
+    static func isMidway(_ progress: Double) -> Bool { progress > 0 && progress < 0.95 }
     private var waiting: CheckedContinuation<End, Never>?
 
     func run(_ session: AVAssetExportSession, file: URL, patience: Double = ExportWatch.patience,
              isCancelled: @escaping @MainActor () -> Bool, onProgress: @escaping @MainActor (Double) -> Void) async -> End {
         // Started after the export: a cancel before it starts makes AVFoundation refuse the start.
         let looks = Task {
-            var pulse = ExportPulse(seconds: patience), stopping = ExportPulse(seconds: min(10, patience)), isAsked = false, last = 0.0
+            var pulse = ExportPulse(seconds: patience), midway = ExportPulse(seconds: min(patience, Self.patienceMidway)), stopping = ExportPulse(seconds: min(10, patience)), isAsked = false, last = 0.0
             // A silent session never comes back from a cancel, and then not from a question about its progress either. So the
             // cancel stands on another thread, and nothing here touches the session after it.
             func cancel() {
@@ -58,7 +61,8 @@ actor ExportWatch {
                 last = progress
                 await onProgress(progress)
                 let bytes = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int64) ?? 0
-                if pulse.stands(progress: progress, bytes: bytes) {
+                let isSilent = pulse.stands(progress: progress, bytes: bytes), isSilentMidway = midway.stands(progress: progress, bytes: bytes)
+                if isSilent || isSilentMidway && Self.isMidway(progress) {
                     cancel()
                     return self.end(.silent(at: progress))
                 }

@@ -53,8 +53,11 @@ struct BrowseChannel: View {
         if model.side == .clips {
             BrowseFilter(name: "Time", choices: [("day", "Day"), ("week", "Week"), ("month", "Month"), ("all", "All")], chosen: model.range) { model.range = $0 }
             BrowseFilter(name: "Order", choices: [("views", "Most watched"), ("newest", "Newest")], chosen: model.sort) { model.sort = $0 }
-            Picker("Length", selection: $model.length) { ForEach(BrowseModel.Length.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                .labelsHidden().pickerStyle(.menu).fixedSize()
+            MenuButton(style: .clipsKey(), items: { BrowseModel.Length.allCases.map { length in .action(length.rawValue, checked: model.length == length) { model.length = length } } }) {
+                KeyLabel(title: model.length.rawValue, symbol: "chevron.down")
+            }
+            .fixedSize()
+            .accessibilityLabel("Length: \(model.length.rawValue)")
         }
     }
 
@@ -68,8 +71,9 @@ struct BrowseChannel: View {
         .background(skin(.field), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private var watch: some View {
-        Button("Watch this streamer") { Task { await model.watch() } }.buttonStyle(.clipsKey())
+    /// His own page asks above what happens when a stream ends, which is the same.
+    @ViewBuilder private var watch: some View {
+        if showsHead { Button("Watch this streamer") { Task { await model.watch() } }.buttonStyle(.clipsKey()) }
     }
 }
 

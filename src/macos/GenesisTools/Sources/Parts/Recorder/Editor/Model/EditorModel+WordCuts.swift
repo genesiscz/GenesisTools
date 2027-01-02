@@ -230,6 +230,7 @@ extension EditorModel {
         let item = player.currentItem
         playWatch = Task { @MainActor [weak self] in
             var at = 0
+            await self?.arrive(in: first)
             // A hand that seeks away or pauses ends the watch.
             while !Task.isCancelled, let self, self.player.rate != 0, self.player.currentItem === item {
                 let now = Int64(self.player.currentTime().seconds * 1_000_000)
@@ -238,14 +239,18 @@ extension EditorModel {
                 case .next:
                     at += 1
                     self.seek(parts[at].lowerBound)
-                    // Until the player is there it still tells the old time, which would read as a hand's seek.
-                    for _ in 0..<50 where !Task.isCancelled && Int64(self.player.currentTime().seconds * 1_000_000) < parts[at].lowerBound - 100_000 {
-                        try? await Task.sleep(for: .milliseconds(20))
-                    }
+                    await self.arrive(in: parts[at])
                 case .stop: return self.togglePlay()
                 case .gone: return
                 }
             }
+        }
+    }
+
+    /// Until the player is there it still tells the old time, which would read as a hand's seek or as the end of the part.
+    private func arrive(in part: Range<Int64>) async {
+        for _ in 0..<50 where !Task.isCancelled && !((part.lowerBound - 100_000)..<part.upperBound).contains(Int64(player.currentTime().seconds * 1_000_000)) {
+            try? await Task.sleep(for: .milliseconds(20))
         }
     }
 

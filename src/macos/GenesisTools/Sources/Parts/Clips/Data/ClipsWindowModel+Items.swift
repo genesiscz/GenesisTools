@@ -14,6 +14,10 @@ enum ClipsKind {
     static let rude = "rude"
     /// The place where one piece goes over into the next. It has the id of the piece that starts there.
     static let join = "join"
+    /// A stretch of the clip with a colour of its own.
+    static let colour = "colour"
+    /// What can be chosen although the service does not list it among the elements.
+    static let unlisted: Set<String> = [part, scene, word, rude, colour]
 }
 
 // One selection for the clip, the stream, the lanes and the pages. A click on any thing chooses it and opens the tool that
@@ -125,7 +129,7 @@ extension ClipsWindowModel {
     func toolChanged() {
         if tool != nil, tool != .layout { layout.release() }
         // The question over the stream makes room for the page that was asked for.
-        if showsSource { leaveSource() }
+        if showsSource, !isAskingOnStream { leaveSource() }
         guard isClip, let tool else { return }
         if let element, toolTable.tool(owning: element.kind)?.id != tool { self.element = nil }
         if let proposal, self.tool(of: proposal) != tool { selectedProposal = nil }
@@ -161,7 +165,7 @@ extension ClipsWindowModel {
     func took(_ next: [ClipsItem], of id: String) {
         guard clipID == id else { return }
         if items != next { items = next }
-        if let element, ![ClipsKind.part, ClipsKind.scene, ClipsKind.word, ClipsKind.rude].contains(element.kind), !next.contains(where: { $0.id == element.id }) { self.element = nil }
+        if let element, !ClipsKind.unlisted.contains(element.kind), !next.contains(where: { $0.id == element.id }) { self.element = nil }
     }
 
     func add(_ kind: ClipsAdded, _ values: [String: ClipsJSON] = [:], for seconds: Double? = nil, named name: String) {

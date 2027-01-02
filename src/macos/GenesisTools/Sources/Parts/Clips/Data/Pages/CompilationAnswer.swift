@@ -199,6 +199,8 @@ struct ClipsCompilation: Decodable, Equatable {
     }
 
     var compilation: Plan
+    /// False while nobody gave the video a title. An older service says nothing.
+    var named: Bool?
     var state: State
     /// Absent from an older service.
     var made: Made?

@@ -143,6 +143,7 @@ final class ShellModel {
         compilations.nameOf = { [weak work] in work?.streamerName($0) ?? $0 }
         compilations.isInFront = { [weak self] in self.map { $0.place == .compilations && $0.inner == nil } ?? false }
         compilations.movieOf = { [weak work] id in work?.overview.value?.clips.first { $0.id == id }?.movie }
+        compilations.drawWhole = { [weak self] in self?.drawing.look(at: $0, isHeld: self?.activity.paused ?? false) }
         compilations.cards = { [weak self] in self?.clips.value ?? self?.today.value?.clips ?? [] }
         looks.tell = { [weak work] in work?.notice = .init($0) }
         posting.tell = { [weak work] in work?.notice = .init($0) }
@@ -461,9 +462,15 @@ final class ShellModel {
         case .today: today.value.map { $0.clips.isEmpty ? kept.isEmpty ? $0.streams.flatMap(\.unmade) : kept : $0.clips } ?? []
         case .clips: shownClips
         case .streamer(let slug): (clips.value ?? []).filter { $0.streamer == slug }
-        case .looks: (clips.value ?? []).filter(\.ready)
+        case .looks: examples
         default: []
         }
+    }
+
+    /// A full video shows the looks of many clips, so it is no example of one. A drawn video has no camera to lay out: it comes last.
+    private var examples: [ClipCard] {
+        let ready = (clips.value ?? []).filter { $0.ready && $0.origin != "compilation" }
+        return ready.filter { $0.origin != "studio" } + ready.filter { $0.origin == "studio" }
     }
 
     var shownClips: [ClipCard] {
@@ -516,8 +523,10 @@ final class ShellModel {
     }
 
     func put(effect: String, into clip: String) {
+        // It goes in where the picture shows it. Somebody who played the clip stands at a second of his own.
+        guard player.second > 0 || !looks.seen.isWaiting else { return }
         HubMainBusy.measure("clips.clip.putEffect")
-        let second = player.second
+        let second = player.second > 0 ? player.second : looks.seen.second ?? 0
         Task {
             do {
                 let span = HubPerf.begin("clips.clip.addEffect", clip, awaits: true)
@@ -548,10 +557,10 @@ final class ShellModel {
         chooseFirst()
     }
 
-    /// The first one that waits for a decision, so that the page opens where the work goes on.
+    /// The first one that waits for a decision, so that the page opens where the work goes on. Looks decides nothing: its first example.
     func chooseFirst() {
         if let now = card(chosen), now.isShown || now.id != waitsOnStage { return }
-        let rows = order.filter(\.isShown), made = rows.first { $0.ready && stage(of: $0) == .new } ?? rows.first
+        let rows = order.filter(\.isShown), made = rows.first { place == .looks || $0.ready && stage(of: $0) == .new } ?? rows.first
         guard let first = made ?? order.first(where: { $0.making != nil }) ?? order.first else { return chosen = nil }
         waitsOnStage = made == nil ? first.id : nil
         // The window chose it and not the person, so it makes no sound.

@@ -49,6 +49,8 @@ struct PostPicture: View {
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
     }
 
+    private static let names = ["#FFD23F": "Yellow", "#FF86BB": "Pink", "#66DDD0": "Teal", "#7C5CFF": "Purple", "#FF5A36": "Red", "#7BE04E": "Green", "#FFFFFF": "White"]
+
     @ViewBuilder private func parts(_ choice: VideoPost.Choice) -> some View {
         let source = post.thumbnail.entries.first { $0.entry == choice.entry }
         let look = post.thumbnail.looks.first { $0.id == choice.look }
@@ -60,7 +62,7 @@ struct PostPicture: View {
         RoomBox(title: "Look") {
             ChoiceBar(name: "Look", choices: post.thumbnail.looks.map { .init($0.id, $0.title) }, chosen: choice.look) { id in page.change { $0.look = id } }
         } content: {
-            InspectorColors(value: choice.color ?? look?.color ?? "", colors: post.thumbnail.colors.map { .init($0, $0) }) { color in page.change { $0.color = color == look?.color ? nil : color } }
+            InspectorColors(value: choice.color ?? look?.color ?? "", colors: post.thumbnail.colors.map { .init($0, Self.names[$0] ?? $0) }) { color in page.change { $0.color = color == look?.color ? nil : color } }
         }
         RoomBox(title: "The picture behind") {
             MenuButton(style: .genHoverPlain(), items: {

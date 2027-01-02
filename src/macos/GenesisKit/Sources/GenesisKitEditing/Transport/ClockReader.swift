@@ -25,6 +25,12 @@ public final class ClockWatch<Value: Equatable> {
         DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.look(asked) } }
     }
 
+    /// Lets both closures go. An owner that `took` or `read` holds would otherwise keep this watch and itself alive.
+    public func stop() {
+        turn += 1
+        (read, took) = (nil, nil)
+    }
+
     private func look(_ asked: Int) {
         guard asked == turn, let read else { return }
         let now = withObservationTracking { read() } onChange: { [weak self] in

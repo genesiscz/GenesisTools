@@ -372,6 +372,12 @@ final class ClipsVideosTests: ClipsWindowCase {
         XCTAssertEqual(model.chosenCard, .init(kind: .intro, words: "Best of the week", seconds: 4), "a new one has the name of the video")
     }
 
+    func testTheIntroOfAVideoWithoutATitleSaysItsFirstClip() async throws {
+        let (model, _) = try await openVideo { $0.video["named"] = false }
+        model.add(.intro)
+        XCTAssertEqual(model.chosenCard?.words, model.open?.entries.first?.clip.title)
+    }
+
     func testANoteNeedsNoNewMovieAndAClipDoes() async throws {
         let (model, _) = try await openVideo { $0.video["state"] = "ready" }
         let video = try XCTUnwrap(model.open)
@@ -481,8 +487,44 @@ final class ClipsVideosTests: ClipsWindowCase {
         }
     }
 
+    func testAVideoWithNewPartsIsDrawnBeforeItOpensInTheEditor() async throws {
+        let (model, backend) = try await openVideo {
+            $0.video["state"] = "stale"
+            $0.answers["compilation.build"] = ["status": "started", "jobId": "job-3"]
+        }
+        var editor: [String] = []
+        model.editMovie = { editor.append($0) }
+        model.cards = { [ClipCard(draftless: "compilation-best-of-the-week")] }
+        model.movieOf = { _ in "/invented/video/draft.mp4" }
+        model.editWhole()
+        try await until("the draft") { backend.named("compilation.build").count == 1 && !model.isAsking }
+        XCTAssertEqual(editor, [], "the movie of before has other clips")
+        model.hear(try job("job-3", "compilation.build", "running"))
+        model.hear(try job("job-3", "compilation.build", "done"))
+        try await until("the editor") { editor == ["/invented/video/draft.mp4"] }
+    }
+
+    func testADrawingThatEndsAfterAnotherVideoWasOpenedDoesNotOpenItsEditor() async throws {
+        let (model, backend) = try await openVideo {
+            $0.video["state"] = "stale"
+            $0.answers["compilation.build"] = ["status": "started", "jobId": "job-3"]
+        }
+        var editor: [String] = []
+        model.editMovie = { editor.append($0) }
+        model.cards = { [ClipCard(draftless: "compilation-best-of-the-week")] }
+        model.movieOf = { _ in "/invented/video/draft.mp4" }
+        model.editWhole()
+        // Before the answer to the build is there.
+        model.open("another-week")
+        try await until("the draft") { backend.named("compilation.build").count == 1 && !model.isAsking }
+        model.hear(try job("job-3", "compilation.build", "running"))
+        model.hear(try job("job-3", "compilation.build", "done"))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(editor, [])
+    }
+
     func testTheWholeVideoIsChangedInTheRecordingEditorAndNeverInTheEditorOfAClip() async throws {
-        let (model, _) = try await openVideo()
+        let (model, _) = try await openVideo { $0.video["state"] = "ready" }
         var editor: [String] = [], clipEditor: [String] = []
         model.editMovie = { editor.append($0) }
         model.showClip = { clipEditor.append($0) }
@@ -745,6 +787,24 @@ final class ClipsVideosTests: ClipsWindowCase {
         isInFront = true
         model.followStage()
         XCTAssertNotNil(model.onStage)
+    }
+
+    func testTheMovieOfAVideoIsDrawnAgainAfterAChangeAndComesInByItself() async throws {
+        let (model, _) = try await openVideo { $0.video["state"] = "ready" }
+        var card = ClipCard(draftless: "compilation-best-of-the-week"), drawn = 0
+        card.movie = "/dev/null/whole.mp4"
+        card.previewIsNow = false
+        model.cards = { [card] }
+        model.drawWhole = { _ in drawn += 1 }
+        model.choose(nil)
+        model.followStage()
+        XCTAssertGreaterThan(drawn, 0)
+        XCTAssertTrue(model.stageIsOld)
+        let asked = drawn
+        card.previewIsNow = true
+        model.followStage()
+        XCTAssertFalse(model.stageIsOld, "the newer movie has the same path, and the player loaded it")
+        XCTAssertEqual(drawn, asked)
     }
 
     func testTheBoardKeepsItsLayoutAtEachSize() async throws {

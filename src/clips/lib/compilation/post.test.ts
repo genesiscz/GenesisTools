@@ -31,7 +31,7 @@ describe("the post of a video", () => {
         }));
         const { text: chapters } = chaptersOf(parts);
         const clips = parts.map((part, index) => words(part.entry, index < 3 ? "alice" : "streamer-a"));
-        const post = writePost({ title: "New compilation", language: "en" }, clips, chapters);
+        const post = writePost({ title: "New video", language: "en" }, clips, chapters);
         expect(post.madeText.split("\n").filter((row) => /^\d+:\d\d /u.test(row))).toHaveLength(6);
         expect(post.credits).toEqual([
             "alice: https://example.com/alice/videos/1",

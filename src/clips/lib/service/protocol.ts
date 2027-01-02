@@ -619,13 +619,17 @@ export const clipsApi = defineApi({
         }),
         defineMethod({
             name: "prepare.words",
-            params: z.object({ sourceId: id, confirmed: z.literal(true).optional() }),
+            params: z.object({
+                sourceId: id,
+                also: z.array(id).max(200).optional(),
+                confirmed: z.literal(true).optional(),
+            }),
             result: z.discriminatedUnion("status", [
                 z.object({ status: z.literal("present") }),
                 z.object({ status: z.literal("confirm"), words: missingWordsSchema, question: z.string() }),
                 z.object({ status: z.literal("started"), run: prepareRunSchema }),
             ]),
-            doc: "The words of all prepared clips that have none, as one question; with confirmed: true, which a person gives, it transcribes them one after the other and adds the titles, hooks and captions to clips nobody changed.",
+            doc: "The words of all prepared clips that have none, as one question, also for the other sources in `also`; with confirmed: true, which a person gives, it transcribes them one after the other and adds the titles, hooks and captions to clips nobody changed.",
             effect: "reversible",
             reaches: ["user"],
         }),

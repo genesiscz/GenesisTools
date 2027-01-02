@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { toolCommand } from "@genesiscz/utils/cli/tool-command";
-import { formatDuration } from "@genesiscz/utils/format";
 import { decisionOf } from "../clip-decision";
 import { savedClip } from "../cut";
 import { transcriptPathFor } from "../paths";
+import { plainLength } from "../plain-length";
 import type { MissingWords, PrepareFile } from "./state";
 
 /** Measured with the local model: one hour of sound in 4 min 36 s, at full speed. */
@@ -38,6 +38,13 @@ export function missingWords({ source, clips }: PrepareFile): MissingWords | nul
 
 /** "5 clips, 4 min 10 s of sound, about 40 s of work" */
 export function wordsQuestion({ clips, soundSec, workSec }: MissingWords): string {
-    const length = (sec: number) => formatDuration(sec, "s", "hms");
-    return `${clips} ${clips === 1 ? "clip" : "clips"}, ${length(soundSec)} of sound, about ${length(workSec)} of work`;
+    return `${clips} ${clips === 1 ? "clip" : "clips"}, ${plainLength(soundSec)} of sound, about ${plainLength(workSec)} of work`;
 }
+
+/** What several sources lack, as one question. */
+export const missingTogether = (all: readonly MissingWords[]): MissingWords => ({
+    clips: all.reduce((sum, { clips }) => sum + clips, 0),
+    soundSec: all.reduce((sum, { soundSec }) => sum + soundSec, 0),
+    workSec: all.reduce((sum, { workSec }) => sum + workSec, 0),
+    command: all.map(({ command }) => command).join(" && "),
+});

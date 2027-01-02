@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { isInteractive } from "@genesiscz/utils/cli";
 import { execToolInteractive } from "@genesiscz/utils/cli/tools";
-import { formatDuration } from "@genesiscz/utils/format";
 import { SafeJSON } from "@genesiscz/utils/json";
 import { heavyTurn } from "@genesiscz/utils/process/heavy-turn";
 import * as p from "@genesiscz/utils/prompts/p";
@@ -9,6 +8,7 @@ import { atomicWriteFileSync } from "@genesiscz/utils/storage/atomic-file";
 import type { CaptionTranscript } from "./captions";
 import { cleanTranscript } from "./heard-words";
 import { transcriptPathFor } from "./paths";
+import { plainLength } from "./plain-length";
 
 export type WordsState = "present" | "captions" | "transcribed" | "skipped";
 
@@ -92,7 +92,7 @@ export async function ensureWords({
 
     if (!run && interactive) {
         run = await p.confirm({
-            message: `No captions. Transcribe ${formatDuration(durationSec, "s", "hms")} of sound on this Mac?`,
+            message: `No captions. Transcribe ${plainLength(durationSec)} of sound on this Mac?`,
             initialValue: false,
         });
     }

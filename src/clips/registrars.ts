@@ -43,6 +43,10 @@ export const CLIPS_REGISTRARS: LazyRegistrar[] = [
         load: async () => (await import("./commands/audience")).registerAudienceCommands,
     },
     {
+        names: ["export"],
+        load: async () => (await import("./commands/export")).registerExportCommand,
+    },
+    {
         names: ["layout", "scenes"],
         load: async () => (await import("./commands/layout")).registerLayoutCommands,
     },

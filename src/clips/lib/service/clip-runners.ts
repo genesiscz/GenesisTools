@@ -8,7 +8,7 @@ import { lastChangeOf } from "../clip-exports";
 import { proposeAndGuard, proposeForMovie, viewersOf } from "../clip-proposals";
 import { transcribeArgs, transcriptionFailed } from "../clip-words";
 import { cutCandidate } from "../cut";
-import { actorSchema } from "../decision";
+import { type Actor, actorSchema } from "../decision";
 import { exportClip } from "../export-clip";
 import { readFacts } from "../facts";
 import { cleanTranscript } from "../heard-words";
@@ -46,6 +46,7 @@ export function registerClipRunners({
     deps,
     clipOf,
     checkPlans,
+    prepareClip,
     putIn,
 }: {
     jobs: JobQueue;
@@ -55,6 +56,8 @@ export function registerClipRunners({
     clipOf: (clipId: string) => Clip;
     /** A planned post of this clip that is another one now goes out no more. */
     checkPlans: (clipId: string, signal: AbortSignal) => Promise<void>;
+    /** Looks for faces, texts and sounds, and chooses the layout and the effects. */
+    prepareClip: (clip: Clip, by: Actor) => void;
     /** Puts in a change that waited for the scan. */
     putIn: (change: WaitingChange, signal: AbortSignal) => Promise<unknown>;
 }): void {
@@ -95,6 +98,12 @@ export function registerClipRunners({
         // Never transcribes: a person asks for that with clip.transcribe.
         const { clip } = await cutCandidate({ id: candidateId, ...how, transcribe: false, signal });
         changed({ what: "recording", id: vodId });
+
+        // A bare cut is no upright clip yet. One that was cut before keeps what somebody made of it.
+        if (!readFacts(clip.movie)) {
+            prepareClip(clip, how.by);
+        }
+
         return told(clip.id);
     });
     const scan = (movie: string, { signal, progress }: Pick<JobContext, "signal" | "progress">) =>

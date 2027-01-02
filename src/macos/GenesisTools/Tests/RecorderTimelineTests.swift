@@ -11,6 +11,29 @@ final class RecorderTimelineTests: XCTestCase {
     private var folder: URL!
     private var windows: [NSWindow] = []
 
+    func testTheViewGoesWithAPlayheadThatWasInSight() {
+        let page = { (old: CGFloat, x: CGFloat) in TimelineFollow.page(from: old, to: x, offset: 1_000, viewport: 500, content: 3_000) }
+        XCTAssertNil(page(1_100, 1_400), "it is still in sight")
+        XCTAssertEqual(page(1_490, 1_510), 1_510 - 70)
+        XCTAssertEqual(page(1_100, 2_990), 2_500, "never past the end")
+        XCTAssertEqual(page(1_100, 20), 0)
+        XCTAssertNil(page(200, 2_000), "a person looks at another part")
+        XCTAssertEqual(TimelineFollow.zoomed(from: 1_200, to: 2_400, offset: 1_000, viewport: 500, content: 6_000), 2_200, "the playhead stays where it is on the screen")
+        XCTAssertNil(TimelineFollow.zoomed(from: 200, to: 400, offset: 1_000, viewport: 500, content: 6_000))
+    }
+
+    func testAPageThatAPressHeldBackComesAfterTheRelease() {
+        var late: TimelineFollow.Late?
+        let follow = { (old: CGFloat, x: CGFloat, offset: CGFloat, isPressed: Bool) in
+            TimelineFollow.follow(from: old, to: x, offset: offset, viewport: 500, content: 3_000, isPressed: isPressed, late: &late)
+        }
+        XCTAssertNil(follow(1_490, 1_510, 1_000, true), "nothing scrolls under a pressed mouse")
+        XCTAssertNil(follow(1_510, 1_520, 1_000, true))
+        XCTAssertEqual(follow(1_520, 1_530, 1_000, false), 1_530 - 70)
+        XCTAssertNil(follow(1_490, 1_510, 1_000, true))
+        XCTAssertNil(follow(1_510, 1_530, 2_000, false), "the view was moved while the mouse was down")
+    }
+
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("timeline-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -284,6 +307,18 @@ final class RecorderTimelineTests: XCTestCase {
         model.undo()
         XCTAssertEqual(service.count("edit.undo"), 1, "the service undoes it")
         XCTAssertEqual(model.project.zooms.map(\.id), ["z1"], "undo brings it back")
+    }
+
+    /// The Clips window chooses in its own list, so a page takes out what it shows and not what this editor has selected.
+    func testAPageTakesOutWhatItShowsWhenNothingIsSelected() {
+        let model = model(zooms: [EditProject.Zoom(id: "z1", startUs: 6_000_000, endUs: 8_000_000, scale: 1.5)])
+        XCTAssertEqual(model.selection, .none)
+        let clip = model.project.clips[0].id
+        model.delete(.clip(clip))
+        XCTAssertEqual(service.sentOps.last as NSDictionary?, ["op": "deleteClip", "clip": clip] as NSDictionary)
+        model.selection = .zoom("z1")
+        model.delete(.clip(clip))
+        XCTAssertEqual(model.selection, .zoom("z1"), "what is selected stays when another thing goes")
     }
 
     func testAClickBesideAZoomAddsOneThereInsteadOfSelectingIt() {

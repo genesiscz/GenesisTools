@@ -78,6 +78,8 @@ final class ClipsWindowModel {
     @ObservationIgnored private var shapeOfSteps: [String: String] = [:]
     /// The tool whose page is open; nil shows the list of all tools. "The clip" is the page of a clip with nothing chosen.
     var tool: EditorToolID? = .clip { didSet { if tool != oldValue { toolChanged() } } }
+    /// The tool changes only to show the question over the source.
+    @ObservationIgnored var isAskingOnStream = false
     /// Every element of the edit, whoever made it.
     var items: [ClipsItem] = []
     /// The chosen thing when it is no effect: an element, a frame on the stream, a scene.
@@ -287,6 +289,7 @@ final class ClipsWindowModel {
     }
 
     func heard(_ job: ClipsJob) {
+        if !job.isOpen { ClipsPictures.shared.lookAgain() }
         // The picture itself shows how its preview goes.
         if job.kind == ClipPreview.jobKind { return preview.heard(job) }
         // Nobody waits for it, but how far the ends of the clip can go is known from now on.
@@ -309,6 +312,7 @@ final class ClipsWindowModel {
         case .failed:
             let told = PlainWords.failed(job)
             notice = Notice(text: told.sentence, isError: true, kind: job.kind, detail: told.detail)
+            if job.kind == "clip.scan", let id = job.target.clipId { goOnWithoutChange(id) }
         case .cancelled: notice = Notice(text: "\(job.label) was cancelled.")
         case .done: finished(job)
         case .queued, .running: break

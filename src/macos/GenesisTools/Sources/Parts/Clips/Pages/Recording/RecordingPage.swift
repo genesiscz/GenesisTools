@@ -76,7 +76,7 @@ struct RecordingPage: View {
         let activity = model.activity.value, slug = activity?.vod.streamer ?? model.known?.streamer
         let name = slug.map { slug in shell.streamers.first { $0.slug == slug }?.name ?? slug }
         let start = ClipsTime.date(model.row?.startedAt), site = (activity?.vod.site ?? model.known?.site).map(ClipsWords.site)
-        let night = start.map { ClipsTime.night($0, lasting: model.duration) }.map { $0.prefix(1).lowercased() + $0.dropFirst() }
+        let night = start.map { ClipsTime.within(ClipsTime.night($0, lasting: model.duration)) }
         let where_ = [name, [night, site].compactMap { $0 }.joined(separator: " on ")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         let counted = [ClipsTime.length((model.duration / 60).rounded(.down) * 60), model.words?.messages.map { "\(ClipsNumbers.whole($0)) messages" },
                        activity.flatMap { $0.clips.isEmpty ? nil : Plural.count($0.clips.count, "clip") + " by viewers" }].compactMap { $0 }.joined(separator: ", ")
@@ -225,23 +225,31 @@ struct RecordingPanel: View {
                 .frame(width: 152)
             }
             Spacer(minLength: 8)
-            HStack(spacing: 8) {
-                Button { shell.go(toSecond: model.isInFront ? model.player.second : shell.onStage?.atSec ?? 0) } label: { KeyLabel(title: "Cut another part by hand", symbol: "scissors", letter: "I O") }
-                    .buttonStyle(.clipsKey(.plain)).instantTooltip("Drag over the landscape, or press I at the start and O at the end")
-                ViewerClipsKeys(shell: shell, activity: activity, spike: spikeInFront)
-                if activity.lane("chat") == nil {
-                    Button { model.find() } label: { KeyLabel(title: model.lookJob == nil ? "Read the chat" : "Reading the chat", symbol: "bubble.left") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
-                        .instantTooltip(activity.lanes.first { $0.id == "chat" }?.missing ?? "The chat was not read yet")
-                }
-                if (activity.signals ?? []).isEmpty, shell.can(ClipsAPI.Measure.name) {
-                    Button { model.measure.isOpen = true } label: { KeyLabel(title: model.lookJob == nil ? "Look for laughs" : "Looking", symbol: "face.smiling") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
-                        .instantTooltip("In the whole recording. It says first how long that takes.")
-                }
-            }
+            ViewThatFits(in: .horizontal) { keys(.full); keys(.short); keys(.least) }
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(skin(.field), in: RoundedRectangle(cornerRadius: ClipsMeasure.panelCorner, style: .continuous))
+    }
+
+    /// How many words the keys have room for.
+    private enum Words { case full, short, least }
+
+    /// Other ways from here. With the clips of viewers among them the first one is shorter, then the laughs too.
+    private func keys(_ words: Words) -> some View {
+        HStack(spacing: 8) {
+            Button { shell.go(toSecond: model.isInFront ? model.player.second : shell.onStage?.atSec ?? 0) } label: { KeyLabel(title: words == .full ? "Cut another part by hand" : "Cut by hand", symbol: "scissors", letter: "I O") }
+                .buttonStyle(.clipsKey(.plain)).instantTooltip("Drag over the landscape, or press I at the start and O at the end")
+            ViewerClipsKeys(shell: shell, activity: activity, spike: spikeInFront)
+            if activity.lane("chat") == nil {
+                Button { model.find() } label: { KeyLabel(title: model.lookJob == nil ? "Read the chat" : "Reading the chat", symbol: "bubble.left") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
+                    .instantTooltip(activity.lanes.first { $0.id == "chat" }?.missing ?? "The chat was not read yet")
+            }
+            if (activity.signals ?? []).isEmpty, shell.can(ClipsAPI.Measure.name) {
+                Button { model.measure.isOpen = true } label: { KeyLabel(title: model.lookJob != nil ? "Looking" : words == .least ? "Laughs" : "Look for laughs", symbol: "face.smiling") }.buttonStyle(.clipsKey(.plain)).disabled(model.lookJob != nil)
+                    .instantTooltip("In the whole recording. It says first how long that takes.")
+            }
+        }
     }
 
     /// The moment in front, also when the stage shows the clip that was cut of it.

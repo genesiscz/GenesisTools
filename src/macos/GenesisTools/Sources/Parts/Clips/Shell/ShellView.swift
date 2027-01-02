@@ -128,7 +128,7 @@ struct ShellView: View {
     @ViewBuilder private func home(_ width: CGFloat, _ layout: ShellLayout) -> some View {
         switch shell.place {
         case .today: TodayPage(shell: shell, size: CGSize(width: width, height: room(layout)))
-        case .browse: BrowsePage(model: shell.browse, size: CGSize(width: width, height: room(layout)))
+        case .browse: BrowsePage(shell: shell, model: shell.browse, size: CGSize(width: width, height: room(layout)))
         case .streamer(let slug):
             if let person = shell.person, person.slug == slug { PersonPage(shell: shell, model: person, size: CGSize(width: width, height: room(layout))) } else { PageWaits(title: "Looking him up") }
         case .looks: LooksPage(shell: shell, size: CGSize(width: width, height: room(layout)))

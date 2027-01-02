@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { formatDuration } from "@genesiscz/utils/format";
 import { logger } from "@genesiscz/utils/logger";
 import { z } from "zod";
 import { loadEntries } from "../archive";
 import { readJsonFile } from "../json-file";
 import { clipsDir } from "../paths";
+import { plainLength } from "../plain-length";
 import { transcribeWork } from "../prepare/words";
 import { wholeStreamWords } from "../settings";
 import { type SourceSite, youtubeVideoId } from "../sites";
@@ -166,12 +166,11 @@ export function noTrack(
     { byItself = false }: { byItself?: boolean } = {}
 ): NoTrack {
     const workSec = transcribeWork(durationSec);
-    const length = (sec: number) => formatDuration(sec, "s", "hms");
     return {
         from: null,
         soundSec: Math.round(durationSec),
         workSec,
-        say: `This recording has no words. A transcription of its ${length(durationSec)} takes about ${length(workSec)} on this Mac, and ${
+        say: `This recording has no words. A transcription of its ${plainLength(durationSec)} takes about ${plainLength(workSec)} on this Mac, and ${
             byItself
                 ? "with your setting the app starts it by itself when the recording is opened or prepared."
                 : "it never starts by itself."

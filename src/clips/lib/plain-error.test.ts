@@ -22,6 +22,9 @@ describe("an error in the window", () => {
         expect(say("/tmp/a/.x.part.mp4 exists already; the export never overwrites a file unless asked")).toBe(
             "An older try left a file behind. Try again."
         );
+        expect(say("the export stood still at 74 %, also the second time, so it was stopped; try it again")).toBe(
+            "macOS stopped in the middle of the drawing, two times. Try again."
+        );
         expect(say("It went out. When it is not there: tools clips post a")).toBe("It went out.");
         expect(say("/tmp/a/movie.mp4 was not scanned yet. Run: tools clips scan /tmp/a/movie.mp4")).toBe(
             "This movie was not scanned yet."

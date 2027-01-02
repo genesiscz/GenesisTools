@@ -35,7 +35,7 @@ private struct LayoutsOfClip: View {
     var body: some View {
         let _ = RenderProbe.hit("clips.layoutsOfClip")
         ToolTiles(tiles, chosen: chosen, columns: 3, height: 142, title: { model.title(of: $0) }, pick: choose) { option in
-            LayoutTile(option: option, picture: model.edit.tiles[shown(option)], note: option.blocked ?? model.edit.tileNotes[shown(option)])
+            LayoutTile(option: option, picture: model.edit.tiles[shown(option)], note: option.blocked ?? model.edit.tileNotes[shown(option)], isScanned: isScanned)
         }
         .clockTask({ Rest(second: model.player.isPlaying ? -1 : (model.tileSecond * 5).rounded() / 5, isPlaying: model.player.isPlaying, look: look) }) {
             // The small pictures show the moment that the large one shows, so they follow it where it rests.
@@ -48,7 +48,9 @@ private struct LayoutsOfClip: View {
     private struct Rest: Equatable { let second: Double; let isPlaying: Bool; let look: ClipsLook }
     /// The face on top moves or stands still. That is a switch and no picture of its own.
     private var tiles: [ClipsLook.Option] { look.layout.options.filter { $0.id != "moving" } }
-    private var chosen: String? { look.layout.value == "moving" ? "steady" : look.layout.value }
+    /// Before somebody looked for his face the clip is the stream as it is, and no layout has a picture.
+    private var isScanned: Bool { model.clip.value?.facts.scanned ?? true }
+    private var chosen: String? { !isScanned ? nil : look.layout.value == "moving" ? "steady" : look.layout.value }
     private func shown(_ option: ClipsLook.Option) -> String { chosen == option.id ? look.layout.value ?? option.id : option.id }
 
     private func choose(_ option: ClipsLook.Option) {
@@ -67,13 +69,16 @@ private struct LayoutTile: View {
     let option: ClipsLook.Option
     let picture: CGImage?
     let note: String?
+    let isScanned: Bool
     @Environment(\.clipsSkin) private var skin
 
     var body: some View {
         let _ = RenderProbe.hit("clips.layoutTile")
         ZStack(alignment: .bottom) {
             Color.black
-            if let picture { Color.clear.overlay { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fit) } } else { Snip(size: 20, mood: .works).padding(.bottom, 60) }
+            if let picture { Color.clear.overlay { Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fit) } } else if isScanned { Snip(size: 20, mood: .works).padding(.bottom, 60) } else {
+                Text("Shows when his face is found").font(ClipsFont.label(11)).foregroundStyle(.white.opacity(0.8)).multilineTextAlignment(.center).padding(8).frame(maxHeight: .infinity)
+            }
             if let note {
                 Text(verbatim: note).font(ClipsFont.label(10.5)).foregroundStyle(.white).multilineTextAlignment(.center).padding(.horizontal, 6).padding(.vertical, 5)
                     .frame(maxWidth: .infinity).background(.black.opacity(0.72))

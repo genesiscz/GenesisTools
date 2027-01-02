@@ -32,7 +32,7 @@ struct ViewerClipsKeys: View {
             }
             .padding(14)
         }
-        .frame(width: 420, height: min(340, CGFloat(clips.count) * 36 + 28))
+        .frame(width: 420, height: min(340, CGFloat(clips.count) * 32 + 20))
         .environment(\.clipsSkin, skin)
     }
 
@@ -69,5 +69,6 @@ private struct ViewerClipRow: View {
                 shell.go(toSecond: clip.atSec)
             }
         }
+        .frame(height: 24)
     }
 }

@@ -67,9 +67,21 @@ extension ClipsWindowModel {
     func startPointing() {
         guard isClip, clip.value != nil else { return }
         leaveWebcam()
+        askOnStream()
+        isPointing = true
+    }
+
+    /// The wide source with a question on it stands on the pages of the clip and of its layout. Any other page would hide it.
+    private func askOnStream() {
+        if tool != .layout {
+            // This switch brings the question forward, so toolChanged() must not take it for a person who leaves it.
+            (isAskingOnStream, isPointing) = (true, false)
+            tool = .clip
+            isAskingOnStream = false
+            if chosen != nil { letGo() }
+        }
         preview.picture = .source
         player.pause()
-        isPointing = true
     }
 
     func stopPointing() {
@@ -97,8 +109,7 @@ extension ClipsWindowModel {
 
     func showWebcam() {
         guard let webcam else { return }
-        preview.picture = .source
-        player.pause()
+        askOnStream()
         player.seek(webcam.atSec)
     }
 

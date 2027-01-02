@@ -5,6 +5,8 @@ struct ClipsPiece: Decodable, Equatable {
     let id: String
     var fromSec: Double
     var toSec: Double
+    /// Its place in what plays, from 1; nil while the pieces play as the recording has them.
+    var plays: Int? = nil
 }
 
 /// The place where two pieces meet, with what was taken out between them.

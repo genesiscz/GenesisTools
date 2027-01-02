@@ -52,6 +52,9 @@ struct BrowseTile: View {
         .id(clip.id)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+        // A press without a pointer adds it to the choice or takes it out, as with ⌘ held.
+        .accessibilityAction { model.click(clip.id, shift: false, command: true) }
+        .accessibilityAction(named: "Look at it") { model.looks = clip.id }
     }
 
     private func mark(_ words: String) -> some View {

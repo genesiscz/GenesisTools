@@ -37,6 +37,7 @@ final class ClipsBrowseTests: XCTestCase {
         XCTAssertEqual(BrowseWords.length(3723), "1:02:03")
         XCTAssertEqual(BrowseWords.total(192), "3 min 12 s")
         XCTAssertEqual(BrowseWords.count(828_145), "828 k")
+        XCTAssertTrue(BrowseWords.day("2026-12-28T12:07:00Z").hasSuffix(":07"), BrowseWords.day("2026-12-28T12:07:00Z"))
         XCTAssertEqual(BrowseWords.seconds("1:02:30"), 3750)
         XCTAssertNil(BrowseWords.seconds("1::2"))
         XCTAssertNil(BrowseWords.seconds("soon"))

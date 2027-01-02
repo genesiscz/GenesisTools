@@ -71,7 +71,7 @@ private struct PieceValues: View {
             }
             HStack(spacing: 8) {
                 if let pair = model.pieceToJoin(id, next: true) { join(pair, "Join with the next") } else if let pair = model.pieceToJoin(id, next: false) { join(pair, "Join with the last") }
-                Button(role: .destructive) { model.deleteSelection() } label: { Label("Take it out", systemImage: "trash") }.buttonStyle(EditorKeyStyle(height: 34, fills: true)).disabled(count < 2)
+                Button(role: .destructive) { model.delete(.clip(id)) } label: { Label("Take it out", systemImage: "trash") }.buttonStyle(EditorKeyStyle(height: 34, fills: true)).disabled(count < 2)
                     .instantTooltip(count < 2 ? "The only piece stays. Split it first, then take out the part that you do not want" : "Takes this piece out of the edit (⌫)").accessibilityIdentifier("recorder.clip.delete")
             }
             .padding(.vertical, 3)

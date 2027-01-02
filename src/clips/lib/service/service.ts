@@ -1,4 +1,5 @@
 import { protocolVersion } from "@app/recorder/lib/service-protocol";
+import { canonicalAgent } from "@genesiscz/utils/agent/recipient";
 import type { WatcherOptions } from "@genesiscz/utils/fs/watcher";
 import { logger } from "@genesiscz/utils/logger";
 import { setProcessScope } from "@genesiscz/utils/process/child-scope";
@@ -115,7 +116,7 @@ function once<T>(read: () => T): () => T {
 /** An agent is named with its harness. Somebody whom the system does not name counts as no person. */
 const actorOf = ({ kind, name }: Caller): Actor => ({
     kind: kind === "person" ? "person" : "agent",
-    name: kind === "person" ? null : name,
+    name: kind === "person" ? null : (canonicalAgent(name) ?? name),
     session: null,
 });
 

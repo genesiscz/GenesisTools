@@ -9,6 +9,8 @@ import Observation
 final class StyleGallery {
     private(set) var isOpen = false
     private(set) var answer: ClipsCaptions?
+    /// Why there are no styles to show. What was read before stays on the page.
+    private(set) var failure: ClipsFailure?
     private(set) var pictures: [String: CGImage] = [:]
     /// The style under the pointer.
     private(set) var pointed: String?
@@ -66,13 +68,21 @@ final class StyleGallery {
             do {
                 let next = try await backend.call(ClipsAPI.CaptionStyles.self, .init(clipId: clip))
                 guard let self, !Task.isCancelled else { return }
-                self.answer = next
+                (self.answer, self.failure) = (next, nil)
                 then?()
                 await self.readPictures(next.styles)
             } catch {
-                HubPerf.log("clips: no caption styles: \(ClipsService.failure(error, of: "captions.styles").sentence)")
+                guard let self, !Task.isCancelled else { return }
+                let failure = ClipsService.failure(error, of: "captions.styles")
+                HubPerf.log("clips: no caption styles: \(failure.sentence)")
+                if self.answer == nil { self.failure = failure }
             }
         }
+    }
+
+    func readAgain() {
+        failure = nil
+        read(clip)
     }
 
     private func readPictures(_ styles: [ClipsCaptions.Style]) async {

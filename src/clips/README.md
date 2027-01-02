@@ -11,6 +11,7 @@ tools clips prepare <recording url> --count 3 --from 1:00:00 --to 2:00:00
 tools clips prepare <folder>                          # clips you downloaded, with their clips-manifest.json
 tools clips drafts                                    # what is there, and what became of it
 tools clips pick <clip...>                            # load the best picture of the ones you want to export
+tools clips export <clip> --to ~/Movies               # the finished movie in full size, and the text of its post
 tools clips prepare --words <source id> --transcribe  # only the words, for all clips at once
 tools clips watch <streamer> --after prepare --count 5  # clips of each new stream, made at night; off at first
 tools clips tick --dry                                # what would happen with each recording now, and why
@@ -24,7 +25,7 @@ tools clips prepare-load --max-load 80 --threads 4    # how hard scans and trans
   scanned, the layout and what the budget lets through are accepted, and a preview is drawn. Warnings become notes.
 - Every step is saved (`prepared/<source id>.json`, `clips/<clip>/draft.json`). Run it again after a stop or a failure:
   it goes on there and makes nothing twice. A clip that you changed is never changed again.
-- Drafts are 480p. `pick` and the export of the window load the best picture; the edit stays as it is. An export with
+- Drafts are 480p. `pick`, `export` and the export of the window load the best picture; the edit stays as it is. An export with
   `tools recorder export` does not load it, so `pick` first.
 - A recording without captions gives clips without words. Then there is one question for all of them, in a terminal, or
   the command outside of one.

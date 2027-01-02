@@ -129,6 +129,7 @@ final class RecorderFxExportTests: XCTestCase {
         XCTAssertFalse(pulse.stands(progress: 0, bytes: 4096), "the file grew")
         for _ in 1...3 { XCTAssertFalse(pulse.stands(progress: 0, bytes: 4096)) }
         XCTAssertTrue(pulse.stands(progress: 0, bytes: 4096))
+        XCTAssertEqual([0, 0.01, 0.7, 0.95, 1].map(ExportWatch.isMidway), [false, true, true, false, false], "the first picture and the last step may take longer")
     }
 
     /// The media services can go silent in the middle of an export. A drawing step that never answers looks the same from
