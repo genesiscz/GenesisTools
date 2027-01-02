@@ -7,6 +7,7 @@ import { expandTilde } from "@genesiscz/utils/paths";
 import {
     assignedCursor,
     assignedPage,
+    cursorOf,
     findAssigned,
     movedPlaces,
     noAnswer,
@@ -78,7 +79,12 @@ export function azureDevopsIntegration(reads?: AdoReads): Integration<"azure-dev
                 ]);
 
                 try {
-                    const since = cursor === null ? from : new Date(cursor.at);
+                    const organization = config.org
+                        .replace(/^https?:\/\//, "")
+                        .replace(/\/+$/, "")
+                        .toLowerCase();
+                    const after = cursorOf(cursor, organization);
+                    const since = after === null ? from : new Date(after.at);
                     const client = reads ?? new Api(config);
                     const projects = looking ? null : [...named];
                     const moved =
@@ -95,10 +101,6 @@ export function azureDevopsIntegration(reads?: AdoReads): Integration<"azure-dev
                     }
 
                     const list = await adoWork({ config, reads: client, since, projects, signal });
-                    const organization = config.org
-                        .replace(/^https?:\/\//, "")
-                        .replace(/\/+$/, "")
-                        .toLowerCase();
                     return await assignedPage({
                         // A work item's number is unique in its organization only.
                         lists: [
@@ -108,6 +110,7 @@ export function azureDevopsIntegration(reads?: AdoReads): Integration<"azure-dev
                             },
                         ],
                         cursor,
+                        reader: organization,
                         limit,
                         named,
                     });

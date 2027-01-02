@@ -524,7 +524,8 @@ tools work intake-run --integration meetings --since 2026-12-01     # read again
   request makes no second item. Azure DevOps needs the path of its config file:
   `--settings '{"config":"~/shop/.claude/azure/config.json"}'`. For `github`, `{"teams":true}` adds the reviews that a team
   of yours is asked for; for `gitlab`, `{"host":"gitlab.example.com"}` names another host. A host that does not answer is
-  reported as such, and the next run asks again.
+  reported as such, and the next run asks again. Another Azure DevOps organization, or another GitHub or GitLab login,
+  reads from the first day again, and what is filed does not come twice.
 - **Done by itself.** An item from these three ends when the event happens outside: you gave the review (or nobody waits for
   it any more), the request was merged or closed, the issue or work item was closed. The proof says
   "auto: acme/web#12 was merged" with its link, and the button Undo beside it opens the item again; the event does not end

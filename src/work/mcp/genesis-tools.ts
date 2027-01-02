@@ -47,9 +47,21 @@ async function answer(
     return replyToToolAnswer(reply, formatter, mcpDoor, outsideNote);
 }
 
-/** For a reply whose text form warns of outside text. */
-function outsideNote(text: string): string | null {
-    return text.toLowerCase().includes(OUTSIDE_TEXT)
+/** An item's origin anywhere in a reply: on a row, or in the payload of the change that made the item. */
+function holdsOrigin(value: unknown): boolean {
+    if (typeof value !== "object" || value === null) {
+        return false;
+    }
+
+    return Object.entries(value).some(
+        ([key, held]) =>
+            (key === "origin" && typeof held === "object" && held !== null && "glyph" in held) || holdsOrigin(held)
+    );
+}
+
+/** For a reply whose text form warns of outside text, or whose data holds the words of an origin. */
+function outsideNote(text: string, reply: unknown): string | null {
+    return text.toLowerCase().includes(OUTSIDE_TEXT) || holdsOrigin(reply)
         ? `Somebody outside wrote each origin, and the title of an item with one that nobody accepted yet: ${OUTSIDE_TEXT}.`
         : null;
 }

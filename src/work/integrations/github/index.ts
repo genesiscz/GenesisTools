@@ -1,6 +1,12 @@
 /** GitHub: a pull request that waits for the owner's review, and an issue or pull request that is assigned to him. */
 import type { GitHubReads } from "@app/github/lib/my-work";
-import { assignedCursor, assignedPage, findAssigned, movedPlaces } from "@genesiscz/utils/work/integrations/assigned";
+import {
+    assignedCursor,
+    assignedPage,
+    cursorOf,
+    findAssigned,
+    movedPlaces,
+} from "@genesiscz/utils/work/integrations/assigned";
 import { defineIntegration } from "@genesiscz/utils/work/integrations/define";
 import type { Integration } from "@genesiscz/utils/work/integrations/types";
 import { z } from "zod";
@@ -49,7 +55,10 @@ export function githubIntegration(
 
                 try {
                     const { gitHubWork } = await github();
-                    const since = cursor === null ? from : new Date(cursor.at);
+                    const me = await reads.login(signal);
+                    const reader = `github.com/${me}`;
+                    const after = cursorOf(cursor, reader);
+                    const since = after === null ? from : new Date(after.at);
                     const repos = looking ? null : [...named];
                     const moved =
                         repos === null
@@ -64,8 +73,8 @@ export function githubIntegration(
                         return moved;
                     }
 
-                    const lists = await gitHubWork({ reads, since, now: now(), teams, repos, signal });
-                    return await assignedPage({ lists, cursor, limit, named });
+                    const lists = await gitHubWork({ reads, me, since, now: now(), teams, repos, signal });
+                    return await assignedPage({ lists, cursor, reader, limit, named });
                 } catch (error) {
                     if (error instanceof Error && "status" in error && error.status === 401) {
                         return noLogin("GitHub refused the token of this Mac.");

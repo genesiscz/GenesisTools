@@ -6,14 +6,14 @@ import { PATH_KINDS } from "@genesiscz/utils/app-links/path-links";
 import { formatLocalDateTimeStamp } from "@genesiscz/utils/date";
 import { SafeJSON } from "@genesiscz/utils/json";
 import {
-    defineFormatter,
+    defineFormatter as defineRawFormatter,
     type FormatContext,
     type Formatter,
     nextActionLine,
     type TableShape,
 } from "@genesiscz/utils/output/formatter";
 import type { Reply } from "@genesiscz/utils/output/reply";
-import { clipOneLine, escapeTerminalControls } from "@genesiscz/utils/string";
+import { clipOneLine, escapeTerminalControls, escapeTerminalText } from "@genesiscz/utils/string";
 import { type ChangesResult, changeSummary } from "./changes";
 import type { AssignData } from "./comment";
 import type { SyncReport } from "./connectors/sync";
@@ -39,6 +39,15 @@ import type { SessionRow, SessionsResult } from "./sessions";
 import type { SprintRow } from "./sprints";
 import type { Facets, OutlineResult } from "./tree";
 import type { TriggerDef, TriggerRunReport, TriggersResult } from "./triggers/types";
+
+/**
+ * Every formatter of this file. A title, a name or a note can come from outside, so no line reaches the terminal with a
+ * control character. The table and the JSON formats hold the text as it is.
+ */
+function defineFormatter<T>(formatter: Formatter<T>): Formatter<T> {
+    const text: Formatter<T>["text"] = (data, ctx) => formatter.text(data, ctx).map(escapeTerminalText);
+    return defineRawFormatter<T>({ ...formatter, text });
+}
 
 function personLine(person: Person): string {
     const handle = escapeTerminalControls(person.handle);
@@ -264,7 +273,9 @@ function pickedRow(row: Record<string, unknown>): Record<string, unknown> {
 export function rowLine(row: ItemRow): string {
     // Assignee (w_vzmvwho2): "@alice" after the worker, only when one is set.
     const assignee = row.assignee !== undefined ? [`@${row.assignee}`] : [];
-    const cells = [row.ref, row.state, row.type, row.severity ?? "-", row.worker ?? "-", ...assignee, row.title];
+    // A line break in a title would start a row of its own.
+    const title = escapeTerminalControls(row.title);
+    const cells = [row.ref, row.state, row.type, row.severity ?? "-", row.worker ?? "-", ...assignee, title];
     return (row.slot ? [row.slot, ...cells] : cells).join("  ");
 }
 
@@ -487,7 +498,7 @@ function outlineText(data: OutlineResult): string[] {
         const row = [node.ref, node.state, node.type].join("  ");
         const path = node.match || node.type === "project" ? "" : "  (path)";
         return [
-            `${indent}${node.slot ? `${node.slot}  ` : ""}${row}${below}  ${node.title}${path}`,
+            `${indent}${node.slot ? `${node.slot}  ` : ""}${row}${below}  ${escapeTerminalControls(node.title)}${path}`,
             ...originLines(node, `${indent}    `),
         ];
     });
@@ -680,7 +691,7 @@ export function workFormatters(view: ViewOptions = {}): { [M in keyof WorkResult
             text: (data) => [
                 `project ${data.project}: ${data.containers.length} open containers, ${data.spotted} spotted`,
                 ...data.containers.flatMap((c) => [
-                    `${c.ref}  ${c.type}  ${c.state}  ${c.open}/${c.total} open  ${c.title}`,
+                    `${c.ref}  ${c.type}  ${c.state}  ${c.open}/${c.total} open  ${escapeTerminalControls(c.title)}`,
                     ...c.members.flatMap((m) => [`  ${rowLine(m)}`, ...originLines(m, "      ")]),
                 ]),
             ],

@@ -2705,6 +2705,26 @@ describe("the origin of an item", () => {
         expect(text).not.toContain('"glyph"');
     });
 
+    test("no line of a text format holds a control character of a title", async () => {
+        made("w_first", "Review\u001b[2J\nw_forged  done");
+        const options = { tty: false, width: 120 };
+        const listed = listItems(db, { project: "Proj" });
+        const shown = showItem(db, "w_first");
+
+        if (!listed.ok || shown === null) {
+            throw new Error("the item is gone");
+        }
+
+        const list = workFormatters().list.text(listed.rows, options);
+        expect(list[0]).toContain("Review\\u001b[2J\\u000aw_forged  done");
+        const log = workFormatters({ section: "log" }).show.text(shown, options);
+        const feed = workFormatters().changes.text(changesFeed(db, {}), options);
+
+        for (const text of [list, log, feed]) {
+            expect(text.join("\n")).not.toContain("\u001b");
+        }
+    });
+
     test("a list and triage say where it came from, and not the stamp that filed it", async () => {
         made("w_first", "send the offer");
         const options = { tty: false, width: 120 };

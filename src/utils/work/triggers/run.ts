@@ -189,7 +189,7 @@ export async function runTriggersOnce(input: {
         event: string;
         text: string;
         url?: string;
-    }) => Promise<"fired" | "gone" | "failed" | "held">;
+    }) => Promise<"fired" | "gone" | "failed" | { held: string }>;
 }): Promise<TriggerRunReport> {
     const { db, port, settings, now, dryRun, force } = input;
     const started = Date.now();
@@ -222,12 +222,13 @@ export async function runTriggersOnce(input: {
             }
 
             // Only the trigger that the intake armed: one that a person made stays theirs.
-            if (
+            const heldOff = () =>
                 def.effect === "finish" &&
                 def.id === INTAKE_TRIGGER_ID &&
                 item.integration !== null &&
-                input.integrationOff?.(item.integration) === true
-            ) {
+                input.integrationOff?.(item.integration) === true;
+
+            if (heldOff()) {
                 skip("integration-off");
                 continue;
             }
@@ -305,6 +306,12 @@ export async function runTriggersOnce(input: {
             }
 
             if (seen.fired !== null) {
+                // The owner can turn it off while the look is on its way. Nothing is saved, so a later run sees it again.
+                if (heldOff()) {
+                    skip("integration-off");
+                    continue;
+                }
+
                 if (dryRun) {
                     report.fired.push({ item: item.id, trigger: def.id, text: seen.fired.text });
                     continue;
@@ -323,9 +330,9 @@ export async function runTriggersOnce(input: {
                         return "failed" as const;
                     });
 
-                if (outcome === "held") {
+                if (typeof outcome === "object") {
                     // The old handoff log does not take this finish. A retry soon changes nothing, and the trigger stays.
-                    const error = "the event happened, and the old handoff log does not take this finish";
+                    const error = `the event happened, and the old handoff log does not take this finish: ${outcome.held}`;
                     report.failed.push({ item: item.id, trigger: def.id, error });
                     saveState(db, {
                         item: item.id,

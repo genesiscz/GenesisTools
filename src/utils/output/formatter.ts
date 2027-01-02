@@ -5,6 +5,7 @@
 import { SafeJSON } from "@genesiscz/utils/json";
 import { type Block, json2md } from "@genesiscz/utils/json2md";
 import { out } from "@genesiscz/utils/logger";
+import { escapeTerminalText } from "@genesiscz/utils/string";
 import { type FormatFlags, type OutputFormat, resolveOutputFormat } from "./formats";
 import type { NextAction, Reply } from "./reply";
 import { toToon } from "./toon";
@@ -56,7 +57,9 @@ function mdOf<T>(data: T, formatter: Formatter<T>, ctx: FormatContext): string {
             {
                 table: {
                     rows: table.rows.map((row) =>
-                        Object.fromEntries(table.columns.map((c) => [c.title, cell(row[c.key], c.max)]))
+                        Object.fromEntries(
+                            table.columns.map((c) => [c.title, escapeTerminalText(cell(row[c.key], c.max))])
+                        )
                     ),
                 },
             },
@@ -74,10 +77,11 @@ export function nextActionLine(action: NextAction, door?: Door): string {
 
 /** Diagnostics and next actions as lines for stderr. */
 export function sideLines<T>(reply: Reply<T>, door: Door): string[] {
+    // A message or a question can name a title from outside.
     return [
         ...reply.diagnostics.map((d) => `${d.severity}: ${d.code}: ${d.message}`),
         ...reply.next.map((action) => nextActionLine(action, door)),
-    ];
+    ].map(escapeTerminalText);
 }
 
 /** Pure: what a reply prints in a format. `json` is the whole reply; the other formats print its data. */

@@ -31,19 +31,25 @@ export async function gitLabProjectName(api: GitLabApi, name: string): Promise<s
     }
 }
 
+/** The login of the token. */
+export async function gitLabLogin(api: GitLabApi): Promise<string> {
+    return (await restGet<{ username: string }>(api, "/user")).username;
+}
+
 /**
  * What changed at `since` or later. named: the projects that he named; only there a review is looked at closer. A look
  * lists every project of the host, and a real run asks each named project for its own lists.
  */
 export async function gitLabWork(ask: {
     api: GitLabApi;
+    /** The login of the token. */
+    me: string;
     since: Date;
     named: ReadonlySet<string>;
     looking: boolean;
     signal: AbortSignal;
 }): Promise<AssignedList[]> {
-    const { api, named, looking, signal } = ask;
-    const { username: me } = await restGet<{ username: string }>(api, "/user");
+    const { api, me, named, looking, signal } = ask;
     const user = encodeURIComponent(me);
     const host = hostnameOf(api.host);
     const roots = looking ? [""] : [...named].map((project) => `/projects/${encodeURIComponent(project)}`);

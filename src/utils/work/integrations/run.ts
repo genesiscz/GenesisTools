@@ -139,7 +139,10 @@ export async function runIntake(
     // Nobody named what may be read. A person who asks still gets the names, so there is something to pick from.
     const onlyNames = off || (reads.needsScope && Object.keys(config.scopes).length === 0);
     const opens = onlyNames ? { ...config, scopes: {} } : config;
-    let cursor = options.since === null && !onlyNames && row.readWith === current ? row.cursor : null;
+    // A dry run of a source with named places shows the ones nobody named too, and what is there can be older than the
+    // cursor of the named ones. A source without places keeps the cursor: its look asks only for what is new.
+    const fromStart = onlyNames || (dryRun && reads.needsScope);
+    let cursor = options.since === null && !fromStart && row.readWith === current ? row.cursor : null;
     const looks = dryRun || onlyNames;
     const previewed = new Set<string>();
     const keysOf = ({ origin, formerly }: IntakeEntry) => [origin.key, ...formerly];

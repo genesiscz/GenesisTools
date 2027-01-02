@@ -33,8 +33,17 @@ export interface AssignedWork {
     byTeam?: true;
 }
 
-export const assignedCursor = z.strictObject({ at: z.string(), id: z.string() });
+/** reader: whom it was read from, an organization or a host and a login. A cursor from before it was saved has none. */
+export const assignedCursor = z.strictObject({ at: z.string(), id: z.string(), reader: z.string().optional() });
 export type AssignedCursor = z.infer<typeof assignedCursor>;
+
+/**
+ * The saved cursor, when it was read from this reader. Another organization or login starts at the first day again,
+ * and the origin keys keep what is filed from coming twice.
+ */
+export function cursorOf(cursor: AssignedCursor | null, reader: string): AssignedCursor | null {
+    return cursor?.reader === reader ? cursor : null;
+}
 
 /**
  * One list, oldest change first. Pages count from 1. capped: the tracker gives no more of this query, and more matches
@@ -85,11 +94,15 @@ async function readList(list: AssignedList, after: AssignedCursor | null) {
 export async function assignedPage(ask: {
     lists: readonly AssignedList[];
     cursor: AssignedCursor | null;
+    /** Whom the lists read from; the cursor keeps it. */
+    reader: string;
     limit: number;
     /** The names as the owner wrote them: a tracker's names have no case, and the engine compares the text. */
     named?: Iterable<string>;
 }): Promise<ReadPage<AssignedCursor, AssignedWork>> {
-    const read = await Promise.all(ask.lists.map((list) => readList(list, ask.cursor)));
+    const { reader } = ask;
+    const cursor = cursorOf(ask.cursor, reader);
+    const read = await Promise.all(ask.lists.map((list) => readList(list, cursor)));
     const open = read.flatMap((list) => list.open ?? []).sort(order)[0];
     const work = read
         .flatMap(({ found }) => found)
@@ -101,7 +114,7 @@ export async function assignedPage(ask: {
     const things = work.slice(0, ask.limit).map((raw) => {
         const { id, at } = raw;
         const scope = spelled.get(raw.scope.toLowerCase()) ?? raw.scope;
-        return { id, after: { at, id }, scope, at, raw };
+        return { id, after: { at, id, reader }, scope, at, raw };
     });
     return {
         kind: "page",
@@ -110,7 +123,8 @@ export async function assignedPage(ask: {
         // With nothing to give and a later moment still open, every list is read up to that moment, so the next query
         // starts there.
         end:
-            things.at(-1)?.after ?? (open !== undefined && (ask.cursor?.at ?? "") < open ? { at: open, id: "" } : null),
+            things.at(-1)?.after ??
+            (open !== undefined && (cursor?.at ?? "") < open ? { at: open, id: "", reader } : null),
         more: open !== undefined || work.length > ask.limit,
     };
 }

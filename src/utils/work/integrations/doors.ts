@@ -50,13 +50,15 @@ export function integrationOff(port: IntegrationPort | undefined): (id: string) 
         return () => false;
     }
 
-    try {
-        const file = port.document().read();
-        return (id) => configOf(file, id).config?.enabled !== true;
-    } catch (error) {
-        logger.warn({ error }, "work triggers: the integrations file does not read");
-        return () => true;
-    }
+    // Read on each ask: the owner can turn one off while a triggers run waits for an answer from outside.
+    return (id) => {
+        try {
+            return configOf(port.document().read(), id).config?.enabled !== true;
+        } catch (error) {
+            logger.warn({ error }, "work triggers: the integrations file does not read");
+            return true;
+        }
+    };
 }
 
 /** One run stops after this many pages, and the next one goes on from there. */

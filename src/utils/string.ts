@@ -180,6 +180,15 @@ export function escapeTerminalControls(text: string): string {
     });
 }
 
+/** As escapeTerminalControls, for text of many lines: its line breaks and its tabs stay. */
+export function escapeTerminalText(text: string): string {
+    return text
+        .replaceAll("\r\n", "\n")
+        .split(/([\n\t])/)
+        .map((part) => (part === "\n" || part === "\t" ? part : escapeTerminalControls(part)))
+        .join("");
+}
+
 /**
  * Remove control characters from text. Optionally strip ANSI escape codes.
  */

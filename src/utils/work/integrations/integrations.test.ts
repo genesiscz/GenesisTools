@@ -6,6 +6,7 @@ import { makeTempDir } from "@genesiscz/utils/paths";
 import { z } from "zod";
 import type { Connector } from "../connectors/types";
 import type { LegacyHandoffs } from "../ports";
+import { resolveWorkRules } from "../rules/resolve";
 import { type WorkContext, write } from "../service";
 import { applyChange } from "../store/apply";
 import { openWorkDb } from "../store/db";
@@ -361,6 +362,13 @@ describe("a dry run", () => {
         expect(items()).toHaveLength(1);
     });
 
+    test("also shows what is older than the last real read, in a place that nobody named", async () => {
+        note([item("1#a")], { scope: "app" });
+        note([item("2#a")]);
+        await run();
+        expect(await run({}, { dryRun: true })).toMatchObject({ read: 2, known: 1, unnamed: ["app"] });
+    });
+
     test("before a setup it names what there is to pick from, and the command that sets it up", async () => {
         note([item("1#a")]);
         const report = await run({ config: null }, { dryRun: true });
@@ -549,7 +557,7 @@ describe("the event outside that ends an item", () => {
         expect(now(item.id)?.fields.triggers).toBeUndefined();
     });
 
-    const triggers = (integrationOff: (id: string) => boolean, outcome: "fired" | "held" = "fired") => {
+    const triggers = (integrationOff: (id: string) => boolean, outcome: "fired" | { held: string } = "fired") => {
         const signed: TriggerKind = {
             ...doc,
             observe: async () => ({ ok: true, snapshot: "s", fired: { event: "signed", text: "signed" } }),
@@ -585,10 +593,20 @@ describe("the event outside that ends an item", () => {
         expect((await triggers(() => false)).skipped).toEqual([]);
     });
 
+    test("an integration that is turned off during the look does not end the item", async () => {
+        const { item } = await filed();
+        let asked = 0;
+        const report = await triggers(() => ++asked > 1);
+        expect(report).toMatchObject({ checked: 1, fired: [], skipped: [{ reason: "integration-off", count: 1 }] });
+        expect(now(item.id)?.fields.triggers).toHaveLength(1);
+        expect(triggerStates(db).size).toBe(0);
+    });
+
     test("a firing that the old handoff log does not take keeps the trigger and waits an hour", async () => {
         const { item } = await filed();
-        const report = await triggers(() => false, "held");
+        const report = await triggers(() => false, { held: "the owner must confirm it" });
         expect(report.failed).toMatchObject([{ item: item.id, trigger: "r1" }]);
+        expect(report.failed[0].error).toEndWith("does not take this finish: the owner must confirm it");
         expect(triggerStates(db).get(`${item.id} r1`)?.next_check_ts).toBe(minutes(60).toISOString());
         expect(now(item.id)?.fields.triggers).toHaveLength(1);
     });
@@ -606,19 +624,37 @@ describe("the event outside that ends an item", () => {
             },
             check: async (actions) => actions.map(() => (takes ? { ok: true } : { ok: false, error: "no claim" })),
         };
-        const firing = () =>
-            write(ctx({ actor: TRIGGER_ACTOR, ports: { delivery: DELIVERY, legacy } }), {
-                verb: "trigger-fired",
-                ref: item.id,
-                trigger: "r1",
-                event: "signed",
-                text: "doc 7 was signed",
-            });
+        const firing = (rules?: WorkContext["rules"]) =>
+            write(
+                ctx({
+                    actor: TRIGGER_ACTOR,
+                    project: "Shop",
+                    ports: { delivery: DELIVERY, legacy },
+                    ...(rules ? { rules } : {}),
+                }),
+                {
+                    verb: "trigger-fired",
+                    ref: item.id,
+                    trigger: "r1",
+                    event: "signed",
+                    text: "doc 7 was signed",
+                }
+            );
 
         expect(await firing()).toMatchObject({ ok: false, diagnostics: [{ code: "LEGACY_REFUSED" }] });
         expect(now(item.id)?.fields.triggers).toHaveLength(1);
 
         takes = true;
+        // Only the owner finishes a task here, and the old log cannot hold the item until the owner confirms it.
+        const owners = resolveWorkRules([
+            { layer: "config.project", rules: { types: { task: { writes: { finish: ["owner"] } } } } },
+        ]);
+        expect(await firing(owners)).toMatchObject({
+            ok: false,
+            diagnostics: [{ code: "LEGACY_OWNED", message: expect.stringContaining("owner's confirm") }],
+        });
+        expect(written).toEqual([]);
+        expect(now(item.id)?.fields.triggers).toHaveLength(1);
         expect((await firing()).ok).toBe(true);
         expect(written).toEqual(["check_task"]);
         expect(now(item.id)?.fields.triggers).toBeUndefined();
@@ -652,6 +688,24 @@ test("only the intake reaches take-in", async () => {
     const reply = await write(owner(), { verb: "take-in", integration: "notes", entries: [entry] });
     expect(reply).toMatchObject({ ok: false, diagnostics: [{ code: "ROLE_REFUSED" }] });
     expect(items()).toEqual([]);
+});
+
+test("a project rule of anyone does not let an agent accept what an integration found", async () => {
+    note([item("1#a")]);
+    await run();
+    const [found] = items();
+    const rules = resolveWorkRules([
+        { layer: "config.project", rules: { types: { todo: { writes: { accept: "anyone" } } } } },
+    ]);
+    // The item's own project, so the rules of this call judge it.
+    const actor = { ...intakeActor("notes"), kind: "agent" as const, harness: "claude", sessionId: "s1" };
+    const agent = ctx({ actor, project: "Shop", rules });
+    const refused = { ok: false, diagnostics: [{ code: "ROLE_REFUSED" }] };
+    expect(await write(agent, { verb: "accept", refs: [found.id] })).toMatchObject(refused);
+    expect(await write(agent, { verb: "claim", ref: found.id })).toMatchObject(refused);
+    expect(await write(agent, { verb: "reopen", ref: found.id, why: "mine" })).toMatchObject(refused);
+    expect(items()[0].state).toBe("spotted");
+    expect((await write({ ...owner(), project: "Shop", rules }, { verb: "accept", refs: [found.id] })).ok).toBe(true);
 });
 
 describe("through the methods", () => {
@@ -706,6 +760,13 @@ describe("through the methods", () => {
         const on = await integrationUse({ integration: "notes", enabled: true }, { ...ask, ctx: moved });
         expect(on).toMatchObject({ ok: false, diagnostics: [{ code: "PROJECT_NOT_HERE" }] });
         expect(port && integrationOff(port)("notes")).toBe(true);
+        // A run asks once before its look and once after it, so each ask reads the file.
+        const asks = port ? integrationOff(port) : () => true;
+        await integrationUse(
+            { integration: "notes", enabled: true },
+            { ...ask, ctx: { ...ask.ctx, ownerSaid: "turn it on" } }
+        );
+        expect(asks("notes")).toBe(false);
     });
 
     test("a run that failed is a failed reply, so a script and the daemon see it", async () => {

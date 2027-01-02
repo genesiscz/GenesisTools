@@ -4,6 +4,7 @@ import { HttpError } from "@genesiscz/utils/gitlab/http";
 import {
     assignedCursor,
     assignedPage,
+    cursorOf,
     findAssigned,
     movedPlaces,
     noAnswer,
@@ -56,8 +57,11 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
                 }
 
                 try {
-                    const { gitLabProjectName, gitLabWork } = await import("@app/gitlab/lib/my-work");
-                    const since = cursor === null ? from : new Date(cursor.at);
+                    const { gitLabLogin, gitLabProjectName, gitLabWork } = await import("@app/gitlab/lib/my-work");
+                    const me = await gitLabLogin(api);
+                    const reader = `${hostnameOf(api.host)}/${me}`;
+                    const after = cursorOf(cursor, reader);
+                    const since = after === null ? from : new Date(after.at);
                     const moved = looking
                         ? null
                         : await movedPlaces({
@@ -70,8 +74,8 @@ export function gitlabIntegration(connect: (host?: string) => Promise<GitLabApi>
                         return moved;
                     }
 
-                    const lists = await gitLabWork({ api, since, named, looking, signal });
-                    return await assignedPage({ lists, cursor, limit, named });
+                    const lists = await gitLabWork({ api, me, since, named, looking, signal });
+                    return await assignedPage({ lists, cursor, reader, limit, named });
                 } catch (error) {
                     if (error instanceof HttpError && error.status === 401) {
                         return noLogin(`${api.host} refused the token of this Mac.`, hostnameOf(api.host));

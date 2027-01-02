@@ -180,7 +180,8 @@ describe("meetings through the door", () => {
             ["Book the pier", "spotted"],
             ["Send the offer", "spotted"],
         ]);
-    });
+        // The first call loads the whole door, which takes more than the default 5 s on a loaded machine.
+    }, 30_000);
 
     test("a record that does not read is counted, and stops nothing", async () => {
         const store = new MeetingStore();

@@ -1,6 +1,6 @@
 /** The three trackers whose open work comes into triage: GitHub, GitLab and Azure DevOps, each over fake reads. */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AdoHttpError } from "@app/azure-devops/cli.utils";
@@ -27,10 +27,16 @@ function configOf(scopes: string[], settings: Record<string, unknown> = {}): Int
 }
 
 /** Reads to the end, as the engine does, each time from the cursor of the page before. */
-async function read({ reads }: Integration, config: IntegrationConfig, limit = 25, looking = false) {
+async function read(
+    { reads }: Integration,
+    config: IntegrationConfig,
+    limit = 25,
+    looking = false,
+    saved: unknown = null
+) {
     const tally: RunTally = { read: 0, counts: {}, unnamed: new Set(), seen: new Set() };
     const entries: Page["entries"][number][] = [];
-    let cursor: unknown = null;
+    let cursor: unknown = saved;
 
     for (let n = 0; n < 100; n++) {
         const input = { config, cursor, since: null, limit, looking, signal: AbortSignal.timeout(2000), tally };
@@ -48,7 +54,7 @@ async function read({ reads }: Integration, config: IntegrationConfig, limit = 2
         }
     }
 
-    return { blocked: null, tally, entries };
+    return { blocked: null, tally, entries, cursor };
 }
 
 /** The event outside that ends each item. */
@@ -164,6 +170,10 @@ describe("github", () => {
 
     test("reads with the gh login, also when the environment holds a token", async () => {
         const sent: (string | null)[] = [];
+        // The gh config of this test is below a home of its own, never the one of this Mac.
+        const realHome = env.get("HOME");
+        const home = mkdtempSync(join(tmpdir(), "work-gh-home-"));
+        env.testing.set("HOME", home);
         env.testing.set("GITHUB_TOKEN", "env-token");
         // Like the real `gh auth token`: a token of its environment comes before the stored login.
         let stored: string | null = "gh-token";
@@ -183,14 +193,37 @@ describe("github", () => {
             runner = (await ghRunner()(echo, { cwd: tmpdir(), timeoutMs: 2000 })).stdout;
             stored = null;
             await gitHubReads()?.login(AbortSignal.timeout(2000));
+            mkdirSync(join(home, ".config", "gh"), { recursive: true });
+            writeFileSync(join(home, ".config", "gh", "hosts.yml"), "github.com:\n    oauth_token: file-token\n");
+            await gitHubReads()?.login(AbortSignal.timeout(2000));
         } finally {
             gh.mockRestore();
             web.mockRestore();
             env.testing.unset("GITHUB_TOKEN");
+
+            if (realHome === undefined) {
+                env.testing.unset("HOME");
+            } else {
+                env.testing.set("HOME", realHome);
+            }
         }
 
-        expect(sent).toEqual(["token gh-token", "token env-token"]);
+        expect(sent).toEqual(["token gh-token", "token env-token", "token file-token"]);
         expect(runner).toBe("gh-token");
+    });
+
+    test("a cursor of another login, or one from before it kept the login, reads from the first day again", async () => {
+        const { reads } = fake({ review: [row(1, second(1))] });
+        const { cursor } = await read(github(reads), config);
+        expect(cursor).toEqual({ at: second(1), id: "1/review", reader: "github.com/alice" });
+        const after = async (saved: unknown, login = "alice") => {
+            const source = github({ ...reads, login: async () => login });
+            return (await read(source, config, 25, false, saved)).entries.length;
+        };
+
+        expect(await after(cursor)).toBe(0);
+        expect(await after(cursor, "carol")).toBe(1);
+        expect(await after({ at: second(1), id: "1/review" })).toBe(1);
     });
 
     test("a real run searches the named repositories only, and a name has no case", async () => {
@@ -354,6 +387,19 @@ describe("gitlab", () => {
         expect(mine?.searchParams.get("sort")).toBe("asc");
     });
 
+    test("a cursor of another login reads from the first day again", async () => {
+        answers.set("review", [row(1, at(1), "!")]);
+        answers.set("merge_requests", []);
+        answers.set("issues", []);
+        const { cursor } = await read(gitlab(), configOf(["acme/web"]));
+        const reader = `127.0.0.1:${server.port}/alice`;
+        expect(cursor).toMatchObject({ reader });
+        const from = () => asked.findLast((url) => url.searchParams.has("updated_after"));
+        const other = { at: at(30), id: "", reader: `127.0.0.1:${server.port}/carol` };
+        expect((await read(gitlab(), configOf(["acme/web"]), 25, false, other)).entries).toHaveLength(1);
+        expect(from()?.searchParams.get("updated_after")).toStartWith("2026-12-17");
+    });
+
     test("a real run asks each named project for its own lists, and a look asks the whole host", async () => {
         answers.clear();
         asked.length = 0;
@@ -485,6 +531,20 @@ describe("azure devops", () => {
         const { entries } = await read(azureDevopsIntegration(fake(450).reads), adoConfig(), 60);
         expect(new Set(entries.map(({ origin }) => origin.key)).size).toBe(450);
         expect(entries).toHaveLength(450);
+    });
+
+    test("another organization in the same config file reads from the first day again", async () => {
+        const config = adoConfig();
+        const source = () => azureDevopsIntegration(fake(1).reads);
+        // The first organization has a newer item, so its cursor stands after everything in the second.
+        const { cursor } = await read(azureDevopsIntegration(fake(2).reads), config);
+        expect(cursor).toMatchObject({ reader: "dev.azure.com/acme" });
+        expect((await read(source(), config, 25, false, cursor)).entries).toHaveLength(0);
+
+        const file = String(config.settings.config);
+        writeFileSync(file, SafeJSON.stringify({ org: "https://dev.azure.com/Globex", project: "Other" }));
+        const moved = await read(source(), config, 25, false, cursor);
+        expect(moved.entries.map(({ origin }) => origin.key)).toEqual(["azure-devops:dev.azure.com/globex/1/assigned"]);
     });
 
     test("a file that is no config of the tool, does not parse or is not there is blocked with a sentence", async () => {

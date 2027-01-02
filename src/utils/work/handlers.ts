@@ -2549,10 +2549,10 @@ export const workHandlers: WorkHandlers = {
                 );
                 // A refused write is no firing: the run keeps the trigger's snapshot and tries again later.
                 if (!reply.ok) {
-                    const held = reply.diagnostics.some(
+                    const held = reply.diagnostics.find(
                         ({ code }) => code === "LEGACY_OWNED" || code === "LEGACY_REFUSED"
                     );
-                    return held ? "held" : "failed";
+                    return held === undefined ? "failed" : { held: held.message };
                 }
 
                 return reply.data.noop !== true ? "fired" : "gone";

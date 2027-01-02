@@ -48,6 +48,14 @@ describe("render", () => {
         });
     });
 
+    test("an md table and the side lines show a control character and print none", () => {
+        const dirty = "a\u001b[2J";
+        const reply = okReply("list", [{ id: dirty, n: 1 }], { diagnostics: [warningDiagnostic("W", dirty)] });
+        const { stdout, stderr } = render(reply, rows, "md", ctx);
+        expect(`${stdout}${stderr.join("")}`).not.toContain("\u001b");
+        expect(stderr).toEqual(["warning: W: a\\u001b[2J"]);
+    });
+
     test("two different format flags are a usage error", () => {
         expect(resolveOutputFormat({ toon: true })).toBe("toon");
         expect(() => resolveOutputFormat({ md: true, json: true })).toThrow(UsageError);

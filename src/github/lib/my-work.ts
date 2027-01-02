@@ -84,13 +84,15 @@ const seconds = (date: Date) => `${date.toISOString().slice(0, 19)}Z`;
  */
 export async function gitHubWork(ask: {
     reads: GitHubReads;
+    /** The login of the token. */
+    me: string;
     since: Date;
     now: Date;
     teams: boolean;
     repos: readonly string[] | null;
     signal: AbortSignal;
 }): Promise<AssignedList[]> {
-    const { reads, repos, signal } = ask;
+    const { reads, me, repos, signal } = ask;
     const range = { from: seconds(ask.since), to: seconds(new Date(ask.now.getTime() - SETTLE_MS)) };
 
     // No repo: qualifier would search every repository.
@@ -98,7 +100,6 @@ export async function gitHubWork(ask: {
         return [];
     }
 
-    const me = await reads.login(signal);
     // The reviews that name him come first, so such a row wins over the same one of the team list.
     const queries: { role: AssignedRole; kind: "request" | "issue"; q: string; byTeam?: true }[] = [
         { role: "review", kind: "request", q: "is:pr user-review-requested:@me" },

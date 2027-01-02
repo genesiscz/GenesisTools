@@ -1,9 +1,9 @@
 // Octokit client setup with authentication
 
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { env } from "@genesiscz/utils/env";
+import { userHome } from "@genesiscz/utils/env/user-home";
 import { logger } from "@genesiscz/utils/logger";
 import { profiler } from "@genesiscz/utils/profile";
 import { Octokit } from "octokit";
@@ -230,8 +230,8 @@ export function getGitHubToken(mode: OctokitAuthMode = "default"): string | unde
     const tryGhConfig = (): string | undefined => {
         const ghConfigPath =
             process.platform === "win32"
-                ? join(env.paths.getAppData() || join(homedir(), "AppData", "Roaming"), "gh", "hosts.yml")
-                : join(homedir(), ".config", "gh", "hosts.yml");
+                ? join(env.paths.getAppData() || join(userHome(), "AppData", "Roaming"), "gh", "hosts.yml")
+                : join(userHome(), ".config", "gh", "hosts.yml");
         if (existsSync(ghConfigPath)) {
             try {
                 const configContent = readFileSync(ghConfigPath, "utf-8");

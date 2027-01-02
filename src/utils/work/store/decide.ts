@@ -2546,15 +2546,19 @@ function guardRoles(input: {
 
         const item = resolved.item;
         const resolvedRule = rulesFor(env, item.project).mayWrite(item.type, verb);
-        const rule = resolvedRule.value;
+        // The accept lets an item that an integration filed leave this Mac. A session would else accept it as its lead,
+        // through a place that itself or another session gave the item.
+        const intake = verb === "accept" && item.fields.origin !== undefined && !view.accepted(item.id);
+        // For that accept "anyone" says no more than the built-in rule: else any session would send the item out.
+        const rule =
+            intake && resolvedRule.value === "anyone"
+                ? DEFAULT_RULES.mayWrite(item.type, verb).value
+                : resolvedRule.value;
 
         if (rule === "anyone") {
             return null;
         }
 
-        // The accept lets an item that an integration filed leave this Mac. A session would else accept it as its lead,
-        // through a place that itself or another session gave the item.
-        const intake = verb === "accept" && item.fields.origin !== undefined && !view.accepted(item.id);
         const roles = rolesOf(view, item, ask, intake ? "owner" : "all");
         // The built-in rules let a worker defer and a poster close its own unjudged find; a project rule says no more.
         const builtIn = resolvedRule.from === "default";
@@ -3224,15 +3228,19 @@ function endedByEvent(
         return null;
     }
 
-    // The old log ticks a task as done and cannot hold a question for the owner.
-    if (item.fields.closeCheck !== undefined && logSlots(view, resolved, env).length > 0) {
-        return fail("LEGACY_OWNED", `${item.id} has a close check, and its handoff in the old log cannot wait for it.`);
-    }
-
     const url = cmd.url ?? (/^https?:/.test(def.target) ? def.target : undefined);
     const proof = `${EVENT_PROOF}${url === undefined ? cmd.text : `[${cmd.text}](${url})`}`;
     const asks: OwnerWait = { item: item.id, needs: ["owner"], held: [] };
     const waits = item.fields.closeCheck === undefined ? env.waits : new Map([...(env.waits ?? []), [item.id, asks]]);
+
+    // The old log ticks a task as done and cannot hold a question for the owner: a close check, or an owner-only rule.
+    if (waits?.has(item.id) && logSlots(view, resolved, env).length > 0) {
+        return fail(
+            "LEGACY_OWNED",
+            `${item.id} needs the owner's confirm, and its handoff in the old log cannot wait for it.`
+        );
+    }
+
     const finished = decideFinish({ verb: "finish", ref: item.id, proof }, view, { ...env, waits });
     return finished.ok || finished.diagnostics.some(({ code }) => code === "LEGACY_OWNED") ? finished : null;
 }
