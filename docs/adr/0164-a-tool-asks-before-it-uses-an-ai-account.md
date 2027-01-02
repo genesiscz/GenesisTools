@@ -22,7 +22,7 @@ what.
 
 1. **One door.** A tool names its kinds of work as constants (`AiUse`) and calls `openAiUse`. It gives back a session that
    runs one account after the other, or stops with a reason. No tool binds an account by itself.
-2. **A yes holds for one kind of work of one tool**, for certain accounts and for a time: once, some hours, today or always.
+2. **A yes holds for one kind of work of one tool**, for certain accounts and for a time: once, some hours, until midnight, some days or always.
    Titles for a clip and five hours of reading are different things to say yes to.
    A run that is open reads the answers again before each call. When the yes has ended or was taken back, it asks again; a
    call that already runs may end. A money account stops near its cap, because the price of a call is a guess until it ends.

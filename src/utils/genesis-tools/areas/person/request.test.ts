@@ -1677,6 +1677,28 @@ test("a chosen 'how long' and the ticked rows survive a reopen of the journal", 
     expect(reopened?.request.rows?.map((row) => row.ticked)).toEqual([true, false, undefined]);
 });
 
+test("a row's menu is said in plain text, and the picked option survives a reopen of the journal", async () => {
+    const choice = {
+        label: "Model",
+        options: [
+            { id: "sonnet", title: "Claude Sonnet 5.6" },
+            { id: "opus", title: "Claude Opus 5.5" },
+        ],
+    };
+    const withMenu = { ...choiceInput, id: "notice:menu", rows: [{ id: "work", title: "work", choice }] };
+    expect(requestPlainText(withMenu)).toContain("Model: Claude Sonnet 5.6 (a window can also pick Claude Opus 5.5)");
+
+    const dir = scratch();
+    const journal = createRequestJournal({ dir, now });
+    await journal.post({ input: withMenu });
+    await journal.settle(withMenu.id, "done", null, {
+        via: "app-window",
+        picked: ["work"],
+        chosen: { work: "opus" },
+    });
+    expect(createRequestJournal({ dir, now }).get(withMenu.id)?.outcome).toMatchObject({ chosen: { work: "opus" } });
+});
+
 test("a journal written before 'how long' and untied rows still reads", () => {
     const dir = scratch();
     const at = "2026-11-17T12:00:00.000Z";

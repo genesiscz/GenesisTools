@@ -17,11 +17,15 @@ public struct ApprovalCheck: Identifiable {
     public let dimmed: Bool?
     /// Whether a person can tick the row. False for one that names what cannot be used at all.
     public let selectable: Bool
+    /// The row's menu (which model answers): the first option is chosen at first. Empty draws no menu.
+    public let choices: [ApprovalChoice]
+    /// What the menu picks ("Model"), for its tooltip and VoiceOver.
+    public let choiceLabel: String
 
     public func isDimmed(selected: Bool) -> Bool { dimmed ?? !selected }
 
     public init(id: String, title: String, quote: String? = nil, detail: String? = nil, link: ApprovalLink? = nil,
-                dimmed: Bool? = nil, selectable: Bool = true) {
+                dimmed: Bool? = nil, selectable: Bool = true, choices: [ApprovalChoice] = [], choiceLabel: String = "") {
         self.id = id
         self.title = title
         self.quote = quote
@@ -29,6 +33,8 @@ public struct ApprovalCheck: Identifiable {
         self.link = link
         self.dimmed = dimmed
         self.selectable = selectable
+        self.choices = choices
+        self.choiceLabel = choiceLabel
     }
 }
 
@@ -38,6 +44,8 @@ struct ApprovalCheckList: View {
     let checks: [ApprovalCheck]
     let identifier: String
     @Binding var selection: Set<String>
+    /// The chosen option of each row with a menu, by row id.
+    @Binding var choices: [String: String]
     var visibleRows = 4
     /// About one row with a one-line quote; the scroll height shows half of the next row as a cue.
     private let rowHeight: CGFloat = 60
@@ -74,7 +82,10 @@ struct ApprovalCheckList: View {
                     get: { selection.contains(check.id) },
                     set: { on in
                         if on { selection.insert(check.id) } else { selection.remove(check.id) }
-                    }))
+                    }),
+                    choice: Binding(
+                        get: { choices[check.id] ?? check.choices.first?.id ?? "" },
+                        set: { choices[check.id] = $0 }))
                     .liveRow()
             }
         }
@@ -85,6 +96,7 @@ struct ApprovalCheckRow: View {
     let check: ApprovalCheck
     let identifier: String
     @Binding var selected: Bool
+    @Binding var choice: String
     /// The link exists as a button only while the row is under the pointer; at rest it is the same label, which
     /// VoiceOver and a click still press (`restingButton`), so 40 rows carry no 40 resting responders.
     @Environment(\.rowLive) private var live
@@ -139,8 +151,23 @@ struct ApprovalCheckRow: View {
                     Text(verbatim: detail)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if !check.choices.isEmpty {
+                    Picker(check.choiceLabel, selection: $choice) {
+                        ForEach(check.choices) { option in
+                            Text(verbatim: option.title).tag(option.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .fixedSize()
+                    .disabled(!check.selectable)
+                    .help("\(check.choiceLabel) for \(check.title)")
+                    .accessibilityLabel(Text(verbatim: "\(check.choiceLabel) for \(check.title)"))
+                    .accessibilityIdentifier("\(identifier)-check-\(check.id)-choice")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

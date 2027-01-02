@@ -117,6 +117,46 @@ final class RequestPresentTests: XCTestCase {
         XCTAssertEqual(results.first?.remember, "2h")
     }
 
+    private static let modelQuestion: [String: Any] = [
+        "id": "q-models", "title": "Notes wants to use your AI account", "reason": "It writes a text.",
+        "buttons": ["confirm": "Use it", "decline": "Not now"],
+        "rows": [
+            ["id": "acc_work", "title": "work", "ticked": true,
+             "choice": ["label": "Model",
+                        "options": [["id": "sonnet", "title": "Claude Sonnet 5.6"], ["id": "opus", "title": "Claude Opus 5.5"]]]],
+            ["id": "acc_side", "title": "personal", "ticked": false],
+        ],
+        "remember": [["id": "once", "title": "Just this once"], ["id": "2h", "title": "For 2 hours"]],
+    ]
+
+    func testARowWithAModelMenuStartsOnTheFirstModelAndAnswersWithThePickedOne() throws {
+        let panel = FakeRequestPanel()
+        let presenter = RequestPresenter(panel: panel, clock: ManualClock().clock, activate: {}, actionContext: FakeActions().context)
+        var results: [RequestPresentResult] = []
+        presenter.enqueue(try Self.question(Self.modelQuestion)) { results.append($0) }
+        let model = try XCTUnwrap(panel.shown.last)
+        XCTAssertEqual(model.checks.map(\.choices.count), [2, 0])
+        XCTAssertEqual(model.choices, ["acc_work": "sonnet"], "today's model is chosen at first")
+
+        model.choices["acc_work"] = "opus"
+        model.allow()
+        XCTAssertEqual(results.first?.picked, ["acc_work"])
+        XCTAssertEqual(results.first?.chosen, ["acc_work": "opus"])
+    }
+
+    func testAnUntickedRowSendsNoModel() throws {
+        let panel = FakeRequestPanel()
+        let presenter = RequestPresenter(panel: panel, clock: ManualClock().clock, activate: {}, actionContext: FakeActions().context)
+        var results: [RequestPresentResult] = []
+        presenter.enqueue(try Self.question(Self.modelQuestion)) { results.append($0) }
+        let model = try XCTUnwrap(panel.shown.last)
+        model.setSelected(id: "acc_work", false)
+        model.setSelected(id: "acc_side", true)
+        model.allow()
+        XCTAssertEqual(results.first?.picked, ["acc_side"])
+        XCTAssertNil(results.first?.chosen)
+    }
+
     func testARequestThatSaysNothingAboutItsLookKeepsTheWindowAsItWas() throws {
         let check = ApprovalCheck(id: "a", title: "A")
         XCTAssertNil(check.dimmed)

@@ -1122,6 +1122,40 @@ final class VaultUnlockTests: XCTestCase {
         XCTAssertEqual(next.grants, [later], "one approval per process, ended ones dropped")
     }
 
+    func testTheVaultAndTheGateOfferTheSameLengths() throws {
+        let titles = ["Just this once", "For 1 hour", "For 2 hours", "For 4 hours", "For 8 hours", "Today until midnight",
+                      "For 1 day", "For 3 days", "For 7 days", "For 30 days"]
+        XCTAssertEqual(VaultWindowContent.rememberChoices.map(\.title), titles + ["Always for this program"])
+        XCTAssertEqual(ApprovalSpan.allCases.map(\.title), titles + ["Always"])
+
+        let json = """
+        {"client":{"name":"Genesis"},"provider":"xai","account":{"id":"acc_1","name":"work"},
+         "rememberSpans":["once","today","30d","always"],"rememberChoicesSeconds":[0,28800,604800]}
+        """
+        let params = try JSONDecoder().decode(GateApproveParams.self, from: Data(json.utf8))
+        let content = GateWindowContent.build(params, home: "/Users/alice")
+
+        XCTAssertEqual(content.rememberChoices.map(\.title), ["Just this once", "Today until midnight", "For 30 days", "Always"])
+        XCTAssertEqual(content.rememberChoices.map { content.span(of: $0)?.rawValue }, ["once", "today", "30d", "always"])
+        XCTAssertEqual(content.rememberChoices[2].seconds(at: Date()), 30 * 86_400)
+        XCTAssertNil(content.rememberChoices[3].seconds(at: Date()))
+    }
+
+    func testUntilMidnightCountsFromTheAnswerAlsoWhenTheClockChanges() throws {
+        var prague = Calendar(identifier: .gregorian)
+        prague.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Prague"))
+        let today = ApprovalSpan.today.choice()
+        func seconds(_ iso: String) throws -> Int? {
+            today.seconds(at: try XCTUnwrap(ISO8601DateFormatter().date(from: iso)), calendar: prague)
+        }
+
+        // 23:30 local; 00:30 before the spring change (a day of 23 hours); 00:30 before the autumn one (25 hours).
+        XCTAssertEqual(try seconds("2027-01-01T22:30:00Z"), 1_800)
+        XCTAssertEqual(try seconds("2027-03-27T23:30:00Z"), 22 * 3_600 + 1_800)
+        XCTAssertEqual(try seconds("2027-10-30T22:30:00Z"), 24 * 3_600 + 1_800)
+        XCTAssertEqual(ApprovalSpan.day1.choice().seconds(at: Date(), calendar: prague), 86_400)
+    }
+
     func testTheWindowOffersTheSessionOnlyWhenAnAgentStartedTheCaller() throws {
         let anchor = VaultSessionAnchor(harness: "claude", pid: 640, startedAt: 1_000_000)
         XCTAssertEqual(VaultWindowContent.choices(rememberable: false, anchor: anchor).map(\.title),

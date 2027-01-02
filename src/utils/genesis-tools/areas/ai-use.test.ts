@@ -53,7 +53,7 @@ function deps(options: { agent?: boolean; service?: ServiceDoor } = {}): EngineD
 const use = { tool: "clips", toolTitle: "Clips", use: "script", title: "Write and check a script", offers: [] };
 const request: ConsentRequest = {
     id: "ai-use:clips:script:1",
-    use: { tool: "clips", toolTitle: "Clips", use: "script", title: use.title, modelTitle: "Claude Sonnet 5.6" },
+    use: { tool: "clips", toolTitle: "Clips", use: "script", title: use.title },
     about: "It writes a script.",
     guess: null,
     why: { kind: "first" },
@@ -66,6 +66,7 @@ const request: ConsentRequest = {
             room: null,
             stopped: null,
             usd: null,
+            models: [{ id: "sonnet", title: "Claude Sonnet 5.6" }],
         },
     ],
     ticked: ["acc_work"],

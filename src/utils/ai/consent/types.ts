@@ -14,13 +14,44 @@ export interface AiUse {
     use: string;
     /** "Write and check a script" */
     title: string;
+    /**
+     * The accounts this work can use, by provider, with the model for each. The first entry of a provider is the
+     * default; more entries of the same provider are the other models that are good enough, and the question lets the
+     * person pick one per account. A use that fixed its model has one entry per provider.
+     */
     offers: readonly { provider: string; model: string; modelTitle: string }[];
+}
+
+/** One model an account can answer with. */
+export interface ModelChoice {
+    id: string;
+    title: string;
 }
 
 export type Asker = "person" | "agent" | "background";
 
-export const HOW_LONG = ["once", "1h", "2h", "4h", "8h", "today", "always"] as const;
+/** The app has the same list (`ApprovalSpan.swift`); `spans.test.ts` fails when they differ. */
+export const HOW_LONG = ["once", "1h", "2h", "4h", "8h", "today", "1d", "3d", "7d", "30d", "always"] as const;
 export type HowLong = (typeof HOW_LONG)[number];
+
+const HOUR_MS = 3_600_000;
+/** A "just this once" that nobody took yet: a late answer to the question holds this long. */
+const ONCE_HOURS = 24;
+
+/** When a yes of this length ends; null = never. "today" ends at the next local midnight, a day is 24 hours. */
+export function endOf(howLong: HowLong, now: Date): string | null {
+    if (howLong === "always") {
+        return null;
+    }
+
+    if (howLong === "today") {
+        return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
+    }
+
+    const count = howLong === "once" ? ONCE_HOURS : Number.parseInt(howLong, 10);
+    const hours = howLong.endsWith("d") ? count * 24 : count;
+    return new Date(now.getTime() + hours * HOUR_MS).toISOString();
+}
 
 /** null = nobody knows. */
 export interface TokenGuess {
@@ -63,11 +94,13 @@ export interface ConsentAccount {
     room: string | null;
     stopped: StoppedAccount | null;
     usd: { about: number; cap: number } | null;
+    /** The models this account can answer with, the default first. */
+    models: ModelChoice[];
 }
 
 export interface ConsentRequest {
     id: string;
-    use: Omit<AiUse, "offers"> & { modelTitle: string };
+    use: Omit<AiUse, "offers">;
     about: string;
     guess: TokenGuess | null;
     why: AskWhy;
@@ -95,7 +128,6 @@ export const consentRequestSchema: z.ZodType<ConsentRequest> = z.object({
         toolTitle: z.string().min(1),
         use: z.string().min(1),
         title: z.string().min(1),
-        modelTitle: z.string().min(1),
     }),
     about: z.string().min(1).max(2000),
     guess: z
@@ -116,6 +148,7 @@ export const consentRequestSchema: z.ZodType<ConsentRequest> = z.object({
                 room: z.string().nullable(),
                 stopped: stoppedSchema.nullable(),
                 usd: z.object({ about: z.number().nonnegative(), cap: z.number().nonnegative() }).nullable(),
+                models: z.array(z.object({ id: z.string().min(1).max(200), title: z.string().min(1).max(100) })).min(1),
             })
         )
         .min(1),

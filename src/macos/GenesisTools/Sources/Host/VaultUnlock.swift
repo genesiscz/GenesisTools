@@ -799,12 +799,9 @@ struct VaultWindowContent {
     var warning: String?
     var onceOnlyReason: String?
 
-    static let rememberChoices = [
-        ApprovalRemember(seconds: 0, title: "Just this once"),
-        ApprovalRemember(seconds: 8 * 3_600, title: "For 8 hours"),
-        ApprovalRemember(seconds: 7 * 86_400, title: "For 7 days"),
-        ApprovalRemember(seconds: nil, title: "Always for this program"),
-    ]
+    static let rememberChoices = ApprovalSpan.allCases.map {
+        $0.choice(title: $0 == .always ? "Always for this program" : nil)
+    }
 
     /// The whole agent session that started the caller (`VaultSessionGrant`), offered whenever one did.
     static let sessionChoices = [
@@ -1210,7 +1207,8 @@ func unlockVault(_ params: VaultUnlockParams) {
             deadline.cancel()
             callerExit.cancel()
             vaultPresenter.close()
-            let remember = choice?.seconds ?? 0
+            let answeredAt = Date()
+            let remember = choice?.seconds(at: answeredAt) ?? 0
             if callerGone, choice == nil || choice?.seconds == 0 {
                 vaultAudit("denied", params: params, caller: caller, session: session, detail: "allowed once after the caller exited")
                 vaultDeny("the caller exited before an answer")
@@ -1231,15 +1229,17 @@ func unlockVault(_ params: VaultUnlockParams) {
                 let forever = rememberable && choice != nil && choice?.seconds == nil
                 var stored = false
                 if rememberable, remember != 0 || forever {
-                    let until = forever ? nil : Optional(now + Int64(remember) * 1_000)
+                    // A length counts from the answer, not from the moment the window opened.
+                    let grantedAt = Int64(answeredAt.timeIntervalSince1970 * 1_000)
+                    let until = forever ? nil : Optional(grantedAt + Int64(remember) * 1_000)
                     let grant = VaultGrant(key: key, tool: tool, executable: executable, script: caller.script,
-                                           grantedAt: now, until: until, method: method)
-                    stored = await VaultGrants.store(grant, now: now)
+                                           grantedAt: grantedAt, until: until, method: method)
+                    stored = await VaultGrants.store(grant, now: grantedAt)
                     if !stored { logClick("vault.unlock could not remember approval: grant lock or write failed") }
                 }
 
                 vaultAudit("allowed", params: params, caller: caller, session: session,
-                           detail: "method: \(method); remembered: \(!stored ? "once" : forever ? "always" : "\(remember / 3_600) h")")
+                           detail: "method: \(method); remembered: \(!stored ? "once" : forever ? "always" : choice?.endsAtMidnight == true ? "until midnight" : "\(remember / 3_600) h")")
                 logClick("vault.unlock decision=allow tool=\(tool) method=\(method)")
                 emitVaultKey(remembered: false, params: params, caller: caller, session: session)
             }

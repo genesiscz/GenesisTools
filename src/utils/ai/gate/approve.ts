@@ -1,14 +1,54 @@
+import { endOf, HOW_LONG } from "@genesiscz/utils/ai/consent/types";
 import { logger } from "@genesiscz/utils/logger";
 import { type GenesisAppRpcOutcome, genesisAppRpc } from "@genesiscz/utils/macos/genesis-app-rpc";
 import type { ApprovalDecision, ApprovalMethod, ClientIdentity, GateProvider, TokenKind } from "./types";
+import { GRANT_ALWAYS_UNTIL } from "./types";
 
 const { log } = logger.scoped("ai-gate");
+
+/** A span the window never offered is "allow once". The length counts from `answeredAt`. */
+function allowForSpan(span: string, method: ApprovalMethod, answeredAt: Date): ApprovalDecision {
+    const howLong = HOW_LONG.find((entry) => entry === span);
+
+    if (howLong === undefined) {
+        log.warn({ rememberSpan: span }, "approval window replied with a length it never offered: allow once");
+    }
+
+    if (howLong === undefined || howLong === "once") {
+        return { decision: "allow", rememberSeconds: 0, method };
+    }
+
+    const end = endOf(howLong, answeredAt);
+    const rememberUntil = end === null ? GRANT_ALWAYS_UNTIL : Date.parse(end);
+    const rememberSeconds = Math.ceil((rememberUntil - answeredAt.getTime()) / 1000);
+
+    return { decision: "allow", rememberSeconds, rememberUntil, method };
+}
 
 /** A human has to read the window and touch the sensor; three minutes is generous, not lax. */
 export const APPROVAL_TIMEOUT_MS = 180_000;
 
-/** The choices the window offers. "Allow once" is 0; the rest remember for that long. */
+/** For an app older than `rememberSpans`, which offers these. "Allow once" is 0; the rest remember for that long. */
 export const REMEMBER_CHOICES_SECONDS = [0, 8 * 3600, 7 * 24 * 3600] as const;
+
+/**
+ * When the person answered, as the window says it. An app older than `answeredAt` sends none, and a moment in the future
+ * or older than the window can wait is not one of this window: then the time of reading counts.
+ */
+function answerMoment(answeredAt: number | undefined, readAt: Date): Date {
+    if (answeredAt === undefined) {
+        return readAt;
+    }
+
+    const age = typeof answeredAt === "number" ? readAt.getTime() - answeredAt : Number.NaN;
+
+    if (!(age >= 0 && age <= APPROVAL_TIMEOUT_MS)) {
+        log.warn({ answeredAt }, "approval window replied with an answer time it cannot have: count from now");
+        return readAt;
+    }
+
+    return new Date(answeredAt);
+}
 
 export interface ApprovalRequest {
     client: ClientIdentity;
@@ -23,6 +63,10 @@ export type Approver = (request: ApprovalRequest) => Promise<ApprovalDecision>;
 export interface GateApproveReply {
     decision: "allow" | "deny";
     rememberSeconds?: number;
+    /** The chosen id of `HOW_LONG`; absent from an app older than `rememberSpans`. */
+    rememberSpan?: string;
+    /** The moment of the person's answer, in milliseconds since 1970. */
+    answeredAt?: number;
     method?: string;
     reason?: string;
 }
@@ -50,6 +94,7 @@ export const appApprover: Approver = async (request) => {
             provider: request.provider,
             account: request.account,
             tokenKind: request.tokenKind,
+            rememberSpans: HOW_LONG,
             rememberChoicesSeconds: REMEMBER_CHOICES_SECONDS,
         },
         { timeoutMs: APPROVAL_TIMEOUT_MS, isResult: isGateApproveReply }
@@ -69,13 +114,22 @@ export const appApprover: Approver = async (request) => {
  * offered (`REMEMBER_CHOICES_SECONDS`) is treated as "allow once", so a malformed reply can never
  * mint a grant longer than Martin chose.
  */
-export function decisionFromReply(outcome: GenesisAppRpcOutcome<GateApproveReply>): ApprovalDecision {
+export function decisionFromReply(
+    outcome: GenesisAppRpcOutcome<GateApproveReply>,
+    now: Date = new Date()
+): ApprovalDecision {
     if (!outcome.ok) {
         return { decision: "deny", reason: `${outcome.error.code}: ${outcome.error.message}` };
     }
 
     if (outcome.result.decision !== "allow") {
         return { decision: "deny", reason: outcome.result.reason ?? "denied in the approval window" };
+    }
+
+    if (outcome.result.rememberSpan !== undefined) {
+        const answeredAt = answerMoment(outcome.result.answeredAt, now);
+
+        return allowForSpan(outcome.result.rememberSpan, asMethod(outcome.result.method), answeredAt);
     }
 
     const asked = outcome.result.rememberSeconds;

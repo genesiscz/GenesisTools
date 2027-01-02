@@ -285,6 +285,7 @@ export async function startGenesisToolsService(
                     via: outcome.via,
                     method: outcome.method,
                     picked: outcome.picked,
+                    chosen: outcome.chosen,
                     remember: outcome.remember,
                 });
             }

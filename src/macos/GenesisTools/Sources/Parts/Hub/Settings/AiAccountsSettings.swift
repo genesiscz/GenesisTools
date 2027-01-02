@@ -174,7 +174,10 @@ final class AiAccountsStore: ObservableObject {
     }
 
     static func stateText(_ use: AiConsentList.Use, now: Date = Date()) -> String {
-        let until = UsageTime.date(use.until).map { UsageFormat.clock($0, now: now) }
+        // A weekday names a time within a week only; a longer yes says its day.
+        let until = UsageTime.date(use.until).map {
+            $0.timeIntervalSince(now) > 6 * 86_400 ? UsageFormat.day($0) : UsageFormat.clock($0, now: now)
+        }
         switch use.state {
         case "yes":
             if use.howLong == "once" { return "Just this once" }

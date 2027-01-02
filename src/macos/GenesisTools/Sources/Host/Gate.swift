@@ -44,7 +44,9 @@ struct GateApproveParams: Decodable {
     var client: GateClientInfo
     var provider: String
     var account: GateAccountInfo
-    /// Button choices in seconds. 0 is "allow once". Defaults to once, 8 hours, 7 days.
+    /// `ApprovalSpan` ids. Without them, and without seconds, the window offers the whole list.
+    var rememberSpans: [String]?
+    /// The choices of a CLI older than `rememberSpans`, in seconds. 0 is "allow once".
     var rememberChoicesSeconds: [Int]?
     /// "long-lived" (an Anthropic setup token that survives refreshes), "access" (an OAuth
     /// access token another process can revoke by refreshing) or "api-key" (the account's stored
@@ -68,14 +70,19 @@ private func describeToken(_ kind: String?, provider: String) -> String {
 /// a little earlier and says why.
 private let gateDeadlineSeconds: Double = 170
 
-private func gateEmit(decision: String, rememberSeconds: Int, method: String, reason: String) -> Never {
-    logClick("gate.approve decision=\(decision) remember=\(rememberSeconds) method=\(method) reason=\(reason)")
-    emitResult([
+private func gateEmit(decision: String, rememberSeconds: Int, rememberSpan: String? = nil, answeredAt: Date? = nil,
+                      method: String, reason: String) -> Never {
+    logClick("gate.approve decision=\(decision) remember=\(rememberSpan ?? String(rememberSeconds)) method=\(method) reason=\(reason)")
+    var result: [String: Any] = [
         "decision": decision,
         "rememberSeconds": rememberSeconds,
         "method": method,
         "reason": reason,
-    ])
+    ]
+    result["rememberSpan"] = rememberSpan
+    // The CLI counts a span from here, not from the moment it reads this reply.
+    result["answeredAt"] = answeredAt.map { Int64($0.timeIntervalSince1970 * 1_000) }
+    emitResult(result)
 }
 
 /// What the gate window shows, built from the CLI's request. Pure, so tests read it.
@@ -86,6 +93,14 @@ struct GateWindowContent {
     var details: [ApprovalFact]
     var warning: String?
     var rememberChoices: [ApprovalRemember]
+    /// The span of each choice, in the same order; empty for a CLI that sent seconds.
+    var spans: [ApprovalSpan] = []
+
+    /// The id the CLI gets back for a choice; nil for a CLI that sent seconds.
+    func span(of choice: ApprovalRemember?) -> ApprovalSpan? {
+        guard let choice, let index = rememberChoices.firstIndex(of: choice), spans.indices.contains(index) else { return nil }
+        return spans[index]
+    }
 
     static func rememberTitle(_ seconds: Int) -> String {
         if seconds <= 0 { return "Just this once" }
@@ -97,7 +112,9 @@ struct GateWindowContent {
     static func build(_ params: GateApproveParams, home: String = NSHomeDirectory()) -> GateWindowContent {
         let client = params.client
         let accountLabel = params.account.label.map { "\(params.account.name) (\($0))" } ?? params.account.name
-        let choices = (params.rememberChoicesSeconds?.isEmpty == false ? params.rememberChoicesSeconds : nil) ?? [0, 8 * 3_600, 7 * 86_400]
+        let seconds = params.rememberChoicesSeconds ?? []
+        let named = (params.rememberSpans ?? []).compactMap(ApprovalSpan.init(rawValue:))
+        let spans = !named.isEmpty ? named : seconds.isEmpty ? ApprovalSpan.allCases : []
         let program = client.script ?? client.executable
 
         var facts = [ApprovalFact("Account", "\(accountLabel) · \(params.provider)")]
@@ -142,7 +159,10 @@ struct GateWindowContent {
             facts: facts,
             details: details,
             warning: warnings.isEmpty ? nil : warnings.joined(separator: " "),
-            rememberChoices: choices.map { ApprovalRemember(seconds: $0, title: rememberTitle($0)) })
+            rememberChoices: spans.isEmpty
+                ? seconds.map { ApprovalRemember(seconds: $0, title: rememberTitle($0)) }
+                : spans.map { $0.choice() },
+            spans: spans)
     }
 }
 
@@ -206,9 +226,12 @@ func approveGate(_ params: GateApproveParams) {
         model.onVerified = { method, choice in
             deadline.cancel()
             gatePresenter.close()
-            let remember = choice?.seconds ?? 0
-            record("allowed", ["method": method, "rememberSeconds": remember])
-            gateEmit(decision: "allow", rememberSeconds: remember, method: method, reason: "")
+            let answeredAt = Date()
+            let remember = choice?.seconds(at: answeredAt) ?? 0
+            let span = content.span(of: choice)?.rawValue
+            record("allowed", ["method": method, "rememberSeconds": remember, "rememberSpan": span ?? ""])
+            gateEmit(decision: "allow", rememberSeconds: remember, rememberSpan: span, answeredAt: answeredAt,
+                     method: method, reason: "")
         }
 
         record("prompted", ["shown": GateAudit.shown(title: content.title, purpose: content.purpose,

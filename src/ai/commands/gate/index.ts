@@ -8,6 +8,7 @@ import {
     GATE_API_KEY_PROVIDERS,
     GATE_PROVIDERS,
     GateDeniedError,
+    GRANT_ALWAYS_UNTIL,
     grantsPath,
     isGateProvider,
     listGrants,
@@ -165,7 +166,9 @@ export function registerGateCommands(program: Command, needEnv?: NeedEnv): void 
                     truncateDisplay(grant.executable ?? "", 32),
                     grant.provider,
                     truncateDisplay(grant.accountName, 24),
-                    new Date(grant.until).toLocaleString("sv-SE").slice(0, 16),
+                    grant.until >= GRANT_ALWAYS_UNTIL
+                        ? "always"
+                        : new Date(grant.until).toLocaleString("sv-SE").slice(0, 16),
                     grant.method,
                 ]);
             }

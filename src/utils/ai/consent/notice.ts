@@ -11,13 +11,17 @@ const PROVIDER_WORDS: Record<string, string> = {
     "grok-sub": "Grok",
 };
 
-const HOW_LONG_TITLES: Record<HowLong, string> = {
+export const HOW_LONG_TITLES: Record<HowLong, string> = {
     once: "Just this once",
     "1h": "For 1 hour",
     "2h": "For 2 hours",
     "4h": "For 4 hours",
     "8h": "For 8 hours",
     today: "Today until midnight",
+    "1d": "For 1 day",
+    "3d": "For 3 days",
+    "7d": "For 7 days",
+    "30d": "For 30 days",
     always: "Always",
 };
 
@@ -72,8 +76,16 @@ function stoppedLine(stopped: StoppedAccount, now: Date): string {
         : "At its limit, when it ends is not known";
 }
 
-function accountDetail(account: ConsentAccount, now: Date): string | null {
+/** The one model every account would answer with, when none of them offers a pick; else null. */
+function sharedModel(accounts: readonly ConsentAccount[]): string | null {
+    const titles = new Set(accounts.flatMap((account) => account.models.map((model) => model.title)));
+    return titles.size === 1 && accounts.every((account) => account.models.length === 1) ? [...titles][0] : null;
+}
+
+/** `model` is the title the row says; null for an account with a menu (the menu says it) or one that cannot work. */
+function accountDetail(account: ConsentAccount, model: string | null, now: Date): string | null {
     const parts = [
+        model,
         account.costs === "money" && account.usd
             ? `Costs real money: about ${dollars(account.usd.about)}, and it stops near ${dollars(account.usd.cap)} for this yes`
             : null,
@@ -155,15 +167,18 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
         .sort((a, b) => position(a) - position(b))
         .slice(0, folded.length ? MAX_ROWS - 1 : MAX_ROWS)
         .map((account) => {
-            const detail = accountDetail(account, now);
+            // An expired plan or a dead login uses no model. One at a limit takes its turn when the limit ends.
+            const usable = !account.stopped || account.stopped.why === "limit";
+            const pickable = usable && account.models.length > 1;
+            const detail = accountDetail(account, usable && !pickable ? account.models[0].title : null, now);
             return {
                 id: account.id,
                 title: account.name.slice(0, 200),
                 ...(detail ? { detail } : {}),
                 ticked: ticked.has(account.id),
                 available: !account.stopped,
-                // An expired plan or a dead login. One at a limit takes its turn when the limit ends.
-                ...(account.stopped && account.stopped.why !== "limit" ? { selectable: false } : {}),
+                ...(usable ? {} : { selectable: false }),
+                ...(pickable ? { choice: { label: "Model", options: account.models } } : {}),
             };
         });
     if (folded.length) {
@@ -182,10 +197,13 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
 
     const cap = Math.max(0, ...accounts.map((account) => (account.costs === "money" ? (account.usd?.cap ?? 0) : 0)));
     const hasMoney = accounts.some((account) => account.costs === "money");
-    const remember = HOW_LONG.filter((howLong) => !hasMoney || howLong !== "always").map((howLong) => ({
+    // "Always" for a paid account too: its yes ends at the cap, whatever its length.
+    const remember = HOW_LONG.map((howLong) => ({
         id: howLong,
         title: hasMoney ? `${HOW_LONG_TITLES[howLong]}, up to about ${dollars(cap)}` : HOW_LONG_TITLES[howLong],
     }));
+
+    const model = sharedModel(accounts);
 
     return {
         kind: "notice",
@@ -194,7 +212,7 @@ export function consentNotice(request: ConsentRequest, now: Date = new Date()): 
         reason,
         fields: [
             { label: "Tokens", value: tokensLine(request.guess) },
-            { label: "Model", value: use.modelTitle },
+            ...(model ? [{ label: "Model", value: model }] : []),
             { label: "Cost", value: costLine(accounts) },
         ],
         buttons: { confirm: "Use it", decline: "Not now" },

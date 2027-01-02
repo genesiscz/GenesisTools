@@ -14,7 +14,7 @@ import { env } from "@genesiscz/utils/env";
 import { createRequestJournal } from "@genesiscz/utils/genesis-tools/areas/person/journal";
 import type { NotificationEvent } from "@genesiscz/utils/notifications/types";
 import { APICallError } from "ai";
-import { consentNotice } from "./notice";
+import { clockTime, consentNotice } from "./notice";
 import { type AiUseDeps, AiUseStopped, openAiUse } from "./open";
 import { readConsent, saveAnswer, saveOpen, setPool, takeBack } from "./store";
 import type { AiUse, Asker, ConsentAsk, ConsentRequest } from "./types";
@@ -53,7 +53,7 @@ interface World {
     notices: NotificationEvent[];
     journal: ReturnType<typeof createRequestJournal>;
     /** What the next question answers. Absent leaves it open. */
-    answers: { status: "done" | "declined"; picked?: string[]; remember?: string }[];
+    answers: { status: "done" | "declined"; picked?: string[]; chosen?: Record<string, string>; remember?: string }[];
     accounts: AccountEntry[];
     now: Date;
     limits: AccountUsageSnapshot[];
@@ -193,6 +193,95 @@ describe("asking before the first bind", () => {
         const session = await openAiUse(asking("agent"), { deps: w.deps });
         expect(await session.call((resolved, tag) => spend(resolved, tag))).toBe("personal");
         expect(w.asked).toHaveLength(1);
+    });
+
+    const twoModels: AiUse = {
+        ...use,
+        offers: [
+            { provider: "anthropic-sub", model: "sonnet", modelTitle: "Claude Sonnet 5.6" },
+            { provider: "anthropic-sub", model: "opus", modelTitle: "Claude Opus 5.5" },
+        ],
+    };
+
+    test("the model picked for an account is saved with it and is the one the work calls", async () => {
+        const w = world();
+        w.answers.push({
+            status: "done",
+            picked: ["acc_work"],
+            chosen: { acc_work: "opus" },
+            remember: "1h",
+        });
+        const session = await openAiUse(asking("person", { use: twoModels }), { deps: w.deps });
+        expect(w.asked[0].request.accounts[0].models.map((model) => model.id)).toEqual(["sonnet", "opus"]);
+        expect(await session.call(async (resolved) => resolved.model.id)).toBe("opus");
+        expect(readConsent().tools.clips.uses.script.yes?.models).toEqual({ acc_work: "opus" });
+    });
+
+    /** One account whose week of each named model is used up, until so many hours from now. */
+    const modelsFull = (w: World, full: Record<string, number>): AccountUsageSnapshot => ({
+        accountId: "acc_work",
+        accountName: "work",
+        provider: "anthropic-sub",
+        fetchedAt: w.now.toISOString(),
+        limits: Object.entries(full).map(([model, hours]) => ({
+            key: `week_${model}`,
+            label: model,
+            kind: "weekly" as const,
+            scopeModel: model,
+            percentUsed: 100,
+            resetsAt: new Date(w.now.getTime() + hours * 3_600_000).toISOString(),
+        })),
+    });
+    const atLimit = (w: World, title: string, hours: number) =>
+        `${title}, at its limit until ${clockTime(new Date(w.now.getTime() + hours * 3_600_000).toISOString(), w.now)}`;
+
+    test("a full default model gives way: the free one is shown first and a yes without a pick takes it", async () => {
+        const w = world([entry("work")]);
+        w.limits = [modelsFull(w, { sonnet: 2 })];
+        w.answers.push({ status: "done", picked: ["acc_work"], remember: "1h" });
+        const session = await openAiUse(asking("person", { use: twoModels }), { deps: w.deps });
+        const [account] = w.asked[0].request.accounts;
+        expect(account.stopped).toBeNull();
+        expect(account.room).not.toContain("Sonnet");
+        expect(account.models).toEqual([
+            { id: "opus", title: "Claude Opus 5.5" },
+            { id: "sonnet", title: atLimit(w, "Claude Sonnet 5.6", 2) },
+        ]);
+        expect(await session.call(async (resolved) => resolved.model.id)).toBe("opus");
+        expect(readConsent().tools.clips.uses.script.yes?.models).toEqual({ acc_work: "opus" });
+    });
+
+    test("an account with all its models full is at its limit until the first of them is free", async () => {
+        const w = world([entry("work")]);
+        w.limits = [modelsFull(w, { sonnet: 5, opus: 2 })];
+        await stopOf(openAiUse(asking("person", { use: twoModels }), { deps: w.deps }));
+        const [account] = w.asked[0].request.accounts;
+        expect(account.stopped).toMatchObject({ why: "limit", until: w.limits[0].limits[1].resetsAt });
+        expect(account.models).toEqual([
+            { id: "opus", title: atLimit(w, "Claude Opus 5.5", 2) },
+            { id: "sonnet", title: atLimit(w, "Claude Sonnet 5.6", 5) },
+        ]);
+    });
+
+    test("an account with one model says its limit in the row, never in the model's name", async () => {
+        const w = world([entry("work")]);
+        w.limits = [modelsFull(w, { sonnet: 2 })];
+        await stopOf(openAiUse(asking("person"), { deps: w.deps }));
+        const [account] = w.asked[0].request.accounts;
+        expect(account.stopped).toMatchObject({ why: "limit" });
+        expect(account.models).toEqual([{ id: "sonnet", title: "Claude Sonnet 5.6, low effort" }]);
+    });
+
+    test("a model nobody offers, and a yes from before the menus, use today's choice", async () => {
+        const w = world();
+        w.answers.push({ status: "done", picked: ["acc_work"], chosen: { acc_work: "other" }, remember: "1h" });
+        const asked = await openAiUse(asking("person", { use: twoModels }), { deps: w.deps });
+        expect(await asked.call(async (resolved) => resolved.model.id)).toBe("sonnet");
+
+        await takeBack("clips");
+        await saveAnswer(use, { yes: { accounts: ["acc_work"], howLong: "today", capUsd: null, via: "dialog" } });
+        const old = await openAiUse(asking("person", { use: twoModels }), { deps: w.deps });
+        expect(await old.call(async (resolved) => resolved.model.id)).toBe("sonnet");
     });
 
     test("the background posts its question and stops", async () => {
@@ -536,9 +625,9 @@ describe("accounts in turn", () => {
         expect(w.asked[0].request.why).toEqual({ kind: "other-account" });
     });
 
-    test("a spent money cap ends the yes and asks again", async () => {
+    test("a spent money cap ends also a yes for always, and asks again", async () => {
         const w = world([entry("api", "anthropic")]);
-        w.answers.push({ status: "done", picked: ["acc_api"], remember: "8h" });
+        w.answers.push({ status: "done", picked: ["acc_api"], remember: "always" });
         const session = await openAiUse(asking("person"), { deps: w.deps });
         await session.call((resolved, tag) => spend(resolved, tag, 0.99));
         expect(readConsent().tools.clips.uses.script.yes?.capUsd).toBe(1);

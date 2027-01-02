@@ -12,6 +12,7 @@ import {
     ConsentUnreadable,
     consentPath,
     endOf,
+    howLongOfYes,
     readConsent,
     saveAnswer,
     saveOpen,
@@ -52,6 +53,10 @@ describe("how long a yes holds", () => {
                 "4h": new Date(2026, 11, 30, 3, 59).toISOString(),
                 "8h": new Date(2026, 11, 30, 7, 59).toISOString(),
                 today: new Date(2026, 11, 30).toISOString(),
+                "1d": new Date(2026, 11, 30, 23, 59).toISOString(),
+                "3d": new Date(2027, 0, 1, 23, 59).toISOString(),
+                "7d": new Date(2027, 0, 5, 23, 59).toISOString(),
+                "30d": new Date(2027, 0, 28, 23, 59).toISOString(),
                 always: null,
             });
         });
@@ -103,6 +108,52 @@ describe("the saved answers", () => {
         expect(readConsent().tools.clips.pool).toEqual(["acc_personal", "acc_work"]);
     });
 
+    test("a length in days is saved so that an older program still reads the file", async () => {
+        await yes("30d");
+        const saved = Object.values(readConsent().tools.clips.uses)[0].yes;
+        expect(saved).toMatchObject({ howLong: "today", span: "30d" });
+        expect(saved && howLongOfYes(saved)).toBe("30d");
+        expect(Date.parse(saved?.until ?? "") - Date.parse(saved?.givenAt ?? "")).toBe(30 * 24 * 3_600_000);
+    });
+
+    test("the picked models are saved beside the accounts, and a yes without them has no such field", async () => {
+        await yes("1h");
+        expect(Object.keys(readConsent().tools.clips.uses.script.yes ?? {})).not.toContain("models");
+        await saveAnswer(use, {
+            yes: { accounts: ["acc_work"], howLong: "1h", capUsd: null, via: "dialog", models: { acc_work: "opus" } },
+        });
+        expect(readConsent().tools.clips.uses.script.yes).toMatchObject({
+            accounts: ["acc_work"],
+            models: { acc_work: "opus" },
+        });
+    });
+
+    test("a yes saved before the lengths in days is still read", () => {
+        mkdirSync(dirname(consentPath()), { recursive: true });
+        const old = {
+            id: "yes_0000aaaa",
+            accounts: ["acc_work"],
+            howLong: "today",
+            givenAt: "2027-01-01T10:00:00.000Z",
+            until: "2027-01-01T23:00:00.000Z",
+            capUsd: null,
+            via: "dialog",
+            takenBy: null,
+        };
+        const uses = { script: { title: "Write and check a script", yes: old, no: null, open: null } };
+        writeFileSync(
+            consentPath(),
+            SafeJSON.stringify({
+                version: 1,
+                notice: { after: "each-run" },
+                tools: { clips: { title: "Clips", pool: ["acc_work"], uses } },
+            })
+        );
+
+        const saved = readConsent().tools.clips.uses.script.yes;
+        expect(saved && howLongOfYes(saved)).toBe("today");
+    });
+
     test("unknown keys stay after a write", async () => {
         await yes("1h");
         const file = readConsent();
@@ -130,6 +181,7 @@ const account = (id: string, extra: Partial<ConsentAccount> = {}): ConsentAccoun
     room: "5 h 34% used, week 61% used",
     stopped: null,
     usd: null,
+    models: [{ id: "sonnet", title: "Claude Sonnet 5.6" }],
     ...extra,
 });
 
@@ -140,7 +192,6 @@ const request: ConsentRequest = {
         toolTitle: "Clips",
         use: "script",
         title: "Write and check a script",
-        modelTitle: "Claude Sonnet 5.6, low effort",
     },
     about: 'It writes the script of "Why is a cloud so heavy?".',
     guess: { tokens: 26_412, from: "earlier-runs", runs: 5 },
@@ -172,16 +223,22 @@ describe("the dialog", () => {
         expect(notice.reason).toBe('It writes the script of "Why is a cloud so heavy?".');
         expect(notice.fields).toEqual([
             { label: "Tokens", value: "About 26,000 (as its last 5 runs)" },
-            { label: "Model", value: "Claude Sonnet 5.6, low effort" },
+            { label: "Model", value: "Claude Sonnet 5.6" },
             { label: "Cost", value: "In your plan, no money" },
         ]);
         expect(notice.buttons).toEqual({ confirm: "Use it", decline: "Not now" });
         expect(notice.rows).toEqual([
-            { id: "acc_work", title: "work", detail: "5 h 34% used, week 61% used", ticked: true, available: true },
+            {
+                id: "acc_work",
+                title: "work",
+                detail: "Claude Sonnet 5.6. 5 h 34% used, week 61% used",
+                ticked: true,
+                available: true,
+            },
             {
                 id: "acc_personal",
                 title: "personal",
-                detail: "5 h 34% used, week 61% used",
+                detail: "Claude Sonnet 5.6. 5 h 34% used, week 61% used",
                 ticked: false,
                 available: true,
             },
@@ -193,6 +250,10 @@ describe("the dialog", () => {
             "For 4 hours",
             "For 8 hours",
             "Today until midnight",
+            "For 1 day",
+            "For 3 days",
+            "For 7 days",
+            "For 30 days",
             "Always",
         ]);
     });
@@ -204,6 +265,39 @@ describe("the dialog", () => {
         );
         expect(several).toMatchObject({ picture: "person.crop.circle", pictureAccent: "sparkles" });
         expect(consentNotice({ ...request, accounts: [account("acc_work")] }, now).footnote).toBe("");
+    });
+
+    const codex = { id: "astra", title: "GPT-6.3 Astra" };
+
+    test("each row says its own model, and the shared field goes when the rows differ", () => {
+        const notice = consentNotice(
+            { ...request, accounts: [account("acc_work"), account("acc_codex", { models: [codex] })] },
+            now
+        );
+        expect(notice.fields?.map((field) => field.label)).toEqual(["Tokens", "Cost"]);
+        expect(notice.rows?.map((row) => row.detail?.split(". ")[0])).toEqual(["Claude Sonnet 5.6", "GPT-6.3 Astra"]);
+    });
+
+    test("one account, or one model for all, keeps the shared field", () => {
+        const one = consentNotice({ ...request, accounts: [account("acc_work")] }, now);
+        expect(one.fields?.[1]).toEqual({ label: "Model", value: "Claude Sonnet 5.6" });
+        expect(consentNotice(request, now).fields?.[1]).toEqual({ label: "Model", value: "Claude Sonnet 5.6" });
+    });
+
+    test("an account with several models gets a menu, today's choice first, and no shared field", () => {
+        const models = [{ id: "sonnet", title: "Claude Sonnet 5.6" }, codex];
+        const notice = consentNotice({ ...request, accounts: [account("acc_work", { models })] }, now);
+        expect(notice.rows?.[0].choice).toEqual({ label: "Model", options: models });
+        expect(notice.rows?.[0].detail).toBe("5 h 34% used, week 61% used");
+        expect(notice.fields?.map((field) => field.label)).toEqual(["Tokens", "Cost"]);
+    });
+
+    test("an account that cannot work has no model and no menu", () => {
+        const models = [{ id: "sonnet", title: "Claude Sonnet 5.6" }, codex];
+        const stopped = { id: "acc_work", why: "plan" as const, until: null };
+        const row = consentNotice({ ...request, accounts: [account("acc_work", { models, stopped })] }, now).rows?.[0];
+        expect(row?.detail).toBe("Its plan is expired");
+        expect(row?.choice).toBeUndefined();
     });
 
     test("the tokens say where they come from", () => {
@@ -233,11 +327,17 @@ describe("the dialog", () => {
             {
                 id: "acc_personal",
                 title: "personal",
-                detail: "5 h 34% used, week 61% used",
+                detail: "Claude Sonnet 5.6. 5 h 34% used, week 61% used",
                 ticked: true,
                 available: true,
             },
-            { id: "acc_work", title: "work", detail: "At its limit until 22:10", ticked: false, available: false },
+            {
+                id: "acc_work",
+                title: "work",
+                detail: "Claude Sonnet 5.6. At its limit until 22:10",
+                ticked: false,
+                available: false,
+            },
         ]);
         const unknown = consentNotice(
             { ...request, why: { kind: "stopped", accounts: [{ ...stopped, until: null }] } },
@@ -284,11 +384,11 @@ describe("the dialog", () => {
         expect(notice.rows?.[1]).toEqual({
             id: "acc_api",
             title: "api",
-            detail: "Costs real money: about $0.04, and it stops near $1.00 for this yes",
+            detail: "Claude Sonnet 5.6. Costs real money: about $0.04, and it stops near $1.00 for this yes",
             ticked: false,
             available: true,
         });
-        expect(notice.remember?.map((choice) => choice.id)).not.toContain("always");
+        expect(notice.remember?.at(-1)).toEqual({ id: "always", title: "Always, up to about $1.00" });
         expect(notice.remember?.[0].title).toBe("Just this once, up to about $1.00");
         expect(notice.fields?.[2].value).toBe("Your plans cost no money. Some accounts below cost real money");
     });
