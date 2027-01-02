@@ -231,7 +231,7 @@ final class WorkFindTests: XCTestCase {
         XCTAssertEqual(history.filter(\.summaryIsProof).map(\.seq), [7])
         let proof = try XCTUnwrap(history.first { $0.seq == 7 }?.summary)
         let shown = MarkdownContentView.inline(proof, codeBackground: .clear)
-        XCTAssertEqual(String(shown.characters), "auto: acme/web#12 was merged")
+        XCTAssertEqual(String(shown.characters), "acme/web#12 was merged", "the mark of the store is no text for a person")
         XCTAssertEqual(shown.runs.compactMap(\.link), [URL(string: "https://example.com/12")])
     }
 
