@@ -385,9 +385,9 @@ private struct RecorderEditorSettings: View {
     }
 
     private var tabsCard: some View {
-        NativeSettingsCard("Clip, captions and export", subtitle: "Choices the editor's tabs keep for the next time.") {
+        NativeSettingsCard("Clip, captions and export", subtitle: "Choices that the editor keeps for the next time.") {
             NativeSettingsRow("Still parts longer than",
-                              detail: "The Clip tab's Cut Still Parts takes stretches where nothing moves and nothing is heard for this long.") {
+                              detail: "“Cut still parts” takes stretches where nothing moves and nothing is heard for this long.") {
                 IdleSecondsField(seconds: model.double(EditorModel.idleMinKey, 2), identifier: "recorder.settings.idleMin")
             }
             Divider()
@@ -399,7 +399,7 @@ private struct RecorderEditorSettings: View {
                 selection: model.int(EditorModel.idleSpeedKey, 0), minSegmentWidth: 48)
             Divider()
             NativeSettingsSegmented(
-                "Cut Fillers takes", detail: "The Captions tab's Cut Fillers. Words such as \"like\" are also real words, so they are not cut by default.",
+                "Cut fillers takes", detail: "Words such as \"like\" are also real words, so they are not cut by default.",
                 identifier: "recorder.settings.fillerLevel",
                 options: FillerLevel.allCases.map { NativeSettingsOption($0, $0.title) },
                 selection: model.choice(EditorModel.fillerLevelKey, FillerLevel.sounds), minSegmentWidth: 72)

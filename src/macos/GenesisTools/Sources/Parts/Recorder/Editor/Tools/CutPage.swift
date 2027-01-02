@@ -13,7 +13,7 @@ struct CutPage: View {
                 if model.hasTranscript {
                     WordCutTiles(model: model, cuts: cuts, hasSplit: true)
                 } else {
-                    WideButton(title: "Split at Playhead", systemImage: "scissors") { model.splitAtPlayhead() }.instantTooltip("Splits the piece under the playhead in two (S)")
+                    WideButton(title: "Split at the playhead", systemImage: "scissors") { model.splitAtPlayhead() }.instantTooltip("Splits the piece under the playhead in two (S)")
                 }
             } chosen: {
                 if let chosen { PieceValues(model: model, placed: chosen, count: placed.count) }

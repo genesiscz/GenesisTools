@@ -209,7 +209,7 @@ struct ScreenFindInspector: View {
         let _ = RenderProbe.hit("recorder.screenFindInspector")
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Find on Screen").font(RecorderSkin.title)
+                Text("Find on screen").font(RecorderSkin.title)
                 Text("Text that was on the screen while it recorded. A click on a moment goes there.")
                     .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                     .fixedSize(horizontal: false, vertical: true)
@@ -299,7 +299,7 @@ struct ScreenFindResults: View {
                             .rowButton(cornerRadius: 5) { model.goToScreenHit(index) }
                             .accessibilityAction(named: "Hide the Text") { model.hideScreenText(hit) }
                             .accessibilityAction(named: "Mark the Text") { model.markScreenText(hit) }
-                            .accessibilityAction(named: "Cut This Moment") { model.cutScreenMoment(hit) }
+                            .accessibilityAction(named: "Cut this moment") { model.cutScreenMoment(hit) }
                             .accessibilityAddTraits(model.selectedScreenHit == index ? .isSelected : [])
                             .accessibilityIdentifier("recorder.find.hit.\(index)")
                             .liveRow(selected: model.selectedScreenHit == index)
@@ -311,15 +311,15 @@ struct ScreenFindResults: View {
                             .font(.system(size: 11)).foregroundStyle(RecorderPalette.dim)
                     } else {
                         let lines = hit.boxes.count == 1 ? "this line" : "these \(hit.boxes.count) lines"
-                        GhostButton("Hide This Text", symbol: "eye.slash",
+                        GhostButton("Hide this text", symbol: "eye.slash",
                                     tooltip: "Blur \(lines) while the frame shows; the preview outlines them",
                                     fullWidth: true, identifier: "recorder.find.hide") { model.hideScreenText(hit) }
-                        GhostButton("Mark It", symbol: "square.dashed",
+                        GhostButton("Mark it", symbol: "square.dashed",
                                     tooltip: "Draw a box round \(lines) while the frame shows",
                                     fullWidth: true, identifier: "recorder.find.mark") { model.markScreenText(hit) }
                     }
                     if !hit.ops.cut.isEmpty {
-                        GhostButton("Cut This Moment", symbol: "scissors",
+                        GhostButton("Cut this moment", symbol: "scissors",
                                     tooltip: "Cut the \(String(format: "%.1f s", hit.untilSec - hit.sec)) this frame shows from the movie",
                                     fullWidth: true, identifier: "recorder.find.cut") { model.cutScreenMoment(hit) }
                     }

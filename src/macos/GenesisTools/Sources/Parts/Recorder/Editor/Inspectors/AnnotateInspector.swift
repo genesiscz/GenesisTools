@@ -12,7 +12,7 @@ struct TextInspector: View {
             Text("A title or a step's name over the picture for a time. It stays in place through a zoom and fades in and out. An arrow, box or circle points at something and moves with a zoom.")
                 .font(.system(size: 12.5)).foregroundStyle(RecorderPalette.dim)
                 .fixedSize(horizontal: false, vertical: true)
-            WideButton(title: "Add Text at Playhead", systemImage: "textformat") { model.addText() }
+            WideButton(title: "Add a text at the playhead", systemImage: "textformat") { model.addText() }
                 .instantTooltip("A 3 s text at the top middle, from the playhead")
                 .accessibilityIdentifier("recorder.text.add")
             ShapeMakers(model: model)
@@ -130,7 +130,7 @@ struct TitleMarkersButton: View {
 
     var body: some View {
         if !model.markers.isEmpty {
-            WideButton(title: "Title Every Marker", systemImage: "list.number") { model.titleMarkers() }
+            WideButton(title: "Title every marker", systemImage: "list.number") { model.titleMarkers() }
                 .instantTooltip("A step title that plays 2.5 s of the finished movie at each of the \(Plural.count(model.markers.count, "marker")) set while recording (\"1. \(model.markers[0].label)\"); ⌘Z takes them back")
                 .accessibilityIdentifier("recorder.text.titleMarkers")
         }
@@ -144,14 +144,14 @@ struct ClickCircleButtons: View {
     var body: some View {
         let _ = RenderProbe.hit("recorder.clickCircleButtons")
         if let clicks = model.cursor?.clicks.count, clicks > 0 {
-            WideButton(title: model.isMarkingClicks ? "Marking the Clicks…" : "Circle Every Click",
+            WideButton(title: model.isMarkingClicks ? "Marking the clicks…" : "Circle every click",
                        systemImage: "cursorarrow.click.2") { model.markClicks() }
                 .disabled(model.isMarkingClicks)
                 .instantTooltip("A 1.2 s circle at each of the \(Plural.count(clicks, "recorded click")) (a double click gets one); a click that has one already is left alone, and ⌘Z takes them all back")
                 .accessibilityIdentifier("recorder.shape.markClicks")
             let circles = model.clickCircles.count
             if circles > 0 {
-                GhostButton("Remove \(Plural.count(circles, "Click Circle"))", symbol: "trash",
+                GhostButton("Remove \(Plural.count(circles, "click circle"))", symbol: "trash",
                             tooltip: "Takes out the circles at the clicks in one step; your other shapes stay (⌘Z puts them back)",
                             identifier: "recorder.shape.removeClickCircles") { model.removeClickCircles() }
             }
@@ -326,7 +326,7 @@ struct ShapeValues: View {
                          identifier: "recorder.shape.appears", fillsWidth: true)
         // The row named the start but showed the whole range, and its button was cut to "Start at Playh…".
         SectionLabel(text: "Shows", value: model.plays(fromUs: shape.startUs, toUs: shape.endUs))
-        GhostButton("Start at Playhead", symbol: "arrow.right.to.line", tooltip: "Move the start here and keep the length",
+        GhostButton("Start at the playhead", symbol: "arrow.right.to.line", tooltip: "Move the start here and keep the length",
                     identifier: "recorder.shape.startHere") { model.moveShapeStart(shape.id) }
         let longest = max(0.6, min(15, Double(model.project.source.durationUs - shape.startUs) / 1_000_000))
         InspectorSlider("Lasts", words: NumberWords.seconds, value: min(longest, Double(shape.endUs - shape.startUs) / 1_000_000), in: 0.5...longest, aside: editLengthAside(model.project, fromUs: shape.startUs, toUs: shape.endUs),

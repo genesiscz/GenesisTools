@@ -40,7 +40,7 @@ struct ZoomInspector: View {
                 Text("Click or drag in the zoom lane to add a zoom, or select one to change it. Z adds one at the playhead.")
                     .font(.system(size: 12.5)).foregroundStyle(RecorderPalette.dim)
                     .fixedSize(horizontal: false, vertical: true)
-                WideButton(title: "Add Zoom at Playhead", systemImage: "plus.magnifyingglass") { model.addZoom() }
+                WideButton(title: "Add a zoom at the playhead", systemImage: "plus.magnifyingglass") { model.addZoom() }
                     .instantTooltip("A 2 s zoom from the playhead (Z)")
                 AutoZoomButton(model: model)
                 Divider().overlay(RecorderPalette.hairline)
@@ -56,7 +56,7 @@ struct AutoZoomButton: View {
 
     var body: some View {
         let _ = RenderProbe.hit("recorder.autoZoomButton")
-        WideButton(title: "Auto Zoom from Clicks", systemImage: "cursorarrow.click.2") { model.autoZoom() }
+        WideButton(title: "Auto zoom from clicks", systemImage: "cursorarrow.click.2") { model.autoZoom() }
             .disabled(model.cursor == nil)
             .instantTooltip(model.cursor == nil ? "This recording has no cursor track" : "One zoom per group of clicks, following the cursor")
         if model.cursor == nil {
@@ -113,7 +113,7 @@ struct ZoomValues: View {
                 model.updateZoom(id) { $0.easeOutMs = Int((value / 50).rounded()) * 50 }
             }
         }
-        WideButton(title: "Delete Zoom", systemImage: "trash", role: .destructive) { model.deleteSelection() }
+        WideButton(title: "Delete zoom", systemImage: "trash", role: .destructive) { model.deleteSelection() }
     }
 }
 

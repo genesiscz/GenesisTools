@@ -156,7 +156,7 @@ enum ClassicTab: String, CaseIterable, Identifiable {
         case .captions: "Captions and Shortcuts"
         case .audio: "Audio"
         case .export: "Export"
-        case .find: "Find on Screen"
+        case .find: "Find on screen"
         }
     }
 }

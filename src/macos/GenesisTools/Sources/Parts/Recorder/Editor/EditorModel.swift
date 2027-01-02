@@ -134,7 +134,7 @@ final class EditorModel {
     var notice: String?
     var noticeIsError = false
     /// Why the preview has no picture (the movie cannot be read, the edit keeps nothing); the preview shows it in place
-    /// of the picture with Try Again. Nil while the preview plays.
+    /// of the picture with Try again. Nil while the preview plays.
     var previewProblem: PreviewProblem?
     /// A `tools recorder apply` step runs (Remove Still Parts); its button shows progress and does not start another.
     var isRemovingIdle = false
@@ -545,7 +545,7 @@ extension EditorModel {
         AccessibilityNotification.Announcement("\(problem.title). \(problem.advice)").post()
     }
 
-    /// Reads the movie again and builds the preview anew (the Try Again button).
+    /// Reads the movie again and builds the preview anew (the Try again button).
     func retryPreview() {
         previewProblem = nil
         reloadMovie()

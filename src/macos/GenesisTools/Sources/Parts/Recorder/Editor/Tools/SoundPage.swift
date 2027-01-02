@@ -215,7 +215,7 @@ private struct UnderVoiceValues: View {
                 ToolSlider("How fast", Double(ducking?.fadeMs ?? 300), in: 0...2000, step: 10, id: "recorder.audio.ducking.fade", words: NumberWords.ms) { value in model.setUnderVoice { $0.fadeMs = Int(value) } }
                 listens("The words", "recorder.audio.ducking.transcript", \.transcript)
                 listens("Spoken files", "recorder.audio.ducking.voiceovers", \.voiceovers)
-                if let hint = MusicDuckHint.text(model.project, hasTranscript: !model.zoom.captionLines.isEmpty, way: model.writesWords == nil ? "Captions tab → Transcribe" : "the tool Words can write it down") { InspectorNote(hint) }
+                if let hint = MusicDuckHint.text(model.project, hasTranscript: !model.zoom.captionLines.isEmpty, way: model.writesWords == nil ? "transcribe it under Captions" : "the tool Words can write it down") { InspectorNote(hint) }
                 }
                 .clipped()
                 .transition(.genReveal)

@@ -111,7 +111,7 @@ extension PreviewView: Equatable {
     }
 }
 
-/// The preview's failure in place of the picture: what happened, what to do, Try Again and Show in Finder, and the
+/// The preview's failure in place of the picture: what happened, what to do, Try again and Show in Finder, and the
 /// system's own words behind Details.
 private struct PreviewProblemView: View {
     @Bindable var model: EditorModel
@@ -135,7 +135,7 @@ private struct PreviewProblemView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 420)
             HStack(spacing: 8) {
-                GhostButton("Try Again", symbol: "arrow.clockwise", tooltip: "Read the movie again and rebuild the preview",
+                GhostButton("Try again", symbol: "arrow.clockwise", tooltip: "Read the movie again and rebuild the preview",
                             identifier: "recorder.preview.retry") { model.retryPreview() }
                 GhostButton("Show in Finder", symbol: "folder", tooltip: "Show the movie file in Finder",
                             identifier: "recorder.preview.reveal") {

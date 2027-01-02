@@ -1285,7 +1285,7 @@ export async function writeSubtitles({
 
     if (!existsSync(cache)) {
         throw new Error(
-            "this movie has no transcript yet; run movie.transcript() or the Captions tab's Transcribe first"
+            "this movie has no transcript yet; run movie.transcript(), or Transcribe under Captions in the editor, first"
         );
     }
 

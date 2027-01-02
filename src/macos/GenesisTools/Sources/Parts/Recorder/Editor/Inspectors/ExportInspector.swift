@@ -70,7 +70,7 @@ struct ExportIssues: View {
                          value: Plural.count(model.issues.count, "thing"))
             let fixable = model.issues.filter { $0.actionOps != nil }.count
             if fixable > 1 {
-                GhostButton("Fix All", symbol: "wand.and.stars",
+                GhostButton("Fix all", symbol: "wand.and.stars",
                             tooltip: "Run the \(fixable) fixes below in one step (⌘Z undoes them all)",
                             identifier: "recorder.export.issue.fixAll") { model.fixAll() }
             }
@@ -240,7 +240,7 @@ struct ExportFormatValues: View {
             .instantTooltip("An MP4 lists the recording's \(Plural.count(model.markers.count, "marker")) as chapters (QuickTime: View → Chapters)")
         }
         if settings.subtitles != nil, settings.format != .gif, model.zoom.captionLines.isEmpty {
-            Text("This movie has no transcript yet: Transcribe on the Captions tab, or the export writes no subtitles.")
+            Text("This movie has no transcript yet. Transcribe it under Captions, or the export writes no subtitles.")
                 .font(.system(size: 11.5)).foregroundStyle(RecorderPalette.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -331,7 +331,7 @@ struct ExportRun: View {
             SwitchRow("Show in Finder when done", isOn: $revealAfterExport)
                 .accessibilityIdentifier("recorder.export.reveal")
             Button { model.export() } label: {
-                Text(verbatim: "\((settings.format ?? .mp4) == .mp4 ? "Export Movie" : "Export \(settings.format?.title ?? "")")   ⌘E")
+                Text(verbatim: "\((settings.format ?? .mp4) == .mp4 ? "Export movie" : "Export \(settings.format?.title ?? "")")   ⌘E")
                     .frame(maxWidth: .infinity, minHeight: 22)
             }
             .buttonStyle(.genPrimary())

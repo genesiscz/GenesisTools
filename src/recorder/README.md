@@ -232,8 +232,8 @@ OCRs its frames every `--every` seconds and lists every output moment where a te
 (the default) is still readable; it exits 1 on a leak and removes its export unless `--keep-export`.
 
 `find-screen` answers where a text was on the screen, at source seconds until its frame's next one, with the lines'
-boxes over the proxy movie. The editor's Find tab (⌘F) lists them, a click goes there, and Hide This Text (or a box's
-eye on the preview) blurs them, Mark It draws a box round them, Cut This Moment cuts the frame's time. `--json` (and
+boxes over the proxy movie. The editor's Find tab (⌘F) lists them, a click goes there, and Hide this text (or a box's
+eye on the preview) blurs them, Mark it draws a box round them, Cut this moment cuts the frame's time. `--json` (and
 the REPL's `findOnScreen`) names those ops per hit for `apply`: `ops.hide[i]` and `ops.mark[i]` for `boxes[i]`,
 and `ops.cut`. A movie recording reads its screen text as `findText` does: the first search reads it once with
 Vision, which can take minutes.
@@ -677,7 +677,7 @@ Every time is in microseconds of the SOURCE movie, so a cut never moves a zoom.
   `cutWords` op with `occurrence` and the picked words' `from` and `to`, through the recorder service or
   `tools recorder apply`). When the transcript changed since the pick, the times win over the count; a pick whose
   words are no longer there is refused and the words are read again. The scissors also read them again when the
-  transcript file was written again or the line fixes changed. Cut Fillers sends `cutFillers` at the level the tab
+  transcript file was written again or the line fixes changed. Cut fillers sends `cutFillers` at the level the tab
   sets (`recorder.captions.fillerLevel`: `sounds`, the default, or `all`).
 - `markers` (optional): moments marked while editing, `{ id, atUs, label }` at source microseconds, beside the
   recording's own markers in `recording.json`. Op `marker` (`at`, `label`, default "Marker <n>"), op `unmarker`
@@ -726,7 +726,7 @@ Every time is in microseconds of the SOURCE movie, so a cut never moves a zoom.
 - `clicks` (optional): a disc that grows and fades on each recorded click. `radius` is a fraction of the recorded
   picture's height; the disc is drawn on the picture before the zoom and the frame, so it zooms and frames with it.
 - `frame` (optional): the movie on a background (`none`, `color`, `gradient`, or `image` with `image` a picture file
-  and `blur` 0 to 1; the Style tab has Desktop Picture and Choose Image…), with `padding`, `cornerRadius` and a
+  and `blur` 0 to 1; the Style tab has Desktop picture and Choose an image…), with `padding`, `cornerRadius` and a
   `shadow`, on a canvas of its own `aspect` (`16:9`, `4:3`, `1:1`, `9:16`; absent is the movie's shape). The
   canvas's short side is the movie's height (an upright movie at `9:16` keeps its own pixels); `padding`, `cornerRadius` and the other sizes are fractions of the
   canvas's short side. `fit: "cover"` crops the movie to fill the
@@ -808,7 +808,7 @@ cut, texts a cut shortens, missing music, captions or subtitles without a transc
 as a REPL call (`fix`) and as edit ops (`action.ops`). An edit whose cut causes such a loss says so in its own
 `warnings`. `movie.fix()` (and `tools recorder fix`) runs every such fix (removes what never shows, moves a cut marker
 to the nearest kept moment, lengthens what is too short to read, moves a text off another) in one save and one undo
-step; the Export tab's Fix All does the same, and its Remove, Move, Lengthen and Move After buttons run one issue's ops
+step; the Export tab's Fix all does the same, and its Remove, Move, Lengthen and Move After buttons run one issue's ops
 through `tools recorder apply`.
 
 ### Sound lanes and the layer stack
@@ -893,7 +893,9 @@ and `--snapshot PNG` with `--edit P [--tab T] [--at S]`, `--library [--filter TE
 The editor: a column of tools (Cut, Transitions, Frame, Zoom, Words, Captions, Text, Notes, Picture, Mark, Hide, Colour,
 Sound, Cursor, Find, Export) with one
 page, or with no tool open a list of what the edit has of each, the preview, the transport, and a timeline with the zoom lane, a filmstrip, the waveform, the effect lanes and the
-playhead's split button. Texts and shapes are segments on the marks lane: a drag moves one in time, an edge trims it.
+playhead's split button. The classic look (Settings, Recorder, Look) has ten tabs instead, and this file names them where it says
+"tab": Clip holds the page Cut; Style holds Frame, Picture, Transitions and Colour; Text holds Text, Notes and Mark;
+Captions holds Captions and Words; Audio holds Sound; the others have the name of their page. Texts and shapes are segments on the marks lane: a drag moves one in time, an edge trims it.
 A dragged zoom, hidden part or clip edge snaps to the playhead, clip edges, markers and other items within 7 pt, with
 a yellow guide (View → Snap While Dragging, `recorder.timeline.snap`, on; hold ⌘ to place an edge freely).
 

@@ -51,7 +51,7 @@ struct TranscriptWordsSource: Equatable {
     let fixes: EditProject.TranscriptSettings?
 }
 
-/// Which filler words "Cut Fillers" takes: the sounds only (ehm, hm, um), or also the fillers that are real words
+/// Which filler words "Cut fillers" takes: the sounds only (ehm, hm, um), or also the fillers that are real words
 /// (jako, like). The `cutFillers` op's `level`.
 enum FillerLevel: String, Codable, CaseIterable, Identifiable {
     case sounds, all
@@ -76,7 +76,7 @@ enum FillerLevel: String, Codable, CaseIterable, Identifiable {
 /// Cut by the transcript: words picked in a caption line, or every filler at once. Both run the TypeScript op through
 /// `tools recorder apply` (`cutWords`, `cutFillers`), the same as `tools recorder cut-words|cut-fillers` and the REPL.
 extension EditorModel {
-    /// Opinionated, so a setting: what Cut Fillers takes. The sounds by default, because "jako" and "like" are also
+    /// Opinionated, so a setting: what Cut fillers takes. The sounds by default, because "jako" and "like" are also
     /// real words; the Captions tab sets it.
     nonisolated static let fillerLevelKey = "recorder.captions.fillerLevel"
     nonisolated static var fillerLevel: FillerLevel {
@@ -200,7 +200,7 @@ struct FillerCutRow: View {
             GenSegmentedTabs("Fillers", items: FillerLevel.allCases.map { .init($0, $0.title) }, selection: $level,
                              minSegmentWidth: 60, identifier: "recorder.captions.fillerLevel", fillsWidth: true)
                 .instantTooltip("Sounds: ehm, hm, um, uh. Sounds and words: also jako, jakože and like, which are real words too")
-            GhostButton(model.isCuttingTranscript ? "Cutting…" : "Cut Fillers", symbol: "scissors",
+            GhostButton(model.isCuttingTranscript ? "Cutting…" : "Cut fillers", symbol: "scissors",
                         tooltip: "Cut every \(level == .sounds ? "filler sound" : "filler sound and word") of the transcript in one step; ⌘Z brings them back",
                         fullWidth: true, identifier: "recorder.captions.cutFillers") { model.cutFillers() }
                 .disabled(model.isCuttingTranscript)

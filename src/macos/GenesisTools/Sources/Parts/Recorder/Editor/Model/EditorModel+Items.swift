@@ -227,7 +227,7 @@ extension EditorModel {
         })
     }
 
-    /// The circles Circle Every Click made: a circle that starts within 0.1 s of a recorded click (whether the Remove
+    /// The circles Circle every click made: a circle that starts within 0.1 s of a recorded click (whether the Remove
     /// button shows; the `removeClickCircles` op decides what goes).
     var clickCircles: [EditProject.Shape] {
         let clicks = (cursor?.clicks ?? []).map { Int64(($0.ms * 1000).rounded()) }

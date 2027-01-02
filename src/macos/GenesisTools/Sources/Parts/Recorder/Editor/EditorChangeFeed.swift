@@ -218,7 +218,7 @@ enum EditDiff {
         if old.lanes != new.lanes {
             lines.append(.init(symbol: "square.stack.3d.up", text: "Changed the effect lanes"))
         }
-        // Caption line fixes by what happened to each line: a fix is no switch, and Replace All touches many lines.
+        // Caption line fixes by what happened to each line: a fix is no switch, and Replace all touches many lines.
         let fixesBefore = old.transcript?.fixes ?? [:]
         let fixesAfter = new.transcript?.fixes ?? [:]
         if fixesBefore != fixesAfter {

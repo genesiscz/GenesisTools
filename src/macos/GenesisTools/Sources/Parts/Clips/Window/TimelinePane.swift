@@ -15,7 +15,7 @@ struct TimelinePane: View {
         if let content {
             LivePlot(model: model, content: content).overlay { SoundSigns(model: model, content: content) }
         } else if model.clip.failure != nil {
-            PaneMessage(title: "The clip could not be read.", button: "Try Again") { model.retry() }
+            PaneMessage(title: "The clip could not be read.", button: "Try again") { model.retry() }
         } else {
             PaneMessage(title: "Reading the clip", isBusy: true)
         }
