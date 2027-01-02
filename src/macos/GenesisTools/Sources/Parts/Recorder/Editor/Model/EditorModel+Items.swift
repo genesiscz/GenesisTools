@@ -5,12 +5,21 @@ extension EditorModel {
     /// What a new zoom has to take. Layers that show the movie lie over the picture, so only a zoom of the whole canvas is seen there.
     var seenZoomTarget: EditProject.ZoomTarget? { project.layers?.media.contains { $0.source == .movie } == true ? .canvas : nil }
 
-    /// The playhead goes into an item that was just added at it and does not play there: at the end of the movie the item
-    /// ends with it, and the last picture shows nothing of it.
-    func goInto(_ span: (startUs: Int64, endUs: Int64)) {
-        guard !(span.startUs..<span.endUs).contains(TimelineMap.sourceTime(atOutput: clock.outUs, in: project)),
-              let shown = TimelineMap.shown(fromUs: span.startUs, toUs: span.endUs, in: project) else { return }
-        seek((shown.startOut + shown.endOut) / 2)
+    /// The playhead goes into an item that was just added at it and is not seen whole there. `comesInUs` is how long it fades in
+    /// or draws itself on.
+    func goInto(_ span: (startUs: Int64, endUs: Int64), comesInUs: Int64 = 0) {
+        if let outUs = Self.look(into: span, from: clock.outUs, comesInUs: comesInUs, in: project) { seek(outUs) }
+    }
+
+    /// Where the playhead sees the item whole; nil: it does already. At the end of the movie the item ends with it, and the last
+    /// picture shows nothing of it. At the first picture there is no time before it in which a text could fade in.
+    nonisolated static func look(into span: (startUs: Int64, endUs: Int64), from outUs: Int64, comesInUs: Int64, in project: EditProject) -> Int64? {
+        guard let shown = TimelineMap.shown(fromUs: span.startUs, toUs: span.endUs, in: project) else { return nil }
+        let middle = (shown.startOut + shown.endOut) / 2
+        guard (span.startUs..<span.endUs).contains(TimelineMap.sourceTime(atOutput: outUs, in: project)) else { return middle }
+        let whole = min(middle, shown.startOut + comesInUs)
+        // A rounded time is no reason to move the playhead.
+        return outUs < whole - 10_000 ? whole : nil
     }
 
     /// A zoom from the playhead, two seconds long by default; the service places it after any zoom it would meet.
@@ -33,7 +42,7 @@ extension EditorModel {
             guard let self, let id = Self.addedID(before, after, { ($0.texts ?? []).map(\.id) }) else { return }
             self.selectedText = id
             self.tool = .text
-            if outUs == nil { self.goInto(span) }
+            if outUs == nil { self.goInto(span, comesInUs: lead ? ZoomState.textFadeUs(lengthUs: durationUs) : 0) }
         }
     }
 
@@ -124,7 +133,7 @@ extension EditorModel {
             guard let self, let id = Self.addedID(before, after, { ($0.shapes ?? []).map(\.id) }) else { return }
             self.selectedShape = id
             self.tool = .mark
-            if outUs == nil { self.goInto(span) }
+            if outUs == nil { self.goInto(span, comesInUs: ZoomState.shapeDrawUs(lengthUs: durationUs)) }
         }
     }
 

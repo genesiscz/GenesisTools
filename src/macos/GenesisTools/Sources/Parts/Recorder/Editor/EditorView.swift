@@ -90,6 +90,8 @@ struct EditorPicture: View {
             .equatable()
             .attentionPulse(trigger: model.previewFlash, style: Self.pulse(cornerRadius: RecorderSkin.isCutout ? 20 : 4))
             .overlay(alignment: .topTrailing) { ChangeBanners(model: model) }
+            // A person who was in the Finder can have moved a picture away, or back.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.lookForLayerFiles() }
             // On the preview's bottom edge: over the transport bar it covered the play buttons.
             .overlay(alignment: .bottom) {
                 if let notice = model.notice {
